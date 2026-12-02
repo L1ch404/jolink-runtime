@@ -75,6 +75,7 @@ from .toolchain import (
 from .test_build_world import build_input_manifest
 from .build_environment import apply_build_preferences, maven_local_repository
 from .maven_native_session import attach_maven_native
+from .lombok_capabilities import native_compiler_warnings
 
 
 @dataclass(frozen=True)
@@ -474,7 +475,8 @@ class ProjectLaunchPipeline:
             generation_input_roots=(Path(target["output_directory"]),), generation_input_manifest={},
             resource_source_roots=resources, resource_input_manifest={},
             build_world_inputs=plan.configuration_inputs, jvm_plan=jvm, command=materialized,
-            warnings=(*compiler_check_warnings(plan.skipped_compiler_checks), *preparation_warnings(plan.skipped_build_steps)),
+            warnings=(*compiler_check_warnings(plan.skipped_compiler_checks), *preparation_warnings(plan.skipped_build_steps),
+                      *native_compiler_warnings(modules)),
             attempt_directory=directory, jdt_build_world_plan=plan, launch_intent=intent)
 
     @staticmethod
@@ -752,6 +754,9 @@ class ProjectLaunchPipeline:
         plan = JvmLaunchPlan(
             java_executable=runtime_jdk.java_executable,
             classpath=world.runtime_classpath,
+            module_launch=world.module_launch,
+            module_name=world.runtime_module_name,
+            module_path=world.runtime_module_path,
             main_class=imported.intent.main_class,
             working_directory=imported.intent.working_directory,
             jvm_args=imported.intent.jvm_args,

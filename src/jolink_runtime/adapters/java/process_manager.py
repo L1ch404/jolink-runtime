@@ -21,6 +21,7 @@ import psutil
 
 from ...launch.process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from ...launch.startup_timing import StartupTimings
+from ...launch.application_completion import ApplicationCompleted
 from .log_manager import read_log_tail_snapshot
 
 
@@ -239,6 +240,7 @@ class ProcessManager:
         self._spawn_lock = threading.Lock()
         self._accept_new_targets = True
         self._terminator = terminator or ProcessTreeTerminator()
+        self.completed: dict | None = None
 
     def _publish(self, process: ProcessInfo) -> ProcessInfo:
         """Publish a new target with a manager-local monotonic generation."""
@@ -246,6 +248,7 @@ class ProcessManager:
             self._generation += 1
             process.generation = self._generation
             self._process = process
+            self.completed = None
         return process
 
     def prevent_new_targets(self) -> None:
@@ -531,6 +534,7 @@ class ProcessManager:
                         proc.pid,
                         settlement.get("remaining_pids", []),
                     )
+                self._complete_exited_command(process, log_file, settlement)
                 raise ProcessStartupError(
                     f"Process exited with code {proc.returncode} before JDWP "
                     "became ready.",
@@ -583,6 +587,7 @@ class ProcessManager:
                             proc.pid,
                             settlement.get("remaining_pids", []),
                         )
+                    self._complete_exited_command(process, log_file, settlement)
                     raise ProcessStartupError(
                         f"Process exited with code {proc.returncode} shortly "
                         "after JDWP became ready.",
@@ -627,6 +632,12 @@ class ProcessManager:
         )
         return process
 
+    def _complete_exited_command(self, process, log_file, settlement):
+        if process.exit_code == 0 and not process.ready_port and settlement.get("status") != "stop_failed":
+            completion = ApplicationCompleted(process, log_file)
+            self.completed = completion.data
+            raise completion
+
     def observe_readiness(
         self,
         process: ProcessInfo,
@@ -637,6 +648,9 @@ class ProcessManager:
         alive = process.is_alive()
         if not alive:
             prior_state = process.readiness_snapshot()["startup_state"]
+            if process.exit_code == 0 and (not process.ready_port or prior_state == "ready"):
+                return {**process.readiness_snapshot(), "status": "completed",
+                        "startup_state": "completed", "process_state": "exited", "exit_code": 0}
             failure_type = (
                 "process_exited_after_ready"
                 if prior_state == "ready"

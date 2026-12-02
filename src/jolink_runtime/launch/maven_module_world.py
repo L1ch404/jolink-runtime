@@ -16,6 +16,7 @@ from .maven_compile_scope import (
 )
 from .processor_path import jdt_processor_paths, processor_path, processor_settings
 from .module_configuration import module_configuration, unrepresented_patches
+from .lombok_capabilities import native_lombok_reason
 
 
 def skipped_preparation_steps(modules) -> tuple[str, ...]:
@@ -105,7 +106,9 @@ def load_module_worlds(
             if path in local_outputs or maven._jdt_dependency_facts(Path(path))[0]:
                 classpath.append(path)
         processing = snapshot["annotationProcessing"]
-        factories, lombok = jdt_processor_paths(processing, processor_path(processing))
+        factories, lombok = jdt_processor_paths(processing, processor_path(processing, local_outputs=local_outputs),
+                                                local_outputs=local_outputs)
+        lombok_reason = native_lombok_reason(lombok)
         replacements = tuple(Path(p) for p in snapshot.get("preparedSourceFiles", {}))
         def source_root(path):
             return Path(path).is_dir() or any(p.is_relative_to(path) for p in replacements)
@@ -174,11 +177,15 @@ def load_module_worlds(
                 **processor_settings(processing),
             }
         )
-        if (snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile)
+        if (any(str(path) in local_outputs for path in factories)
+                or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile)
+                or lombok_reason
                 or any(c.find("{*}compilerVersion") is not None for c in configurations)
                 or any(p.is_relative_to(r) for p in replacements for r in snapshot["compileSourceRoots"])):
             modules[-1]["native_main_compile"] = True
             modules[-1]["target_level"] = mixed_target or compiler["target_level"]
+        if lombok_reason:
+            modules[-1]["native_compiler_reasons"] = [lombok_reason]
         main_patterns = compiler_source_patterns(main_scope)
         if main_patterns:
             modules[-1]["source_patterns"] = main_patterns
@@ -200,8 +207,13 @@ def load_module_worlds(
                 raise MavenProbeError("MAVEN_COMPILER_ARGUMENT_UNSUPPORTED", "External test --patch-module inputs are not mapped to the JDT project.")
             processing = snapshot["testAnnotationProcessing"]
             factories, lombok = jdt_processor_paths(
-                processing, processor_path(processing)
+                processing, processor_path(processing, local_outputs=local_outputs), local_outputs=local_outputs
             )
+            if any(str(path) in local_outputs for path in factories):
+                modules[-1]["native_test_compile"] = True
+            if reason := native_lombok_reason(lombok):
+                modules[-1]["native_test_compile"] = True
+                modules[-1].setdefault("native_compiler_reasons", []).append(reason)
             modules[-1]["test_compiler"] = {
                 **module_configuration(snapshot.get("jpms", {}).get("test", {}), maven._compiler_argument_profile(
                     maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))), basedir=directory),

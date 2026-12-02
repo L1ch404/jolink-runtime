@@ -17,6 +17,7 @@ import org.codehaus.plexus.util.xml.Xpp3Dom;
 final class CompilerExecutions {
     static final class Scope {
         final List<String> ids = new ArrayList<>();
+        final List<Xpp3Dom> configurations = new ArrayList<>();
         Xpp3Dom configuration = new Xpp3Dom("configuration");
         boolean ambiguous;
         File generatedSourceDirectory;
@@ -39,6 +40,7 @@ final class CompilerExecutions {
             } else if (!Objects.equals(generatedSourceDirectory, generatedDirectory)
                     || !equivalent(configuration, selected, strictComparison || strict)) ambiguous = true;
             ids.add(id);
+            configurations.add(selected);
         }
     }
 

@@ -260,6 +260,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             modules[-1]["source_roots"] = list(dict.fromkeys(p for s in (main, *variants) for p in s["languageRoots"]))
             modules[-1]["test_source_roots"] = item["test"]["languageRoots"] if test else []
     target = next(item for item in modules if item["module_root"] == selected)
+    if "runtimeLaunch" in model:
+        target["runtime_module_path"] = classpath(model["runtimeLaunch"]["modulePath"], runtime=True)
     if candidates and not native:
         target["dormant_language_roots"] = candidates
         # Empty optional language outputs are not missing Java dependencies.

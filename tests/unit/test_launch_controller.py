@@ -50,6 +50,41 @@ def _successful_worker(context: LaunchContext) -> None:
     context.transition(LaunchPhase.RUNTIME_ACTIVE)
 
 
+@pytest.mark.parametrize("code", ["JDT_TARGET_PLATFORM_UNAVAILABLE", "MAVEN_COMPILER_EXECUTION_AMBIGUOUS"])
+def test_launch_keeps_structured_preparation_failure(code):
+    from jolink_runtime.launch.jdt_compile_session import JdtCompileError
+    def worker(context):
+        context.transition(LaunchPhase.RESOLVING_BUILD)
+        raise JdtCompileError(code, "Actual build model failure", context={"module": "app"})
+    controller = LaunchController()
+    controller.start(worker)
+    result = _wait_for_phase(controller, LaunchPhase.FAILED)
+    assert result["launch_error"]["error_code"] == code
+    assert result["launch_error"]["message"] == "Actual build model failure"
+    assert result["launch_error"]["module"] == "app"
+
+
+def test_completed_command_is_terminal_and_does_not_claim_ready(tmp_path):
+    from types import SimpleNamespace
+    from jolink_runtime.launch.application_completion import ApplicationCompleted
+    log = tmp_path / "command.log"
+    log.write_text("done\n")
+    def worker(context):
+        context.transition(LaunchPhase.RESOLVING_BUILD)
+        context.transition(LaunchPhase.RESOLVING_RUNTIME)
+        context.transition(LaunchPhase.STARTING_JVM)
+        raise ApplicationCompleted(SimpleNamespace(pid=12), str(log))
+    controller = LaunchController()
+    controller.start(worker)
+    result = _wait_for_phase(controller, LaunchPhase.COMPLETED)
+    assert result["exit_code"] == 0 and result["process_state"] == "exited"
+    assert result["startup_state"] == "completed" and not result["running"]
+    assert "done" in result["output"]
+    assert "launch_error" not in result
+    controller.restart(_successful_worker, deadline=time.monotonic()+2)
+    assert _wait_for_phase(controller, LaunchPhase.RUNTIME_ACTIVE)["generation"] == 2
+
+
 def test_controller_publishes_one_runtime_generation_and_requires_restart() -> None:
     releases: list[tuple[str, bool]] = []
     controller = LaunchController(

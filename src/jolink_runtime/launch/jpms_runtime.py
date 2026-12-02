@@ -15,7 +15,8 @@ class ModuleRuntime:
     arguments: tuple[str, ...] = ()
 
 
-def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=True, test_access=True):
+def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=True, test_access=True,
+                   runtime_name=None, runtime_module_path=None):
     entries = tuple(dict.fromkeys(Path(p) for p in classpath))
     if not enabled:
         return ModuleRuntime(None, entries)
@@ -25,19 +26,22 @@ def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=Tr
     scopes = compiler.module_runtime_scopes()
     target = next((key for key, value in scopes.items()
                    if value["output"] == compiler.output_directory), None)
-    name = metadata.get(target, {}).get("module_name")
+    name = runtime_name or metadata.get(target, {}).get("module_name")
     if not name:
         return ModuleRuntime(None, entries)
-    modular_entries = {Path(p) for scope in scopes.values() for p in scope["module_path"]}
+    modular_entries = ({Path(p) for scope in scopes.values() for p in scope["module_path"]}
+                       if runtime_module_path is None else set(map(Path, runtime_module_path)))
     patches = {}
     excluded = set()
     for key, scope in scopes.items():
         info = metadata.get(key, {})
         own_name = info.get("module_name")
         patched = info.get("patched_module_name") if tests else None
-        if own_name and not patched:
+        if own_name and not patched and runtime_module_path is None:
             modular_entries.add(scope["output"])
         owner = patched or own_name
+        if runtime_module_path is not None and scope["output"] not in modular_entries:
+            continue
         if owner and (tests or scope["scope"] != "test"):
             paths = list(scope["resources"])
             if key == target:

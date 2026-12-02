@@ -55,6 +55,9 @@ class GradleRuntimeBuildWorld:
     runtime_classpath: tuple[Path, ...]
     jdt_plan: JdtBuildWorldPlan
     configuration_inputs: tuple[Path, ...]
+    module_launch: bool | None = None
+    runtime_module_name: str | None = None
+    runtime_module_path: tuple[Path, ...] = ()
 
 
 def _require(condition: bool, code: str, message: str) -> None:
@@ -455,6 +458,9 @@ def _module_runtime_world(model, project_root, inputs, environment_names):
         resource_source_roots=resources,
         formal_resource_roots=(),
         runtime_classpath=classpath,
+        module_launch=bool(model["runtimeLaunch"].get("moduleName")) if "runtimeLaunch" in model else None,
+        runtime_module_name=model.get("runtimeLaunch", {}).get("moduleName"),
+        runtime_module_path=tuple(Path(p) for p in target.get("runtime_module_path", ())),
         jdt_plan=plan,
         configuration_inputs=configuration,
     )

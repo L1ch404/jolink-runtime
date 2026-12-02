@@ -1,4 +1,5 @@
 import zipfile
+import pytest
 
 from jolink_runtime.launch.maven import MavenBuildSystemAdapter
 from jolink_runtime.launch.processor_path import jdt_processor_paths, processor_path
@@ -60,3 +61,15 @@ def test_explicit_empty_path_does_not_fall_back_to_provider_list(tmp_path):
         )
         == ()
     )
+
+
+def test_only_reactor_outputs_may_be_unbuilt(tmp_path):
+    local = tmp_path / "processor/target/classes"
+    missing = tmp_path / "external.jar"
+    facts = {"processorPath": [str(local)]}
+    assert processor_path(facts, local_outputs=[local]) == (local,)
+    assert jdt_processor_paths(facts, (local,), local_outputs=[local]) == ((local,), ())
+    with pytest.raises(FileNotFoundError):
+        processor_path(facts)
+    with pytest.raises(FileNotFoundError):
+        processor_path({"processorPath": [str(missing)]}, local_outputs=[local])

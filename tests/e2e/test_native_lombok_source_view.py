@@ -11,7 +11,8 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
 
 
 @pytest.mark.mcp_java_e2e
-def test_native_replacement_preserves_lombok_imports_and_config_only_edits(tmp_path):
+@pytest.mark.parametrize("version", ["1.16.16", "1.16.20", "1.18.30"])
+def test_native_replacement_preserves_lombok_imports_and_config_only_edits(tmp_path, version):
     require_real_mcp_java_e2e()
     home = os.getenv("JOLINK_TEST_JAVA8_HOME")
     if not home or not which("mvn"):
@@ -34,13 +35,16 @@ def test_native_replacement_preserves_lombok_imports_and_config_only_edits(tmp_p
 <outputFile>${project.build.sourceDirectory}/example/Pojo.java</outputFile><token>@type@</token><value>Pojo</value></configuration></plugin>
 <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.11.0</version><configuration>
 <source>8</source><target>8</target><compilerVersion>1.8</compilerVersion><fork>true</fork></configuration></plugin>
-<plugin><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin></plugins></build></project>""")
+<plugin><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin></plugins></build></project>""".replace("1.18.30", version))
     # Two independent scopes: parent location + an import from a source package
     # to a sibling outside src/main/java. Both must resolve from original paths.
     write("lombok.config", "import config/root.config\nconfig.stopBubbling = true\n")
     write("config/root.config", "lombok.accessors.chain = true\n")
     write("src/main/java/example/lombok.config", "import ../../../../config/package.config\n")
     package_config = write("config/package.config", "lombok.accessors.fluent = false\n")
+    if version.startswith("1.16."):
+        write("lombok.config", "config.stopBubbling = true\nlombok.accessors.chain = true\n")
+        package_config = write("src/main/java/example/lombok.config", "lombok.accessors.fluent = false\n")
     java = write("input.txt", "package example; @lombok.Setter public class @type@ { private int value; }")
     original = write("src/main/java/example/Pojo.java", "// Developer's uncompiled original\n")
     original_info = original.read_bytes(), original.stat().st_mtime_ns

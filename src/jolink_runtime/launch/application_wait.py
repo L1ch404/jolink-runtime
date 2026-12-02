@@ -13,7 +13,7 @@ WAIT_NEXT_STEP = (
     "Start-Sleep before calling java_status(action='status'). Avoid rapid "
     "repeated queries and do not submit this task again."
 )
-_LAUNCH_FINISHED = {"runtime_active", "failed", "cancelled", "stopped"}
+_LAUNCH_FINISHED = {"runtime_active", "completed", "failed", "cancelled", "stopped"}
 
 
 @dataclass
@@ -73,6 +73,8 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
             }
             if phase == "runtime_active":
                 payload["status"] = "restarted" if action == "restart" else "process_started"
+            elif phase == "completed":
+                payload["status"] = "completed"
             elif phase == "failed":
                 failure = snapshot.get("launch_error", {})
                 payload.update(
@@ -90,7 +92,7 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                     error_code="LAUNCH_CANCELLED",
                 )
             if action == "restart" and phase in _LAUNCH_FINISHED:
-                payload["applied"] = phase == "runtime_active"
+                payload["applied"] = phase in {"runtime_active", "completed"}
             return payload
 
         return ApplicationWait(pending=pending, result=result)
@@ -105,6 +107,13 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
     def result():
         observation = runtime._proc.observe_readiness(process)
         payload = {**initial, **observation}
+        if observation.get("status") == "completed":
+            payload.update(ok=True, running=False)
+            for name in ("next_action", "startup_wait_timed_out", "suggested_next_step", "warnings"):
+                payload.pop(name, None)
+            if action == "restart":
+                payload["applied"] = True
+            return payload
         failed = observation.get("startup_state") == "failed" or not process.is_alive()
         if failed or observation.get("startup_state") in {"ready", "unverified"}:
             for name in ("next_action", "startup_wait_timed_out"):

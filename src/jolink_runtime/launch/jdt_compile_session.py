@@ -895,7 +895,19 @@ def select_target_system_home(
         if base:
             candidates.extend(Path(base).joinpath("Java").glob("*"))
     seen: set[str] = set()
-    for candidate in candidates:
+    def installed_homes():
+        # Preserve the existing preference order. Only consult additional local
+        # registrations if none of those candidates provides this exact target.
+        yield from candidates
+        from .idea_environment import IdeaBuildPreferences, IdeaEnvironmentImporter
+        from .toolchain import JavaToolchainResolver
+
+        yield from IdeaEnvironmentImporter().registered_jdk_homes()
+        yield from (candidate.home for candidate in JavaToolchainResolver().candidates(
+            preferences=IdeaBuildPreferences(), explicit_reference=None, for_build=True,
+        ))
+
+    for candidate in installed_homes():
         home = candidate.resolve(strict=False)
         key = os.path.normcase(str(home))
         if key in seen:

@@ -14,8 +14,9 @@ from jolink_runtime.launch.toolchain import JavaToolchainCandidate
 
 
 @pytest.mark.parametrize("processor_roots", [(), (Path("resources.jar"), Path("not-created.zip"), Path("sources"))])
+@pytest.mark.parametrize("module_launch", [None, False, True])
 def test_cache_reuses_outputs_but_invalidates_changed_pom(
-    tmp_path: Path, monkeypatch, processor_roots,
+    tmp_path: Path, monkeypatch, processor_roots, module_launch,
 ) -> None:
     project = tmp_path / "project"
     source = project / "src/main/java/example/App.java"
@@ -87,6 +88,7 @@ def test_cache_reuses_outputs_but_invalidates_changed_pom(
         classpath=(project / "target/classes", dependency),
         main_class="example.App",
         working_directory=project,
+        module_launch=module_launch,
     )
     cache = ProjectLaunchCache(tmp_path / "cache")
     cache.save(
@@ -127,6 +129,7 @@ def test_cache_reuses_outputs_but_invalidates_changed_pom(
 
     assert reused is not None
     assert reused.jvm_plan.ready_port == 8080
+    assert reused.jvm_plan.module_launch is module_launch
     assert reused.jdt_plan.resource_fingerprint == plan.resource_fingerprint
     assert reused.jdt_plan.compilation_configuration == plan.compilation_configuration
     assert reused.jdt_plan.generated_source_directory == plan.generated_source_directory

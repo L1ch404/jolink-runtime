@@ -631,6 +631,8 @@ JAVA_APPLICATION_DESCRIPTION = (
     "Use java_fast_test to run tests without launching an application. "
     "Launch and restart wait up to timeout (at most 30 seconds), returning the "
     "result if finished or the original background task if still running. "
+    "A command that exits with code 0 without configured readiness returns completed "
+    "with its exit code, output tail and log_file, not a running or ready service. "
     "After editing a managed Maven/Gradle project, use restart: it detects changed "
     "sources, incrementally compiles them, and prefers "
     "HotSwap (hotswap=true by default). Incompatible changes use the same compiled "

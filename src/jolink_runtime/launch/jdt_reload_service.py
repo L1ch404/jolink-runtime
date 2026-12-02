@@ -166,7 +166,7 @@ class JdtReloadService:
                 while waiter.pending():
                     time.sleep(0.05)
                 payload = waiter.result()
-            applied = bool(payload.get("ok") and payload.get("launch_phase") == "runtime_active")
+            applied = bool(payload.get("ok") and payload.get("launch_phase") in {"runtime_active", "completed"})
             attempt.applied = applied
             attempt.startup_ms = round((time.monotonic() - started) * 1000, 1)
             # The launch observation precedes completion of this same operation.
@@ -176,7 +176,7 @@ class JdtReloadService:
             error = str(payload.pop("error", ""))
             ok = bool(payload.pop("ok", False))
             return RuntimeResult(ok=ok, error=error, data={
-                **payload, **timing, "status": "restarted" if applied else payload.get("status", "failed"),
+                **payload, **timing, "status": "restarted" if applied and payload.get("launch_phase") != "completed" else payload.get("status", "failed"),
                 "applied": applied, "apply_method": "restart", "restart_reason": reason,
                 "persistence": "jdt_workspace", "restart_loses_update": False,
             })

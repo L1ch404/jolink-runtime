@@ -43,7 +43,7 @@ import org.gradle.jvm.toolchain.JavaLauncher;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules12";
+    private static final String VERSION = "0.1.0-modules15";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private final Map<String, Map<String, String>> baselineEnvironments =
@@ -219,7 +219,9 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         GradleModuleGraph graph = new GradleModuleGraph(project, exportScope.equals("test"));
         Map<String, Object> result = exportScope.equals("test")
                 ? renderTest(project, project.getExtensions().getByType(SourceSetContainer.class))
-                : renderRuntime(project, project.getExtensions().getByType(SourceSetContainer.class));
+                : renderRuntime(project, project.getExtensions().getByType(SourceSetContainer.class), graph);
+        if (result.containsKey("runtimeLaunch"))
+            graph.runtimeArtifacts((Collection<String>) ((Map<String, Object>) result.get("runtimeLaunch")).get("classpath"));
         List<Map<String, Object>> modules = new ArrayList<>();
         for (Project module : graph.projects.values()) {
             SourceSetContainer sets = module.getExtensions().getByType(SourceSetContainer.class);
@@ -287,7 +289,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     }
 
     private Map<String, Object> renderRuntime(
-            Project project, SourceSetContainer sourceSets) throws Exception {
+            Project project, SourceSetContainer sourceSets, GradleModuleGraph graph) throws Exception {
         validateRuntimeBoundaries(project, sourceSets);
         SourceSet main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME);
         Task rawCompileJava = project.getTasks()
@@ -301,6 +303,11 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         Map<String, Object> root = commonModel(project);
         root.put("main", sourceSet(project, main));
         root.put("compileJava", compileTask(compileJava));
+        Map<String, Object> launch = ModuleConfiguration.runtime(project, compileJava, graph);
+        if (launch != null) {
+            root.put("runtimeLaunch", launch);
+            ((Map<String, Object>) root.get("main")).put("runtimeClasspath", launch.get("classpath"));
+        }
         root.put("runtimeExecution", runtimeExecution(
                 project, main, compileJava));
         return root;

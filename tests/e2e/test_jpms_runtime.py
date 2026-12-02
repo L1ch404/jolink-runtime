@@ -174,7 +174,7 @@ def _http(port):
         return response.read().decode("utf-8")
 
 
-def _native_launch(native, system, reactor, java, env, expected, log):
+def _native_launch(native, system, reactor, java, env, expected, log, *, run_task=False):
     app = native / "app" if reactor else native
     outputs = [app / "target/classes"] if system == "maven" else list((app / "build/libs").glob("*.jar"))
     if reactor:
@@ -182,10 +182,13 @@ def _native_launch(native, system, reactor, java, env, expected, log):
     port = reserve_local_port()
     command = [str(java / ("bin/java.exe" if os.name == "nt" else "bin/java")), "--module-path",
                os.pathsep.join(map(str, outputs)), "--module", "example.app/example.App", str(port)]
+    if run_task:
+        command = [str(native / ("gradlew.bat" if os.name == "nt" else "gradlew")),
+                   "--offline", "--no-daemon", "run", "--args=" + str(port)]
     with log.open("w", encoding="utf-8") as output:
         child = subprocess.Popen(command, cwd=native, env=env, stdout=output, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + (90 if run_task else 15)
             while True:
                 try:
                     assert _http(port) == expected
@@ -212,18 +215,28 @@ def test_jpms_native_test_and_application_lifecycle(tmp_path, system, reactor, p
     _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests)
 
 
-def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefire=False):
+def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefire=False, run_module=None,
+                        runtime_dependencies=False):
     project, app, source, test_source, expected_file, java, env = _fixture(
         tmp_path, system, reactor, patch_tests, legacy_surefire=legacy_surefire)
+    if run_module is not None:
+        build = project / "build.gradle"
+        build.write_text(build.read_text() + "\napply plugin: 'application'\napplication { mainClass='example.App'"
+                         + ("; mainModule='example.app'" if run_module else "") + " }\n")
+    if runtime_dependencies:
+        _runtime_only_module_fixture(project, java)
     native = tmp_path / "native"
     shutil.copytree(project, native)
     _native(_native_command(native, system), native, env, tmp_path / "native-test.log")
     upstream = "example.lib:40" if reactor else "none"
+    if runtime_dependencies:
+        upstream = "42:api.lib:runtime.lib:null" if run_module else "42:null:null:null"
 
     def expected(value):
-        return f"example.app|{upstream}|{value}|resource-v1"
+        return f"{'null' if run_module is False else 'example.app'}|{upstream}|{value}|resource-v1"
 
-    _native_launch(native, system, reactor, java, env, expected("v1"), tmp_path / "native-launch.log")
+    _native_launch(native, system, reactor, java, env, expected("v1"), tmp_path / "native-launch.log",
+                   run_task=run_module is not None)
     port = reserve_local_port()
     launch = dict(action="launch", project_path=str(app), main_class="example.App", java_home=str(java),
                   build_java_home=str(java), ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)], timeout=30)
@@ -319,6 +332,73 @@ def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefi
                     await application(session, dict(action="stop"))
 
     anyio.run(scenario)
+
+
+@pytest.mark.parametrize("run_module", [False, True])
+def test_gradle_run_task_controls_module_launch_not_compiler_descriptor(tmp_path, run_module):
+    _run_jpms_lifecycle(tmp_path, "gradle", False, False, run_module=run_module)
+
+
+def _runtime_only_module_fixture(project, java):
+    # The API module requires a runtime-only named module. A separate plain Jar
+    # must remain on the classpath; promoting every runtime Jar is not equivalent.
+    artifacts = project / "deps"
+    for name, descriptor, source in (
+        ("runtime", "module runtime.lib {exports runtimelib;}",
+         ("runtimelib/Value.java", "package runtimelib; public class Value {public static int answer(){return 42;}}")),
+        ("plain", None, ("plain/Plain.java", "package plain; public class Plain {}")),
+        ("api", "module api.lib {requires runtime.lib; exports api;}",
+         ("api/Api.java", '''package api; public class Api {public static String describe() {
+try {return runtimelib.Value.answer()+":"+Api.class.getModule().getName()+":"
++runtimelib.Value.class.getModule().getName()+":"+Class.forName("plain.Plain").getModule().getName();}
+catch(Exception failure){throw new RuntimeException(failure);}}}''')),
+    ):
+        sources = [_write(artifacts / name / source[0], source[1])]
+        if descriptor:
+            sources.append(_write(artifacts / name / "module-info.java", descriptor))
+        output = artifacts / (name + "-classes")
+        command = [str(java / "bin/javac"), "-d", str(output)]
+        if name == "api":
+            command += ["--module-path", str(artifacts / "runtime.jar")]
+        subprocess.run([*command, *map(str, sources)], check=True, capture_output=True)
+        subprocess.run([str(java / "bin/jar"), "--create", "--file", str(artifacts / (name + ".jar")),
+                        "-C", str(output), "."], check=True, capture_output=True)
+    build = project / "build.gradle"
+    build.write_text(build.read_text() + "\ndependencies {implementation files('deps/api.jar'); runtimeOnly files('deps/runtime.jar','deps/plain.jar')}\n")
+    descriptor = project / "src/main/java/module-info.java"
+    descriptor.write_text(descriptor.read_text().replace("exports example;", "exports example; requires api.lib;"))
+    source = project / "src/main/java/example/Service.java"
+    source.write_text(source.read_text().replace('return "none";', 'return api.Api.describe();'))
+
+
+@pytest.mark.parametrize("run_module", [False, True])
+def test_gradle_runtime_only_modules_and_plain_jars_keep_native_placement(tmp_path, run_module):
+    _run_jpms_lifecycle(tmp_path, "gradle", False, False, run_module=run_module, runtime_dependencies=True)
+
+
+@pytest.mark.parametrize("application_task", [False, True])
+def test_gradle_nonstandard_javaexec_must_own_main_output(tmp_path, monkeypatch, application_task):
+    original = _fixture
+
+    def fixture(*args, **kwargs):
+        result = original(*args, **kwargs)
+        build = result[0] / "build.gradle"
+        classpath = "sourceSets.main.runtimeClasspath" if application_task else "files()"
+        build.write_text(build.read_text() + """
+def mainProducer = tasks.register('deriveEntryPoint') {
+ outputs.file(layout.buildDirectory.file('entry-point.txt'))
+ doLast {throw new GradleException('entry-point producer must not execute')}
+}
+tasks.register('customExecution', JavaExec) {
+ mainClass = mainProducer.map {it.outputs.files.singleFile.text}
+ mainModule = 'example.app'
+ classpath = CLASSPATH
+}
+""".replace("CLASSPATH", classpath))
+        return result
+
+    monkeypatch.setitem(globals(), "_fixture", fixture)
+    _run_jpms_lifecycle(tmp_path, "gradle", False, False)
 
 
 def test_native_full_rebuild_can_hotswap_unchanged_module_descriptor(tmp_path):

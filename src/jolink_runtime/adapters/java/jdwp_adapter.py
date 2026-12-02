@@ -71,6 +71,7 @@ from .process_manager import (
     ReadyPortAlreadyInUseError,
     RuntimeAlreadyRunningError,
 )
+from ...launch.application_completion import ApplicationCompleted, direct_completion
 
 logger = logging.getLogger(__name__)
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -820,6 +821,7 @@ class JavaRuntime(Runtime):
                 LaunchPhase.FAILED.value,
                 LaunchPhase.CANCELLED.value,
                 LaunchPhase.STOPPED.value,
+                LaunchPhase.COMPLETED.value,
             }
         ):
             self._disconnect()
@@ -1379,6 +1381,7 @@ class JavaRuntime(Runtime):
             LaunchPhase.CANCELLED.value,
             LaunchPhase.FAILED.value,
             LaunchPhase.STOPPED.value,
+            LaunchPhase.COMPLETED.value,
         }:
             self._discard_terminal_project_attempt()
             return None
@@ -1609,6 +1612,8 @@ class JavaRuntime(Runtime):
             self._last_direct_action = copy(action)
             self._last_project_request = None
             return result
+        except ApplicationCompleted as completed:
+            return direct_completion(self, action, completed)
         except Exception as e:
             logger.error(
                 "java_runtime.jvm.run.failed launch_mode=%s target=%s jdwp_port=%s "
@@ -2110,6 +2115,7 @@ class JavaRuntime(Runtime):
                 "running": False,
                 "message": "No application is managed by this runtime",
                 **({"fast_test": fast_test} if fast_test is not None else {}),
+                **(self._proc.completed or {}),
             }
             if project is not None:
                 data.update(project)

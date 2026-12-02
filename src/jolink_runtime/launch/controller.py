@@ -21,6 +21,7 @@ from .contracts import (
 )
 from .process_supervisor import AttemptToken, OperationResult, ProcessSupervisor
 from .contracts import BuildOperationSpec
+from .application_completion import ApplicationCompleted
 
 
 class LaunchCancelled(RuntimeError):
@@ -530,6 +531,11 @@ class LaunchController:
                 return False
             attempt = record.attempt
             attempt.process_state = RuntimeProcessState.EXITED
+            if exit_code == 0:
+                attempt.startup_state = "completed"
+                attempt.transition(LaunchPhase.COMPLETED)
+                attempt.completion = {"status": "completed", "exit_code": 0, "running": False}
+                return True
             attempt.transition(LaunchPhase.FAILED)
             attempt.error_code = LaunchErrorCode.JVM_EXITED.value
             attempt.error_message = (
@@ -577,6 +583,16 @@ class LaunchController:
                             ),
                         ),
                     )
+        except ApplicationCompleted as result:
+            with self._lock:
+                if self._current is record:
+                    if record.cancel_event.is_set():
+                        self._finish_cancelled_locked(record)
+                    else:
+                        record.attempt.process_state = RuntimeProcessState.EXITED
+                        record.attempt.startup_state = "completed"
+                        record.attempt.transition(LaunchPhase.COMPLETED)
+                        record.attempt.completion = result.data
         except LaunchCancelled:
             with self._lock:
                 if self._current is record:
@@ -585,18 +601,19 @@ class LaunchController:
             with self._lock:
                 if self._current is record:
                     self._fail_locked(record, error)
-        except Exception:
+        except Exception as error:
             with self._lock:
                 if self._current is record:
                     self._fail_locked(
                         record,
                         LaunchPipelineFailure(
-                            LaunchErrorCode.LAUNCH_WORKER_FAILED,
-                            "The project-launch worker failed unexpectedly.",
-                            retryable=True,
-                            suggested_next_step=(
+                            getattr(error, "error_code", LaunchErrorCode.LAUNCH_WORKER_FAILED),
+                            str(error) if hasattr(error, "error_code") else "The project-launch worker failed unexpectedly.",
+                            retryable=getattr(error, "retryable", True),
+                            context=getattr(error, "context", {}),
+                            suggested_next_step=getattr(error, "suggested_next_step", (
                                 "Inspect the bounded build log and retry run."
-                            ),
+                            )),
                         ),
                     )
         finally:

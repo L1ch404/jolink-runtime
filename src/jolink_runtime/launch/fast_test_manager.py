@@ -29,6 +29,7 @@ from .build_log import redacted_build_log_tail as _redacted_build_log_tail
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import attach_maven_native
+from .lombok_capabilities import native_compiler_warnings
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
 from .jdt_compilation import (
     test_compilation_configuration, open_compile_session, initialize_compile_session,
@@ -215,6 +216,7 @@ class TestAttempt:
                     "test_ms", "source_changes_pending", "build_world_changes_pending",
                     "skipped_compiler_checks", "skipped_build_steps",
                     "test_execution_ids", "not_applied_test_settings",
+                    "compile_backend_reasons",
                 }
             })
             if payload.get("passed") is not True:
@@ -539,6 +541,8 @@ class FastTestManager:
                 provenance = getattr(
                     project, "runner_support_provenance", {}
                 )
+                if reasons := native_compiler_warnings(getattr(project.compiler, "modules", ())):
+                    attempt.result["compile_backend_reasons"] = list(reasons)
                 if execution_ids:
                     attempt.result["test_execution_ids"] = execution_ids
                 if adjustments:
@@ -1219,9 +1223,12 @@ class FastTestManager:
                     )[:16]
                 },
             )
-        main_processor_paths = processor_path(main_processing)
+        local_outputs = tuple(
+            m[key] for m in snapshot.get("moduleWorlds", ())
+            for key in ("output_directory", "test_output_directory"))
+        main_processor_paths = processor_path(main_processing, local_outputs=local_outputs)
         attempt.require_not_cancelled()
-        processor_entries, lombok = jdt_processor_paths(main_processing, main_processor_paths)
+        processor_entries, lombok = jdt_processor_paths(main_processing, main_processor_paths, local_outputs=local_outputs)
         method_parameters = compiler_parameters(main_scope)
         target_level = snapshot.get("compilerHighestTarget") or int(compiler_model["target_level"])
         use_build_platform = (target_level <= (build_jdk.major_version or 0) if snapshot.get("compilerNativeSourcePasses")

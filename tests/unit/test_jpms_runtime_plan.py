@@ -69,3 +69,21 @@ def test_native_output_paths_are_remapped_and_patches_merged(tmp_path):
 def test_nonmodule_compiler_needs_no_module_methods(tmp_path):
     entries = (tmp_path / "classes",)
     assert module_runtime(SimpleNamespace(), entries).classpath == entries
+
+
+def test_application_classpath_policy_is_independent_of_module_compilation(tmp_path):
+    compiler, entries, *_ = fixture(tmp_path)
+    plan = module_runtime(compiler, entries, enabled=False)
+    assert plan.name is None
+    assert plan.classpath == entries
+    assert not plan.module_path and not plan.arguments
+
+
+def test_runtime_authority_includes_runtime_only_modules_without_promoting_plain_jars(tmp_path):
+    compiler, entries, outputs, _, plain = fixture(tmp_path)
+    runtime_only = tmp_path / "runtime-only.jar"
+    plan = module_runtime(compiler, (*entries, runtime_only), runtime_name="demo.app",
+                          runtime_module_path=(outputs["main"], outputs["lib"], runtime_only))
+    assert plan.module_path == (outputs["main"], outputs["lib"], runtime_only)
+    assert plain in plan.classpath and plain not in plan.module_path
+    assert runtime_only not in plan.classpath

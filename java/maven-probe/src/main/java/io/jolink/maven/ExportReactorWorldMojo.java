@@ -75,12 +75,13 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             pending.add(selected);
             Set<String> visited = new HashSet<>();
             Set<String> testsRequired = new HashSet<>();
-            Set<MavenProject> required = new LinkedHashSet<>();
+            Map<MavenProject, Set<MavenProject>> required = new LinkedHashMap<>();
             if ("test".equals(scope)) testsRequired.add(selected.getId());
             while (!pending.isEmpty()) {
                 MavenProject p = pending.removeFirst();
                 final boolean tests = testsRequired.contains(p.getId());
                 if (!visited.add(p.getId()+":"+tests)) continue;
+                Set<MavenProject> upstream = required.computeIfAbsent(p, key -> new LinkedHashSet<>());
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, repositorySession);
                 request.setResolutionFilter((node, parents) -> node.getDependency() == null
                         || tests || !"test".equals(node.getDependency().getScope()));
@@ -95,16 +96,21 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                     MavenProject local = projects.get(a.getGroupId()+":"+a.getArtifactId()+":"+a.getVersion());
                     if (local != null && (a.getClassifier().isEmpty() || "tests".equals(a.getClassifier())) && !"pom".equals(local.getPackaging())) {
                         if ("tests".equals(a.getClassifier())) testsRequired.add(local.getId());
+                        upstream.add(local);
                         pending.add(local);
                     }
                 }
                 p.setArtifacts(artifacts);
                 p.getProperties().setProperty("jolink.probe.testSourcesRequired", Boolean.toString(tests));
-                required.add(p);
+                Set<MavenProject> processors = ReactorProcessorDependencies.collect(p,
+                        CompilerExecutions.resolve(session, p, executionPlans), tests, projects.values(),
+                        testsRequired, artifactResolver, repositorySession);
+                upstream.addAll(processors);
+                pending.addAll(processors);
             }
-            // Maven's reactor order prepares upstream modules before consumers.
-            for (MavenProject p : session.getProjects()) {
-                if (!required.contains(p)) continue;
+            // Maven's graph omits annotationProcessorPaths. Include those edges
+            // while preserving its order for unrelated modules.
+            for (MavenProject p : ReactorProcessorDependencies.order(session.getProjects(), required)) {
                 if (System.getProperty("jolink.probe.nativeCompile") != null) {
                     NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog());
                     continue;

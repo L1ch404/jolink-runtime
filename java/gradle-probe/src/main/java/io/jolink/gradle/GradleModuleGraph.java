@@ -9,6 +9,7 @@ import org.gradle.api.GradleException;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.ResolvedArtifactResult;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.bundling.Jar;
@@ -33,10 +34,15 @@ final class GradleModuleGraph {
             for (String name : Arrays.asList(source.getCompileClasspathConfigurationName(),
                     source.getRuntimeClasspathConfigurationName(), source.getAnnotationProcessorConfigurationName())) {
                 Configuration configuration = project.getConfigurations().getByName(name);
+                ProjectComponentIdentifier buildOwner = (ProjectComponentIdentifier) configuration.getIncoming()
+                        .getResolutionResult().getRoot().getId();
                 for (ResolvedArtifactResult artifact : configuration.getIncoming().getArtifacts().getArtifacts()) {
                     if (!(artifact.getId().getComponentIdentifier() instanceof ProjectComponentIdentifier)) continue;
                     ProjectComponentIdentifier id = (ProjectComponentIdentifier) artifact.getId().getComponentIdentifier();
-                    if (!id.getBuild().isCurrentBuild()) throw new GradleException(
+                    // Compare identities from the same resolution graph. Unlike
+                    // isCurrentBuild() (removed in Gradle 9), this also preserves
+                    // the distinction between same-path projects in included builds.
+                    if (!id.getBuild().equals(buildOwner.getBuild())) throw new GradleException(
                             "GRADLE_INCLUDED_BUILD_UNSUPPORTED: " + id.getDisplayName());
                     Project producer = project.getRootProject().project(id.getProjectPath());
                     SourceSetContainer sets = producer.getExtensions().getByType(SourceSetContainer.class);
@@ -67,6 +73,35 @@ final class GradleModuleGraph {
         projects.putIfAbsent(p.getPath(), p);
         if (scopes.computeIfAbsent(p, ignored -> new LinkedHashSet<>()).add(s))
             pending.add(new AbstractMap.SimpleImmutableEntry<>(p, s));
+    }
+
+    void runtimeArtifacts(Collection<String> paths) throws IOException {
+        // A modular application run task places its own Jar on the runtime
+        // path; it is not a dependency artifact of its own configuration.
+        for (String path : paths) {
+            if (artifacts.containsKey(path)) continue;
+            File file = new File(path);
+            for (Map.Entry<Project, Set<SourceSet>> entry : scopes.entrySet()) {
+                for (SourceSet source : entry.getValue()) {
+                    String kind = outputKind(entry.getKey(), source, file);
+                    if (kind == null) continue;
+                    Map<String, String> facts = new LinkedHashMap<>();
+                    facts.put("projectDirectory", entry.getKey().getProjectDir().getCanonicalPath());
+                    facts.put("kind", kind);
+                    facts.put("sourceSet", source.getName());
+                    artifacts.put(path, facts);
+                }
+            }
+        }
+    }
+
+    boolean containsMainOutput(Project project, FileCollection classpath) {
+        SourceSet main = project.getExtensions().getByType(SourceSetContainer.class).getByName("main");
+        for (File file : classpath) {
+            String kind = outputKind(project, main, file);
+            if ("classes".equals(kind) || "jar".equals(kind)) return true;
+        }
+        return false;
     }
 
     private String outputKind(Project p, SourceSet s, File file) {

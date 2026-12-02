@@ -9,6 +9,7 @@ import org.gradle.api.Project;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.bundling.Jar;
+import org.gradle.api.tasks.JavaExec;
 
 /** Read the evaluated Gradle modularity policy, without running compilation. */
 final class ModuleConfiguration {
@@ -20,27 +21,62 @@ final class ModuleConfiguration {
         // compiles an explicitly supplied module-info.java as a named module.
         result.put("moduleDescriptor", source == null ? null : source.getCanonicalPath());
         result.put("moduleName", source == null ? null : name(task.getProject(), source, task.getOptions().getEncoding()));
+        result.put("modulePath", paths(task, module, task.getClasspath()));
+        return result;
+    }
+
+    static Map<String, Object> runtime(Project project, JavaCompile compiler, GradleModuleGraph graph) throws Exception {
+        JavaExec selected = null;
+        // The application's run task remains the launch authority when the
+        // caller overrides its main class (as IDE launch configurations do).
+        Object run = project.getTasks().findByName("run");
+        if (run instanceof JavaExec) selected = (JavaExec) run;
+        if (selected == null) {
+            // Discover names without realizing every task or reading mainClass:
+            // that Provider may depend on a compiler/generated file. The caller
+            // already supplies the entry point. Multiple tasks do not establish
+            // an unambiguous runtime authority for a direct-main launch.
+            Set<String> names = project.getTasks().withType(JavaExec.class).getNames();
+            if (names.size() == 1)
+                selected = (JavaExec) project.getTasks().getByName(names.iterator().next());
+            // A lone maintenance/code-generation task is not the application's
+            // runtime merely because it is the only JavaExec in the project.
+            if (selected != null && !graph.containsMainOutput(project, selected.getClasspath())) return null;
+        }
+        if (selected == null) return null;
+        boolean module = selected.getModularity().getInferModulePath().get()
+                && selected.getMainModule().isPresent();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("taskPath", selected.getPath());
+        result.put("moduleName", module ? selected.getMainModule().get() : null);
+        result.put("modulePath", paths(compiler, module, selected.getClasspath()));
+        List<String> classpath = new ArrayList<>();
+        for (File file : selected.getClasspath()) classpath.add(file.getCanonicalPath());
+        result.put("classpath", classpath);
+        return result;
+    }
+
+    private static List<String> paths(JavaCompile task, boolean module, FileCollection classpath) throws Exception {
         Method access = JavaCompile.class.getDeclaredMethod("getJavaModuleDetector");
         access.setAccessible(true);
         Object detector = access.invoke(task);
         Object path = detector.getClass().getMethod("inferModulePath", boolean.class, FileCollection.class)
-                .invoke(detector, module, task.getClasspath());
+                .invoke(detector, module, classpath);
         Set<File> selected = new LinkedHashSet<>(((FileCollection) path).getFiles());
         if (module) for (Project producer : task.getProject().getRootProject().getAllprojects()) {
             Object compile = producer.getTasks().findByName("compileJava");
             if (!(compile instanceof JavaCompile) || descriptor((JavaCompile) compile) == null) continue;
             File output = ((JavaCompile) compile).getDestinationDirectory().get().getAsFile();
-            if (task.getClasspath().getFiles().contains(output)) selected.add(output);
+            if (classpath.getFiles().contains(output)) selected.add(output);
             Object jar = producer.getTasks().findByName("jar");
             if (jar instanceof Jar) {
                 File archive = ((Jar) jar).getArchiveFile().get().getAsFile();
-                if (task.getClasspath().getFiles().contains(archive)) selected.add(archive);
+                if (classpath.getFiles().contains(archive)) selected.add(archive);
             }
         }
         List<String> modules = new ArrayList<>();
-        for (File file : task.getClasspath()) if (selected.contains(file)) modules.add(file.getCanonicalPath());
-        result.put("modulePath", modules);
-        return result;
+        for (File file : classpath) if (selected.contains(file)) modules.add(file.getCanonicalPath());
+        return modules;
     }
 
     private static File descriptor(JavaCompile task) {

@@ -1,3 +1,4 @@
+from pathlib import Path
 from jolink_runtime.launch.maven_native_session import _deletion_refresh
 
 
@@ -26,3 +27,22 @@ def test_only_removed_java_and_selected_dependent_compiler_scopes_are_refreshed(
     assert set(refresh) == {m[k] for m in (a,b,c) for k in ("output_directory","test_output_directory")}
     assert refresh[a["output_directory"]] == (True,False)
     assert refresh[b["output_directory"]] == (False,True)
+
+
+def test_processor_only_helper_and_resource_changes_refresh_consumers(tmp_path):
+    modules = []
+    for name in ("helper", "processor", "consumer", "unrelated"):
+        root = tmp_path / name
+        modules.append({"source_roots": [str(root / "src")], "test_source_roots": [],
+                        "output_directory": str(root / "classes"), "classpath": []})
+    helper, processor, consumer, unrelated = modules
+    processor["classpath"] = [helper["output_directory"]]
+    consumer["processor_entries"] = [processor["output_directory"], helper["output_directory"]]
+    helper["preparation_resource_sets"] = [{"directory": str(tmp_path / "helper/resources")}]
+    previous = {str(Path(m["source_roots"][0]) / "Type.java"): [1, 10] for m in modules}
+    resource = str(tmp_path / "helper/resources/value.txt")
+    previous[resource] = [1, 1]
+    for changed in (str(tmp_path / "helper/src/Type.java"), resource):
+        current = {**previous, changed: [2, 20]}
+        assert _deletion_refresh(modules, previous, current) == {
+            m["output_directory"]: (False, True) for m in (helper, processor, consumer)}

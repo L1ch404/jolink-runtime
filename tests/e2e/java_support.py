@@ -129,10 +129,10 @@ async def call_workflow(session, tool: str, arguments: dict, output: Path | None
                         result = last
                         break
                 elif state.get("attempt_id") == token and state.get("launch_phase") in {
-                    "runtime_active", "failed", "cancelled", "stopped",
+                    "runtime_active", "completed", "failed", "cancelled", "stopped",
                 }:
                     # A successful status query can report a failed/stopped launch.
-                    result = {**state, "ok": state["launch_phase"] == "runtime_active"}
+                    result = {**state, "ok": state["launch_phase"] in {"runtime_active", "completed"}}
                     break
     if output is not None:
         with output.open("a", encoding="utf-8") as log:

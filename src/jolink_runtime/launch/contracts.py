@@ -28,6 +28,7 @@ class LaunchPhase(StrEnum):
     STARTING_JVM = "starting_jvm"
     WAITING_READINESS = "waiting_readiness"
     RUNTIME_ACTIVE = "runtime_active"
+    COMPLETED = "completed"
     CANCELLING = "cancelling"
     CANCELLED = "cancelled"
     FAILED = "failed"
@@ -95,6 +96,7 @@ IN_PROGRESS_LAUNCH_PHASES = frozenset(
 
 TERMINAL_LAUNCH_PHASES = frozenset(
     {
+        LaunchPhase.COMPLETED,
         LaunchPhase.CANCELLED,
         LaunchPhase.FAILED,
         LaunchPhase.STOPPED,
@@ -114,12 +116,13 @@ _NORMAL_TRANSITIONS: dict[LaunchPhase, frozenset[LaunchPhase]] = {
         {LaunchPhase.STARTING_JVM}
     ),
     LaunchPhase.STARTING_JVM: frozenset(
-        {LaunchPhase.WAITING_READINESS, LaunchPhase.RUNTIME_ACTIVE}
+        {LaunchPhase.WAITING_READINESS, LaunchPhase.RUNTIME_ACTIVE, LaunchPhase.COMPLETED}
     ),
     LaunchPhase.WAITING_READINESS: frozenset(
         {LaunchPhase.RUNTIME_ACTIVE}
     ),
-    LaunchPhase.RUNTIME_ACTIVE: frozenset({LaunchPhase.STOPPING}),
+    LaunchPhase.RUNTIME_ACTIVE: frozenset({LaunchPhase.STOPPING, LaunchPhase.COMPLETED}),
+    LaunchPhase.COMPLETED: frozenset(),
     LaunchPhase.CANCELLING: frozenset({LaunchPhase.CANCELLED}),
     LaunchPhase.STOPPING: frozenset({LaunchPhase.STOPPED}),
     LaunchPhase.CANCELLED: frozenset(),
@@ -270,6 +273,9 @@ class JvmLaunchPlan:
     startup_wait_timeout_seconds: float = 30.0
     command_materialization: str = "direct_classpath"
     module_name: str | None = None
+    # None preserves direct-main inference; a build run task can explicitly
+    # choose classpath (False) or named-module (True) execution.
+    module_launch: bool | None = None
     module_path: tuple[Path, ...] = ()
     module_arguments: tuple[str, ...] = ()
     # Per-JVM package membership, not a persisted Build World input.
@@ -312,6 +318,7 @@ class LaunchAttempt:
     retryable: bool | None = None
     suggested_next_step: str | None = None
     error_context: dict[str, Any] = field(default_factory=dict, repr=False)
+    completion: dict[str, Any] = field(default_factory=dict, repr=False)
     created_at: datetime = field(default_factory=_utc_now)
     updated_at: datetime = field(default_factory=_utc_now)
 
@@ -373,6 +380,7 @@ class LaunchAttempt:
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
+        snapshot.update(self.completion)
         if (
             self.process_state is not RuntimeProcessState.ABSENT
             and self.startup_state is not None

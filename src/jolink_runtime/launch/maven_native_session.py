@@ -13,21 +13,37 @@ from xml.etree import ElementTree as ET
 from .native_compile_session import NativeCompileSession
 from .maven_probe import ProductMavenProbe
 from .jdt_compile_session import JdtCompileError
+from .lombok_capabilities import native_lombok_reason
 
 
 def _deletion_refresh(modules, previous, current, config_roots=()):
     removed = [Path(p) for p in previous.keys() - current.keys() if p.endswith(".java")]
-    if not removed and not config_roots:
-        return {}
     scopes = {}
+    processor_outputs = set()
     for m in modules:
         output = m["output_directory"]
-        scopes[output] = (m["source_roots"], set(m["classpath"]))
+        processors = set(m.get("processor_entries", ()))
+        processor_outputs.update(processors)
+        resources = [r["directory"] for r in m.get("preparation_resource_sets", ())]
+        scopes[output] = ([*m["source_roots"], *resources], set(m["classpath"]) | processors)
         if "test_compiler" in m:
+            processors = set(m["test_compiler"].get("processor_entries", ()))
+            processor_outputs.update(processors)
             scopes[m["test_output_directory"]] = (m["test_source_roots"],
-                {output, *m["classpath"], *m["test_classpath"], *m["test_compiler"].get("classpath", ())})
+                {output, *m["classpath"], *m["test_classpath"], *m["test_compiler"].get("classpath", ()), *processors})
+    # javac's incremental source check does not watch annotationProcessorPaths.
+    # Reuse Maven's input refresh for producers and consumers when processor
+    # implementation, helper classes or resources change, without touching sources.
+    producers = processor_outputs & scopes.keys()
+    while True:
+        upstream = {dependency for out in producers for dependency in scopes[out][1] if dependency in scopes}
+        if upstream <= producers:
+            break
+        producers.update(upstream)
+    changed = [Path(p) for p in previous.keys() | current.keys() if previous.get(p) != current.get(p)]
     owners = {out for out, (roots, _) in scopes.items() if any(p.is_relative_to(r) for r in roots for p in removed)}
     affected = owners | {out for out, (roots, _) in scopes.items() if config_roots and any(Path(r) in config_roots for r in roots)}
+    affected.update(out for out in producers if any(p.is_relative_to(r) for r in scopes[out][0] for p in changed))
     while True:
         dependents = {out for out, (_, deps) in scopes.items() if deps & affected}
         if dependents <= affected:
@@ -72,12 +88,16 @@ def _config_inputs(directories):
     return inputs
 
 
-def _config_stub(dest, original):
+def _config_stub(dest, original, *, imports=True):
     if original is None:
         contents = "config.stopBubbling = true\n"  # Never inherit config from joLink's cache.
     elif not original.is_file():
         dest.unlink(missing_ok=True)
         return
+    elif not imports:
+        # This ABI predates Lombok imports. Preserve its native file contents
+        # and bubbling hierarchy instead of emitting unsupported directives.
+        contents = original.read_text(encoding="utf-8")
     else:
         try:
             # Lombok resolves relative imports as URIs, including escaped spaces/!.
@@ -105,6 +125,7 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         m["native_compile"] = {
             "build_root": str(build_root), "outputs": outputs,
             "resource_inputs": m.get("post_test_inputs", ()),
+            "extraInputTrees": m.get("preparation_resource_sets", ()),
         }
         if Path(m["module_root"]) == target:
             m["native_compile"]["maven"] = {
@@ -125,10 +146,16 @@ class MavenNativeSession(NativeCompileSession):
         self.test_source_roots = tuple(dict.fromkeys(Path(p) for m in modules for p in m["test_source_roots"]))
         self.modules, self.target = modules, target_module
         self.options = next(m["native_compile"]["maven"] for m in modules if Path(m["module_root"]) == target_module)
+        self._lombok_config_roots = {
+            Path(r) for m in modules for roots, compiler in (("source_roots", m), ("test_source_roots", m.get("test_compiler", {})))
+            if compiler.get("lombok_entries") for r in m[roots]}
         self._lombok_roots = {
             Path(r) for m in modules for roots, compiler in (("source_roots", m), ("test_source_roots", m.get("test_compiler", {})))
             if compiler.get("lombok_entries") for r in m[roots]
             if any(Path(p).is_relative_to(r) for p in m.get("prepared_source_files", {}))}
+        self._lombok_plain_config_roots = {
+            Path(r) for m in modules for roots, compiler in (("source_roots", m), ("test_source_roots", m.get("test_compiler", {})))
+            if native_lombok_reason(compiler.get("lombok_entries", ())) for r in m[roots]}
         self._config_roots_changed = set()
         self.product_files = {p for m in modules for p in m.get("post_test_products", ())}
         self.aliases = {}
@@ -157,10 +184,10 @@ class MavenNativeSession(NativeCompileSession):
     def _inputs(self):
         inputs = self._committed_inputs(super()._inputs())
         self._config_roots_changed.clear()
-        if self._lombok_roots:
+        if self._lombok_config_roots:
             directories = {Path(p).parent for p in inputs if p.endswith(".java")}
             directories.update(Path(p).parent for m in self.modules for p in m.get("prepared_source_files", {}))
-            for root in self._lombok_roots:
+            for root in self._lombok_config_roots:
                 config = _config_inputs(d for d in directories if d.is_relative_to(root))
                 if any(p not in self.stamps or self.stamps[p] != stamp for p, stamp in config.items()):
                     self._config_roots_changed.add(root)
@@ -176,11 +203,12 @@ class MavenNativeSession(NativeCompileSession):
             return None
         view = self.root / "sources" / hashlib.sha256(os.fsencode(root)).hexdigest()
         with_lombok = root in self._lombok_roots
+        imports = root not in self._lombok_plain_config_roots
         if with_lombok:
             _config_stub(view / "lombok.config", None)
             for ancestor in reversed(root.parents):
                 view = view / "p"
-                _config_stub(view / "lombok.config", ancestor / "lombok.config")
+                _config_stub(view / "lombok.config", ancestor / "lombok.config", imports=imports)
             view = view / "p"
         view.mkdir(parents=True, exist_ok=True)
         files = {}
@@ -204,7 +232,7 @@ class MavenNativeSession(NativeCompileSession):
         for rel, src in files.items():
             dest = view / rel
             if with_lombok and rel.name == "lombok.config":
-                _config_stub(dest, src)
+                _config_stub(dest, src, imports=imports)
                 continue
             # Generated files are content addressed. Source mtimes alone do
             # not distinguish two different versions of a replacement.

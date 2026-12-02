@@ -9,7 +9,62 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
-## 十个固定开源项目的复测：按实际测试和 HTTP 行为验收
+## 第二批抽样：构建依赖、运行布局和命令完成（2026-11-28）
+
+输入为两份 11 月 25 日的 Linux 记录，基线 `7654f45`。本轮在 macOS 上修复、实测；
+新证据不替代原记录，也不等于 Windows/Linux 全矩阵已重跑。
+
+- **Reactor APT 也是构建依赖。** 探针补齐只出现在 annotationProcessorPaths 中的模块及
+  传递依赖，按普通依赖与处理器依赖一起排序。处理器是本 Reactor 尚未生成的产物时，
+  共享 Maven 原生编译会话负责先编译生产者再编译消费者，外部缺失文件不混作本地产物。
+  Processor、辅助模块及资源变化会刷新消费者的编译输入；不只放宽路径存在性检查。
+  main 与 testCompile-only 两种作用域均验证冷、暖、更新、失败恢复、重开，
+  测试专用的处理器、生成测试类和资源不能进入应用 classpath。
+- **Gradle 构建身份跨版本读取。** 使用依赖解析根组件与依赖组件的构建身份比较，
+  不再调用 Gradle 9 已移除的 isCurrentBuild，也不把另一个 included build 的同名模块
+  当成本构建模块。Gradle 8.14/9.4 的同构建多模块真实 MCP，以及同名跨构建 Probe
+  都有对照。后者仍未实现生产依赖集成，不计为已支持。
+- **编译模块不等于模块化启动。** 显式读取运行任务的模块模式和运行 classpath；
+  无 mainModule 的 JavaExec 走 classpath，JPMS 运行布局包含 runtime-only 模块、
+  同时保留普通 JAR 在 classpath。新增完整 native run／Fast Test／HTTP 启动、
+  restart、错误恢复和持久重开的双模式回归，不靠给缺失的 JAR 写特例。
+  入口发现选标准 run，或 classpath 确实包含本应用 classes/JAR 的唯一 JavaExec，不为匹配 mainClass 强制求值
+  依赖尚未执行任务的 Provider。多个候选且没有明确 authority 时沿用显式 main 的启动；
+  以唯一 lazy 入口、多入口及只存在维护任务的用例验证，不按 bootRun 名称特殊处理。
+- **正常结束不是启动失败。** 无 readiness 要求的命令退出 0，返回 completed、
+  exit_code、有限输出尾部与 log_file，而不声称有运行中的服务。非零退出、取消、
+  指定 ready_port 但未就绪就退出仍分别处理。直启 class/JAR、Maven/Gradle 项目、
+  restart、异步观察与延迟退出均实测；命令完成不伪造服务 ready 或就绪时刻。
+- **共用已知 JDK 信息。** 目标平台寻找保留原候选优先级，并补充 IDEA 已登记与本地
+  Java 路径。隔离 HOME、仅登记外部 JDK17、构建和运行用 JDK21 的用例通过两条链路及重开。
+  带 error_code/context 的准备错误直接保留到启动返回，避免变成笼统 LAUNCH_WORKER_FAILED。
+- **旧 Lombok 按实际配置 API 选择现有后端。** 读取实际 JAR 的配置 API，不按仓库名
+  或版本字符串禁用。缺少当前 JDT 配置桥所需 API 时，模型明确选择项目原生 Maven 编译，
+  返回选择原因，不升级业务依赖，也不先失败再静默重试。1.16.16/1.16.20 的普通源码、
+  私有替换源码、配置变化、HTTP、失败恢复和重开已验证；现代 Lombok 的既有 JDT 路径不变。
+
+原项目证据：record-builder 所选 5/5，cicada-example 所选 5/5，冷暖重开通过；
+Solidvessel 在 Gradle 9.4 下原生 AddressTest 3/3 与 classes 通过，joLink 冷暖
+3/3（暖零编译），独立启动与 restart 实际进入两个 JVM，未验证外部服务就绪。
+UUID CLI 与 record-builder Usage 在主仓组合修复后实际输出预期内容并返回 completed，
+再次 restart 仍正确。cicada 的原 MainStart 已进入 JVM，但未配置服务 readiness，
+不能把 runtime_active 当成业务健康证明。
+Gestalt 原生所选测试 35/35、sample-module:classes 和 MainOverride 退出 0；安装包
+实测所选测试冷暖 35/35，MainOverride 使用相同两个系统属性后 launch/restart 均
+completed、退出 0，不再出现 msal4j 模块缺失。保留了依赖下载失败以及测试脚本错用
+jvm_args（正确字段为 vm_args）的早期证据，不把那些尝试当成产品回归。
+最终 modules15 wheel 在独立 venv、python -I 下以全新 joLink 缓存复验：
+Solidvessel 冷暖 3/3、Gestalt 冷暖 35/35，两者暖跑零编译，以上启动/restart 结果保持一致。
+最终可移植回归 1,550 通过；wheel 与 sdist 分别安装并完成发行包真实 JVM/HTTP/Fast Test
+检查。源码和打包资产一致，Maven Probe 为 fasttest57、Gradle Probe 为 modules15。
+
+uReplicator 的本机原生对照被 Restlet 2.4.0 仓库解析阻断，未走到编译，不宣称该原仓已验收。
+原报告的 JHash、HTTP 429、缺凭据和双方超时同样不计入已修产品故障。
+先前 U8 的 Lombok 1.18.20 / ECJ 内部转换差异不是此次配置 API 缺失，不据此关闭。
+既有 MCP 回归中，ordered-overwrite 的同字节资源仍重写文件时间戳是已有预期失败，
+内容校验通过，仍作为资源准备的性能跟进；此次没有把它改成通过或删除用例。
+
+## 首批十个项目复测结果
 
 本轮对照是 11 月 22 日在 `b700fc9` 测过的同一批提交和测试选择器。下面的数字是
 **实际执行的所选用例**，不是整仓测试数；库项目不凭测试通过宣称有可启动服务。
@@ -125,7 +180,8 @@ Java 源码修改也重新运行一次准备，普通项目不增加整树扫描
 在独立副本仅改 LexScan.flex 扩充词法规则，检查真实生成词法行为的 JUnit 先红、
 修改预期后绿；原来运行的服务仍返回旧识别结果，restart 后 HTTP 返回新识别结果。
 原项目 `jflex.Main --version` 的两次应用运行都输出正确版本并正常退出 0；
-它不是常驻服务，joLink 仍将快速退出报告为 JVM_START_FAILED，不能把它写成 ready。
+当时 joLink 将快速退出报告为 JVM_START_FAILED。11 月 28 日已修复该类命令完成语义，
+见本页第二批记录；completed 仍不等于服务 ready。
 
 MockServer 后续：main/test 的 `-XDignore.symbol.file` 现在交给项目 Maven 的真实
 编译器处理，不会当成告警删除。JDK 8 的 forked javac 可以据此编译引用隐藏平台类型

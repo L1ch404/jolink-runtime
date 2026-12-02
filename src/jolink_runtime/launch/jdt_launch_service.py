@@ -138,7 +138,16 @@ class JdtLaunchService:
                     classpath.append(entry)
             if plan.modules:
                 classpath = list(compiler.runtime_classpath(classpath))
-            modular = module_runtime(compiler, classpath, resources=prepared.resource_source_roots)
+            authority = prepared.jvm_plan
+            runtime_module_path = None
+            if authority.module_launch:
+                runtime_module_path = (compiler.runtime_classpath(authority.module_path)
+                                       if plan.modules else authority.module_path)
+                runtime_module_path = tuple(compiler.output_directory if p == prepared.module_output else p
+                                            for p in runtime_module_path)
+            modular = module_runtime(compiler, classpath, resources=prepared.resource_source_roots,
+                enabled=authority.module_launch is not False,
+                runtime_name=authority.module_name, runtime_module_path=runtime_module_path)
             module_arguments, module_path = (), ()
             if modular.name:
                 module_arguments, module_path = module_vm_arguments((), modular, compiler,
