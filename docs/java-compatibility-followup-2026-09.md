@@ -9,6 +9,34 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## Gradle 跨 included build 产物已接通
+
+此前 `GRADLE_INCLUDED_BUILD_UNSUPPORTED` 的 Java 业务依赖路径现已接通，
+不是仅删除拒绝：按 Gradle 完整构建／项目身份查生产者，保留跨构建任务引用，
+由原生 Gradle 负责所需产物，继续复用现有测试／运行隔离和无改动缓存。
+纯聚合根的入口也能查到参与构建内的 main/test，不再只搜索本构建的 subprojects。
+
+扩大用例时发现并处理了两个关联问题：
+
+1. 首次没有产物时，运行模块路径漏掉外部构建的命名模块。现在依托已配置的
+   JavaCompile / Jar 元数据补齐意图，保留自动模块的 JAR 身份，不把普通 JAR 全部推入 module-path。
+2. 把所有 included build 源码都算构建配置，会让 test-only 业务源码修改触发应用多余 Probe。
+   现在按实际准备过程消费的源码跟踪构建逻辑；普通源码仍由选中编译会话负责。
+   用真实导出事件计数验证没有额外 Probe，并保留插件源码新增、变化、失败恢复验证。
+
+回归包含同名模块、嵌套／重命名构建、聚合根、外部 APT 和 helper、test fixtures、
+test-only 隔离、资源及其目录配置变化、未加载类仍读旧应用产物、HTTP restart、错误恢复和重开。
+详细流程与当前边界见 [Gradle 多模块文档](gradle-modules.zh-CN.md)。
+这些是实际执行的构建和 MCP 场景，不代表对所有 Gradle 版本、平台和插件组合的承诺。
+
+modules16 验证：Gradle 6.9.4/JDK11 的直接与聚合根场景通过；Gradle 8.14/9.4/JDK17
+覆盖完整组合与 JPMS 冷启动，并回归既有普通多模块和 build-logic。可移植测试 1,553
+通过。wheel 与 sdist 分别隔离安装并通过真实 JVM/HTTP/Fast Test 检查；安装后的 wheel
+又运行聚合根、双用途构建的完整 MCP 流程。RxJava 原固定提交的所选测试为 7 通过、
+1 原有跳过，暖跑和重开零编译。
+早期验收夹具误在聚合根读取消费构建的 Probe 计数文件，以及使用不符项目 vendor 要求的
+测试 JDK，均保留失败记录、修正测试环境/夹具后重跑；没有据此修改业务依赖或忽略断言。
+
 ## 第二批抽样：构建依赖、运行布局和命令完成（2026-11-28）
 
 输入为两份 11 月 25 日的 Linux 记录，基线 `7654f45`。本轮在 macOS 上修复、实测；
@@ -23,7 +51,7 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 - **Gradle 构建身份跨版本读取。** 使用依赖解析根组件与依赖组件的构建身份比较，
   不再调用 Gradle 9 已移除的 isCurrentBuild，也不把另一个 included build 的同名模块
   当成本构建模块。Gradle 8.14/9.4 的同构建多模块真实 MCP，以及同名跨构建 Probe
-  都有对照。后者仍未实现生产依赖集成，不计为已支持。
+  都有对照。当时尚未实现跨构建产物集成；后续修复见上方 included build 记录。
 - **编译模块不等于模块化启动。** 显式读取运行任务的模块模式和运行 classpath；
   无 mainModule 的 JavaExec 走 classpath，JPMS 运行布局包含 runtime-only 模块、
   同时保留普通 JAR 在 classpath。新增完整 native run／Fast Test／HTTP 启动、

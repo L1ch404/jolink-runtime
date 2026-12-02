@@ -226,7 +226,12 @@ final class GradleConfigurationInputs {
                 boolean buildLogic = !primary.getProjectDir().getCanonicalPath().equals(facts.getProperty("root"));
                 for (String key : facts.stringPropertyNames()) {
                     if (key.startsWith("file.")) files.add(facts.getProperty(key));
-                    if (key.startsWith("directory.") || (buildLogic && key.startsWith("source."))) {
+                    // Included builds can provide both build logic and business
+                    // libraries. Only source actually consumed during preparation
+                    // belongs to configuration; ordinary sources belong to the
+                    // selected compiler session's incremental inputs.
+                    if (key.startsWith("directory.") || (buildLogic && key.startsWith("source.")
+                            && facts.containsKey("consumedSource." + facts.getProperty(key)))) {
                         directories.add(facts.getProperty(key));
                     }
                     if (buildLogic && key.startsWith("consumedSource.")) sourceDirectories.add(key.substring("consumedSource.".length()));

@@ -13,7 +13,7 @@ import org.gradle.api.tasks.JavaExec;
 
 /** Read the evaluated Gradle modularity policy, without running compilation. */
 final class ModuleConfiguration {
-    static Map<String, Object> compile(JavaCompile task) throws Exception {
+    static Map<String, Object> compile(JavaCompile task, Collection<Project> projects) throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         File source = descriptor(task);
         boolean module = task.getModularity().getInferModulePath().get() && source != null;
@@ -21,7 +21,7 @@ final class ModuleConfiguration {
         // compiles an explicitly supplied module-info.java as a named module.
         result.put("moduleDescriptor", source == null ? null : source.getCanonicalPath());
         result.put("moduleName", source == null ? null : name(task.getProject(), source, task.getOptions().getEncoding()));
-        result.put("modulePath", paths(task, module, task.getClasspath()));
+        result.put("modulePath", paths(task, module, task.getClasspath(), projects));
         return result;
     }
 
@@ -49,30 +49,35 @@ final class ModuleConfiguration {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("taskPath", selected.getPath());
         result.put("moduleName", module ? selected.getMainModule().get() : null);
-        result.put("modulePath", paths(compiler, module, selected.getClasspath()));
+        result.put("modulePath", paths(compiler, module, selected.getClasspath(), graph.projects.values()));
         List<String> classpath = new ArrayList<>();
         for (File file : selected.getClasspath()) classpath.add(file.getCanonicalPath());
         result.put("classpath", classpath);
         return result;
     }
 
-    private static List<String> paths(JavaCompile task, boolean module, FileCollection classpath) throws Exception {
+    private static List<String> paths(JavaCompile task, boolean module, FileCollection classpath, Collection<Project> projects) throws Exception {
         Method access = JavaCompile.class.getDeclaredMethod("getJavaModuleDetector");
         access.setAccessible(true);
         Object detector = access.invoke(task);
         Object path = detector.getClass().getMethod("inferModulePath", boolean.class, FileCollection.class)
                 .invoke(detector, module, classpath);
         Set<File> selected = new LinkedHashSet<>(((FileCollection) path).getFiles());
-        if (module) for (Project producer : task.getProject().getRootProject().getAllprojects()) {
-            Object compile = producer.getTasks().findByName("compileJava");
-            if (!(compile instanceof JavaCompile) || descriptor((JavaCompile) compile) == null) continue;
-            File output = ((JavaCompile) compile).getDestinationDirectory().get().getAsFile();
-            if (classpath.getFiles().contains(output)) selected.add(output);
-            Object jar = producer.getTasks().findByName("jar");
-            if (jar instanceof Jar) {
-                File archive = ((Jar) jar).getArchiveFile().get().getAsFile();
-                if (classpath.getFiles().contains(archive)) selected.add(archive);
-            }
+        if (module) for (Project producer : projects) {
+            CompositeProjects.read(producer, () -> {
+                Object compile = producer.getTasks().findByName("compileJava");
+                boolean named = compile instanceof JavaCompile && descriptor((JavaCompile) compile) != null;
+                if (named) {
+                    File output = ((JavaCompile) compile).getDestinationDirectory().get().getAsFile();
+                    if (classpath.getFiles().contains(output)) selected.add(output);
+                }
+                Object jar = producer.getTasks().findByName("jar");
+                if (jar instanceof Jar && (named || ((Jar) jar).getManifest().getAttributes().containsKey("Automatic-Module-Name"))) {
+                    File archive = ((Jar) jar).getArchiveFile().get().getAsFile();
+                    if (classpath.getFiles().contains(archive)) selected.add(archive);
+                }
+                return null;
+            });
         }
         List<String> modules = new ArrayList<>();
         for (File file : classpath) if (selected.contains(file)) modules.add(file.getCanonicalPath());

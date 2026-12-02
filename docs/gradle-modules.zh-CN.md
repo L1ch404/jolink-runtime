@@ -174,11 +174,34 @@ uv run python scripts/validate_gradle_modules_project.py /path/to/project \
   example.SomeTest --java-home /path/to/jdk --report /tmp/gradle-test-report.json
 ```
 
+## Composite / included build 的业务依赖
+
+跨构建的 Java 库、运行依赖、Processor 和 test fixtures 已接入同一条编译模型。
+模块按构建身份和项目路径定位，不把两个构建中的 `:lib` 混为同一模块。
+纯聚合根（只 includeBuild、入口在参与构建内）也可以通过 main_class / tests 选择入口。
+
+需要跨构建产物时沿用 Gradle 原生任务执行：Gradle 负责依赖替换、构建顺序和实际编译，
+joLink 跟踪选中的输入，把成功产物放入各自的测试／应用工作区。普通源码变化触发编译，
+无变化与重开会话复用已有产物；测试编译不发布到运行中的应用，restart 才应用更新。
+这不是为每个 included build 启动一个 JDT Worker。
+
+纳入回归的组合：
+
+- 同名模块、includeBuild 重命名、嵌套传递依赖、聚合根入口。
+- main 与 test-only 依赖、外部 Processor 及辅助模块、test fixtures JAR。
+- 外部源码与资源修改、资源目录配置变化、编译失败与恢复、无改动及跨 MCP 复用。
+- 同一构建同时提供构建插件和业务库：构建逻辑变化刷新模型，普通业务源码不冒充配置变化。
+- 首次没有 JAR/class 的命名模块和 Automatic-Module-Name JAR；遵循原生 classpath / JPMS 启动策略。
+
+实现参照 [Buildship 的 CompositeModelQuery](https://github.com/eclipse-buildship/buildship/blob/master/org.eclipse.buildship.compat/src/main/java/org/eclipse/buildship/core/internal/workspace/CompositeModelQuery.java)
+按构建读取模型的思路；没有引入 Eclipse 服务。Probe 内的 Gradle 构建身份／模型访问适配
+集中在 CompositeProjects，读取可变项目模型通过 Gradle 的项目状态访问入口完成。
+
 ## 当前尚未完成
 
-- 作为业务依赖的 composite / included build，以及无法从当前构建的 SourceSet 输出或对应 Jar 任务识别的自定义 artifact。
-  用于构建逻辑的included build已支持，不应与业务产物映射混为一项。
-- 需要先运行代码生成任务的源码；不会偷偷执行正式 Gradle 编译。
+- 无法从 SourceSet 输出或对应 Jar 任务识别的任意自定义 artifact 仍未宣称完整支持；
+  不能把上述 Java/JVM 项目证据外推成 Android、Native 或所有自定义构建模型。
+- 已声明的生成任务由现有原生编译路径执行；未声明的外部输入与副作用仍需单独验证。
 - main/test不同compiler/Processor配置已通过分工程接入，不再作为未支持项；
   其余Test filters等配置仍按[当前跟进清单](java-compatibility-followup-2026-09.md)推进。
 - Gradle 单Project此前的部分限制仍在；这轮接的是多Project公共模型。

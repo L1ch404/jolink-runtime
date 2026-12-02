@@ -53,21 +53,22 @@ tasks.register('lazyExec', JavaExec) {
                             tests=("example.AppTest",) if scope == "test" else ())
     result = subprocess.run(command, cwd=project, env=os.environ, capture_output=True, text=True, timeout=180)
     (tmp_path / "probe.log").write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    model = probe.load_model(prepared)
+    assert {item["projectPath"] for item in model["modules"]} == {":", ":lib"}
+    expected = {str(project), str(project / "lib")}
     if included:
-        assert "GRADLE_INCLUDED_BUILD_UNSUPPORTED" in result.stdout + result.stderr
-        assert "NoSuchMethodError" not in result.stdout + result.stderr
-    else:
-        assert result.returncode == 0, result.stdout + result.stderr
-        model = probe.load_model(prepared)
-        assert {item["projectPath"] for item in model["modules"]} == {":", ":lib"}
-        if scope == "runtime":
-            if additional_exec:
-                assert "runtimeLaunch" not in model
-            else:
-                assert model["runtimeLaunch"]["taskPath"] == ":lazyExec"
-        assert all(facts["projectDirectory"] == str(project / "lib")
-                   for facts in model["projectArtifacts"].values() if facts["projectDirectory"] != str(project))
-        assert not (project / "build/main-name.txt").exists()
+        expected.add(str(project / "foreign/lib"))
+        assert model["compositeCompilation"]
+    assert {item["projectDirectory"] for item in model["modules"]} == expected
+    assert {facts["projectDirectory"] for facts in model["projectArtifacts"].values()
+            if facts["projectDirectory"] != str(project)} == expected - {str(project)}
+    if scope == "runtime":
+        if additional_exec:
+            assert "runtimeLaunch" not in model
+        else:
+            assert model["runtimeLaunch"]["taskPath"] == ":lazyExec"
+    assert not (project / "build/main-name.txt").exists()
 
 
 def test_multiple_javaexec_tasks_do_not_force_entry_point_evaluation(tmp_path):

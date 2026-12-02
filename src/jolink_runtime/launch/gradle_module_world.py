@@ -120,7 +120,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     candidates = {}
     for source, compiler in scopes_and_tasks:
         candidates.update(_foreign_inputs(source, compiler))
-    native = (any(m.get("selectedVariants") for m in facts.values()) or any(needs_gradle(s, t) for s, t in scopes_and_tasks)
+    native = (model.get("compositeCompilation", False) or any(m.get("selectedVariants") for m in facts.values()) or any(needs_gradle(s, t) for s, t in scopes_and_tasks)
               or mixed_sources_present(candidates))
     output_sources = {}
     for item in facts.values():
@@ -241,7 +241,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             tasks.extend(s["archiveTask"] for s in scopes if "archiveTask" in s)
             modules[-1]["native_compile"] = {
                 "build_root": model["rootDirectory"],
-                "tasks": list(dict.fromkeys(tasks)),
+                "tasks": list(dict.fromkeys(item.get("buildPath", "") + t for t in tasks)),
                 "outputs": [*outputs, *archives],
                 "archives": archives,
                 "resource_inputs": [p for p in resource_inputs if p not in outputs],

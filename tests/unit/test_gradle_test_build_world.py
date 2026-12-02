@@ -187,6 +187,26 @@ def test_gradle_module_compilers_keep_separate_generated_directories(tmp_path):
         assert settings["generated_source_directory"] == expected
 
 
+@pytest.mark.parametrize("build_path", ["", ":renamed", ":outer:renamed"])
+def test_composite_compilation_uses_invocation_root_and_qualified_tasks(tmp_path, build_path):
+    from jolink_runtime.launch.gradle_module_world import module_world
+    project, model = _model(tmp_path)
+    module = {"projectDirectory": str(project), "buildPath": build_path}
+    for scope, task, lifecycle in (("main", "compileJava", ":lib:classes"),
+                                   ("test", "compileTestJava", ":lib:testClasses")):
+        module[task] = model[task]
+        module[scope] = dict(model[scope], classesTask=lifecycle,
+                             languageRoots=model[scope]["javaSourceDirectories"])
+    model["main"]["runtimeClasspath"] = model["compileJava"]["classpath"]
+    invocation = tmp_path / "aggregate"
+    model.update(projectDirectory=str(project), rootDirectory=str(invocation),
+                 exportScope="test", modules=[module], compositeCompilation=True)
+    _, target, _ = module_world(model)
+    native = target["native_compile"]
+    assert native["build_root"] == str(invocation)
+    assert native["tasks"] == [build_path+":lib:classes", build_path+":lib:testClasses"]
+
+
 @pytest.mark.parametrize(("scope", "action", "native"), [
     ("runtime", "compileJava", True), ("test", "compileJava", True),
     ("runtime", "compileTestJava", False), ("test", "compileTestJava", True),

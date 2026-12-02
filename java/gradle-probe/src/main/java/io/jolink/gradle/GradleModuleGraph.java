@@ -22,55 +22,61 @@ final class GradleModuleGraph {
     final Map<Project, Set<SourceSet>> scopes = new LinkedHashMap<>();
     final Set<SourceSet> variants = new LinkedHashSet<>();
     final Map<SourceSet, Jar> selectedJars = new LinkedHashMap<>();
+    final Set<String> includedRoots = new LinkedHashSet<>();
 
     GradleModuleGraph(Project target, boolean tests) throws IOException {
         List<Map.Entry<Project, SourceSet>> pending = new ArrayList<>();
+        if (!CompositeProjects.buildPath(target).isEmpty()) includedRoots.add(target.getRootDir().getCanonicalPath());
         SourceSetContainer initial = target.getExtensions().getByType(SourceSetContainer.class);
         select(target, initial.getByName("main"), pending);
         if (tests) select(target, initial.getByName("test"), pending);
         for (int i = 0; i < pending.size(); i++) {
             Project project = pending.get(i).getKey();
             SourceSet source = pending.get(i).getValue();
-            for (String name : Arrays.asList(source.getCompileClasspathConfigurationName(),
-                    source.getRuntimeClasspathConfigurationName(), source.getAnnotationProcessorConfigurationName())) {
-                Configuration configuration = project.getConfigurations().getByName(name);
-                ProjectComponentIdentifier buildOwner = (ProjectComponentIdentifier) configuration.getIncoming()
-                        .getResolutionResult().getRoot().getId();
-                for (ResolvedArtifactResult artifact : configuration.getIncoming().getArtifacts().getArtifacts()) {
-                    if (!(artifact.getId().getComponentIdentifier() instanceof ProjectComponentIdentifier)) continue;
-                    ProjectComponentIdentifier id = (ProjectComponentIdentifier) artifact.getId().getComponentIdentifier();
-                    // Compare identities from the same resolution graph. Unlike
-                    // isCurrentBuild() (removed in Gradle 9), this also preserves
-                    // the distinction between same-path projects in included builds.
-                    if (!id.getBuild().equals(buildOwner.getBuild())) throw new GradleException(
-                            "GRADLE_INCLUDED_BUILD_UNSUPPORTED: " + id.getDisplayName());
-                    Project producer = project.getRootProject().project(id.getProjectPath());
-                    SourceSetContainer sets = producer.getExtensions().getByType(SourceSetContainer.class);
-                    String path = artifact.getFile().getCanonicalPath();
-                    if (artifacts.containsKey(path)) continue;
-                    SourceSet main = sets.getByName("main");
-                    SourceSet owner = main;
-                    String kind = outputKind(producer, owner, artifact.getFile());
-                    if (kind == null) for (SourceSet candidate : sets) {
-                        if (candidate == main) continue;
-                        kind = outputKind(producer, candidate, artifact.getFile());
-                        if (kind != null) { owner = candidate; break; }
+            CompositeProjects.read(project, () -> {
+                for (String name : Arrays.asList(source.getCompileClasspathConfigurationName(),
+                        source.getRuntimeClasspathConfigurationName(), source.getAnnotationProcessorConfigurationName())) {
+                    Configuration configuration = project.getConfigurations().getByName(name);
+                    ProjectComponentIdentifier buildOwner = (ProjectComponentIdentifier) configuration.getIncoming()
+                            .getResolutionResult().getRoot().getId();
+                    for (ResolvedArtifactResult artifact : configuration.getIncoming().getArtifacts().getArtifacts()) {
+                        if (!(artifact.getId().getComponentIdentifier() instanceof ProjectComponentIdentifier)) continue;
+                        ProjectComponentIdentifier id = (ProjectComponentIdentifier) artifact.getId().getComponentIdentifier();
+                        // Compare identities from the same resolution graph. Unlike
+                        // isCurrentBuild() (removed in Gradle 9), this also preserves
+                        // the distinction between same-path projects in included builds.
+                        Project producer = id.getBuild().equals(buildOwner.getBuild())
+                                ? project.getRootProject().project(id.getProjectPath()) : CompositeProjects.producer(project, id);
+                        if (!producer.getRootDir().equals(target.getRootDir()))
+                            includedRoots.add(producer.getRootDir().getCanonicalPath());
+                        SourceSetContainer sets = producer.getExtensions().getByType(SourceSetContainer.class);
+                        String path = artifact.getFile().getCanonicalPath();
+                        if (artifacts.containsKey(path)) continue;
+                        SourceSet main = sets.getByName("main");
+                        SourceSet owner = main;
+                        String kind = outputKind(producer, owner, artifact.getFile());
+                        if (kind == null) for (SourceSet candidate : sets) {
+                            if (candidate == main) continue;
+                            kind = outputKind(producer, candidate, artifact.getFile());
+                            if (kind != null) { owner = candidate; break; }
+                        }
+                        if (kind == null) throw new GradleException("GRADLE_PROJECT_ARTIFACT_UNSUPPORTED: " + artifact.getId().getDisplayName());
+                        Map<String, String> facts = new LinkedHashMap<>();
+                        facts.put("projectDirectory", producer.getProjectDir().getCanonicalPath());
+                        facts.put("kind", kind);
+                        facts.put("sourceSet", owner.getName());
+                        artifacts.put(path, facts);
+                        if (owner != main) variants.add(owner);
+                        select(producer, owner, pending);
                     }
-                    if (kind == null) throw new GradleException("GRADLE_PROJECT_ARTIFACT_UNSUPPORTED: " + artifact.getId().getDisplayName());
-                    Map<String, String> facts = new LinkedHashMap<>();
-                    facts.put("projectDirectory", producer.getProjectDir().getCanonicalPath());
-                    facts.put("kind", kind);
-                    facts.put("sourceSet", owner.getName());
-                    artifacts.put(path, facts);
-                    if (owner != main) variants.add(owner);
-                    select(producer, owner, pending);
                 }
-            }
+                return null;
+            });
         }
     }
 
     private void select(Project p, SourceSet s, List<Map.Entry<Project, SourceSet>> pending) {
-        projects.putIfAbsent(p.getPath(), p);
+        projects.putIfAbsent(p.getRootDir().getAbsolutePath() + "\0" + p.getPath(), p);
         if (scopes.computeIfAbsent(p, ignored -> new LinkedHashSet<>()).add(s))
             pending.add(new AbstractMap.SimpleImmutableEntry<>(p, s));
     }
@@ -113,7 +119,7 @@ final class GradleModuleGraph {
             // If javac writes a versioned descriptor, the ordinary classes
             // root cannot substitute for the resolved multi-release JAR.
             Task compiler = p.getTasks().getByName(s.getCompileJavaTaskName());
-            if (!s.getName().equals("main") || (compiler instanceof JavaCompile &&
+            if (!s.getName().equals("main") || ((Jar) jar).getManifest().getAttributes().containsKey("Automatic-Module-Name") || (compiler instanceof JavaCompile &&
                     !s.getOutput().getClassesDirs().contains(((JavaCompile)compiler).getDestinationDirectory().get().getAsFile())))
                 selectedJars.put(s, (Jar) jar);
             return "jar";

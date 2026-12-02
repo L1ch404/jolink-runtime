@@ -216,7 +216,7 @@ def test_jpms_native_test_and_application_lifecycle(tmp_path, system, reactor, p
 
 
 def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefire=False, run_module=None,
-                        runtime_dependencies=False):
+                        runtime_dependencies=False, composite_dependency=None):
     project, app, source, test_source, expected_file, java, env = _fixture(
         tmp_path, system, reactor, patch_tests, legacy_surefire=legacy_surefire)
     if run_module is not None:
@@ -225,12 +225,33 @@ def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefi
                          + ("; mainModule='example.app'" if run_module else "") + " }\n")
     if runtime_dependencies:
         _runtime_only_module_fixture(project, java)
+    if composite_dependency:
+        included = project / "included"
+        _write(included / "settings.gradle", "rootProject.name='lib'")
+        _write(included / "build.gradle", """plugins {id 'java-library'}
+group='external'; version='1'
+java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion.VERSION_17}
+""" + ("jar {manifest {attributes 'Automatic-Module-Name':'external.lib'}}" if composite_dependency=="automatic" else ""))
+        _write(included / "src/main/java/ext/External.java",
+               'package ext; public class External {public static int value(){return 40;}}')
+        if composite_dependency == "named":
+            _write(included / "src/main/java/module-info.java", "module external.lib {exports ext;}")
+        settings = project / "settings.gradle"
+        settings.write_text(settings.read_text() + "\nincludeBuild('included') { name='renamed' }\n")
+        build = project / "build.gradle"
+        build.write_text(build.read_text() + "\ndependencies {implementation 'external:lib:1'}\n")
+        descriptor = project / "src/main/java/module-info.java"
+        descriptor.write_text(descriptor.read_text().replace("exports example;", "exports example; requires external.lib;"))
+        source.write_text(source.read_text().replace('return "none";',
+            'return ext.External.class.getModule().getName()+":"+ext.External.value();'))
     native = tmp_path / "native"
     shutil.copytree(project, native)
     _native(_native_command(native, system), native, env, tmp_path / "native-test.log")
     upstream = "example.lib:40" if reactor else "none"
     if runtime_dependencies:
         upstream = "42:api.lib:runtime.lib:null" if run_module else "42:null:null:null"
+    if composite_dependency:
+        upstream = "external.lib:40" if run_module else "null:40"
 
     def expected(value):
         return f"{'null' if run_module is False else 'example.app'}|{upstream}|{value}|resource-v1"
@@ -264,7 +285,10 @@ def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefi
         if succeeds:
             assert result.get("tests") == result.get("passed_count") == 1, result
         else:
-            assert result.get("error_count", 0) > 0, result
+            if result.get("compile_backend") == "gradle_native":
+                assert result.get("error_code") == "GRADLE_NATIVE_COMPILE_FAILED" and result.get("diagnostics"), result
+            else:
+                assert result.get("error_count", 0) > 0, result
         return result
 
     async def application(session, args, succeeds=True):
@@ -283,20 +307,28 @@ def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefi
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    def compiled(result):
+                        return (result.get("compiled_source_count", 0) > 0
+                                or (result.get("compile_backend") == "gradle_native"
+                                    and ("bootstrap_ms" in result or result.get("compile_ms", 0) > 0)))
+                    if composite_dependency:
+                        started = await application(session, launch)
+                        assert started.get("startup_state") == "ready", started
+                        assert _http(port) == expected("v1")
+                    assert compiled(await tests(session))
                     assert (await tests(session))["compiled_source_count"] == 0
-                    started = await application(session, launch)
+                    started = started if composite_dependency else await application(session, launch)
                     assert started.get("startup_state") == "ready", started
                     assert _http(port) == expected("v1")
                     source.write_text(source.read_text().replace('"v1"', '"v2"'), encoding="utf-8")
                     expected_file.write_text("v2")
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert compiled(await tests(session))
                     assert _http(port) == expected("v1"), "Fast Test must not publish into the live app"
                     changed = await application(session, dict(action="restart", timeout=30))
                     assert changed.get("apply_method") == "hotswap", changed
                     assert _http(port) == expected("v2")
                     test_source.write_text(test_source.read_text().replace("assertEquals(1,1)", "assertEquals(2,2)"))
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert compiled(await tests(session))
                     assert (await tests(session))["compiled_source_count"] == 0
                     assert _http(port) == expected("v2")
                     original = source.read_text()
@@ -337,6 +369,11 @@ def _run_jpms_lifecycle(tmp_path, system, reactor, patch_tests, *, legacy_surefi
 @pytest.mark.parametrize("run_module", [False, True])
 def test_gradle_run_task_controls_module_launch_not_compiler_descriptor(tmp_path, run_module):
     _run_jpms_lifecycle(tmp_path, "gradle", False, False, run_module=run_module)
+
+
+@pytest.mark.parametrize("dependency,run_module", [("named", True), ("automatic", True), ("automatic", False)])
+def test_included_module_artifacts_preserve_native_runtime_policy(tmp_path, dependency, run_module):
+    _run_jpms_lifecycle(tmp_path, "gradle", False, False, run_module=run_module, composite_dependency=dependency)
 
 
 def _runtime_only_module_fixture(project, java):

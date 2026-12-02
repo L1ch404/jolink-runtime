@@ -43,11 +43,9 @@ import org.gradle.jvm.toolchain.JavaLauncher;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules15";
+    private static final String VERSION = "0.1.0-modules16";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
-    private final Map<String, Map<String, String>> baselineEnvironments =
-            new LinkedHashMap<>();
     private String requestId;
     private String probeSha256;
     private String exportTaskName;
@@ -98,8 +96,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             // Observe a task when Gradle realizes it. Eagerly realizing every
             // Test task changes when the project's own configuration closures run.
             project.getTasks().withType(Test.class).configureEach(task ->
-                    baselineEnvironments.put(
-                            task.getPath(), stringify(task.getEnvironment())));
+                    task.getExtensions().getExtraProperties().set(
+                            exportTaskName + ".environment", stringify(task.getEnvironment())));
         }
         registerSlowCompileGate(project);
     }
@@ -145,13 +143,16 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         task.setDescription("Export a private task-native Java Build World.");
         // Resolve dependencies while Gradle builds this task's graph (under
         // project locking), not from the global projectsEvaluated listener.
-        task.dependsOn((java.util.concurrent.Callable<List<Task>>) () -> {
+        task.dependsOn((java.util.concurrent.Callable<List<Object>>) () -> {
             Project target = selectTarget(project);
             GradleModuleGraph graph = new GradleModuleGraph(target, exportScope.equals("test"));
-            List<Task> resources = new ArrayList<>();
+            List<Object> resources = new ArrayList<>();
             for (Project module : graph.projects.values()) {
-                for (SourceSet s : graph.scopes.get(module))
-                    resources.add(module.getTasks().getByName(s.getProcessResourcesTaskName()));
+                CompositeProjects.read(module, () -> {
+                    for (SourceSet s : graph.scopes.get(module))
+                        resources.add(CompositeProjects.taskReference(project, module.getTasks().getByName(s.getProcessResourcesTaskName())));
+                    return null;
+                });
             }
             return resources;
         });
@@ -214,54 +215,67 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         restrict(output);
     }
 
-    private String render(Project project) throws Exception {
-        project = selectTarget(project.getRootProject());
+    private String render(Project rootProject) throws Exception {
+        Project project = selectTarget(rootProject.getRootProject());
         GradleModuleGraph graph = new GradleModuleGraph(project, exportScope.equals("test"));
-        Map<String, Object> result = exportScope.equals("test")
-                ? renderTest(project, project.getExtensions().getByType(SourceSetContainer.class))
-                : renderRuntime(project, project.getExtensions().getByType(SourceSetContainer.class), graph);
+        Map<String, Object> result = CompositeProjects.read(project, () -> exportScope.equals("test")
+                ? renderTest(project, project.getExtensions().getByType(SourceSetContainer.class), graph)
+                : renderRuntime(project, project.getExtensions().getByType(SourceSetContainer.class), graph));
+        result.put("rootDirectory", canonical(rootProject.getRootDir()));
         if (result.containsKey("runtimeLaunch"))
             graph.runtimeArtifacts((Collection<String>) ((Map<String, Object>) result.get("runtimeLaunch")).get("classpath"));
         List<Map<String, Object>> modules = new ArrayList<>();
         for (Project module : graph.projects.values()) {
-            SourceSetContainer sets = module.getExtensions().getByType(SourceSetContainer.class);
-            SourceSet main = sets.getByName("main");
-            // An auxiliary-only project dependency must not resolve or compile
-            // an unrelated main SourceSet. The launch/test target always has main.
-            SourceSet primary = graph.scopes.get(module).contains(main) ? main : graph.scopes.get(module).iterator().next();
-            Map<String, Object> facts = commonModel(module);
-            facts.put("main", module.equals(project) ? result.get("main") : sourceSet(module, primary));
-            if (primary == main && graph.selectedJars.containsKey(main))
-                DeclaredOutputs.describeArchive(graph.selectedJars.get(main), (Map<String,Object>)facts.get("main"));
-            facts.put("compileJava", module.equals(project) ? result.get("compileJava")
-                    : compileTask((JavaCompile) module.getTasks().getByName(primary.getCompileJavaTaskName())));
-            if (module.equals(project) && exportScope.equals("test")) {
-                facts.put("test", result.get("test"));
-                facts.put("compileTestJava", result.get("compileTestJava"));
-            }
-            Map<String, Object> variants = new LinkedHashMap<>();
-            for (SourceSet s : graph.scopes.get(module)) {
-                if (!graph.variants.contains(s)) continue;
-                Map<String, Object> variant = sourceSet(module, s);
-                variant.put("compileTask", compileTask((JavaCompile) module.getTasks().getByName(s.getCompileJavaTaskName())));
-                DeclaredOutputs.describeArchive(graph.selectedJars.get(s), variant);
-                variants.put(s.getName(), variant);
-            }
-            if (!variants.isEmpty()) facts.put("selectedVariants", variants);
-            modules.add(facts);
+            modules.add(CompositeProjects.read(module, () -> {
+                SourceSetContainer sets = module.getExtensions().getByType(SourceSetContainer.class);
+                SourceSet main = sets.getByName("main");
+                // An auxiliary-only project dependency must not resolve or compile
+                // an unrelated main SourceSet. The launch/test target always has main.
+                SourceSet primary = graph.scopes.get(module).contains(main) ? main : graph.scopes.get(module).iterator().next();
+                Map<String, Object> facts = commonModel(module);
+                facts.put("buildPath", CompositeProjects.buildPath(module));
+                facts.put("main", module.equals(project) ? result.get("main") : sourceSet(module, primary));
+                if (primary == main && graph.selectedJars.containsKey(main))
+                    DeclaredOutputs.describeArchive(graph.selectedJars.get(main), (Map<String,Object>)facts.get("main"));
+                facts.put("compileJava", module.equals(project) ? result.get("compileJava")
+                        : compileTask((JavaCompile) module.getTasks().getByName(primary.getCompileJavaTaskName()), graph));
+                if (module.equals(project) && exportScope.equals("test")) {
+                    facts.put("test", result.get("test"));
+                    facts.put("compileTestJava", result.get("compileTestJava"));
+                }
+                Map<String, Object> variants = new LinkedHashMap<>();
+                for (SourceSet s : graph.scopes.get(module)) {
+                    if (!graph.variants.contains(s)) continue;
+                    Map<String, Object> variant = sourceSet(module, s);
+                    variant.put("compileTask", compileTask((JavaCompile) module.getTasks().getByName(s.getCompileJavaTaskName()), graph));
+                    DeclaredOutputs.describeArchive(graph.selectedJars.get(s), variant);
+                    variants.put(s.getName(), variant);
+                }
+                if (!variants.isEmpty()) facts.put("selectedVariants", variants);
+                return facts;
+            }));
         }
         result.put("modules", modules);
         result.put("projectArtifacts", graph.artifacts);
-        result.putAll(GradleConfigurationInputs.collect(project.getRootProject(), outputPath(), scriptInputs));
+        result.put("compositeCompilation", !graph.includedRoots.isEmpty());
+        result.putAll(GradleConfigurationInputs.collect(rootProject.getRootProject(), outputPath(), scriptInputs));
         return json(result) + "\n";
     }
 
     private Project selectTarget(Project root) throws IOException {
+        List<Project> matches = matchingProjects(root.getAllprojects());
+        if (matches.isEmpty()) matches = matchingProjects(CompositeProjects.includedProjects(root));
+        if (matches.size() == 1) return matches.get(0);
+        throw boundary("GRADLE_TARGET_PROJECT_UNRESOLVED",
+                "Select a main class or test classes belonging to one Java subproject.");
+    }
+
+    private List<Project> matchingProjects(Collection<Project> projects) throws IOException {
         String main = property("jolink.gradle.mainClass", "");
         String tests = property("jolink.gradle.testClasses", "");
         String directory = property("jolink.gradle.targetDirectory", "");
         List<Project> matches = new ArrayList<>();
-        for (Project project : root.getAllprojects()) {
+        for (Project project : projects) {
             SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
             if (sets == null || sets.findByName("main") == null) continue;
             if (!main.isEmpty() || !tests.isEmpty()) {
@@ -283,9 +297,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             } else if (!directory.isEmpty() && !canonical(project.getProjectDir()).equals(directory)) continue;
             matches.add(project);
         }
-        if (matches.size() == 1) return matches.get(0);
-        throw boundary("GRADLE_TARGET_PROJECT_UNRESOLVED",
-                "Select a main class or test classes belonging to one Java subproject.");
+        return matches;
     }
 
     private Map<String, Object> renderRuntime(
@@ -302,7 +314,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         JavaCompile compileJava = (JavaCompile) rawCompileJava;
         Map<String, Object> root = commonModel(project);
         root.put("main", sourceSet(project, main));
-        root.put("compileJava", compileTask(compileJava));
+        root.put("compileJava", compileTask(compileJava, graph));
         Map<String, Object> launch = ModuleConfiguration.runtime(project, compileJava, graph);
         if (launch != null) {
             root.put("runtimeLaunch", launch);
@@ -314,7 +326,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     }
 
     private Map<String, Object> renderTest(
-            Project project, SourceSetContainer sourceSets) throws Exception {
+            Project project, SourceSetContainer sourceSets, GradleModuleGraph graph) throws Exception {
         validateTestBoundaries(project, sourceSets);
         SourceSet main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME);
         SourceSet test = sourceSets.getByName(SourceSet.TEST_SOURCE_SET_NAME);
@@ -335,8 +347,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         Map<String, Object> root = commonModel(project);
         root.put("main", sourceSet(project, main));
         root.put("test", sourceSet(project, test));
-        root.put("compileJava", compileTask(compileJava));
-        root.put("compileTestJava", compileTask(compileTestJava));
+        root.put("compileJava", compileTask(compileJava, graph));
+        root.put("compileTestJava", compileTask(compileTestJava, graph));
         root.put("testRuntime", testTask(testTask));
         return root;
     }
@@ -476,7 +488,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         return result;
     }
 
-    private Map<String, Object> compileTask(JavaCompile task)
+    private Map<String, Object> compileTask(JavaCompile task, GradleModuleGraph graph)
             throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         compileActions.describe(task, result);
@@ -490,7 +502,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("sourcePath", task.getOptions().getSourcepath() == null
                 ? null : orderedFiles(task.getOptions().getSourcepath().getFiles()));
         result.put("classpath", orderedFiles(task.getClasspath().getFiles()));
-        result.put("jpms", ModuleConfiguration.compile(task));
+        result.put("jpms", ModuleConfiguration.compile(task, graph.projects.values()));
         result.put("destinationDirectory", canonical(
                 task.getDestinationDirectory().get().getAsFile()));
         result.put("encoding", task.getOptions().getEncoding() == null
@@ -595,7 +607,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("systemPropertiesIdentity", identity(properties));
 
         Map<String, String> environment = stringify(task.getEnvironment());
-        Map<String, String> baseline = baselineEnvironments.get(task.getPath());
+        Map<String, String> baseline = (Map<String, String>) task.getExtensions().getExtraProperties()
+                .get(exportTaskName + ".environment");
         if (baseline == null) {
             throw new IllegalStateException(
                     "Test task environment baseline was not captured.");
