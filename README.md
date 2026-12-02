@@ -68,6 +68,18 @@ For Chinese instructions, use [the Chinese installation guide](https://github.co
 
 ## Why joLink
 
+
+### When NOT to use joLink
+
+If your project is small and `mvn test` finishes in 3–5 seconds, **do not use joLink**. Letting your coding agent run standard Maven/Gradle commands directly in the terminal is simpler and has zero background overhead.
+
+**joLink is built specifically for heavy Java codebases and constrained machines:**
+- Full `mvn test` or multi-module builds take **minutes** instead of seconds;
+- Cold-starting your Spring Boot application takes **30+ seconds** per edit-verify loop;
+- Your coding agent needs to run inside a **headless Linux environment or sandbox** without a full desktop IDE.
+
+In those codebases, persistent JDT compilation and HotSwap cut isolated test runs from **2–3 minutes down to ~15 seconds**, and method-body edits to **around 1 second**.
+
 Coding agents are good at reading and changing code, but they can become stuck
 in a loop of static assumptions:
 
