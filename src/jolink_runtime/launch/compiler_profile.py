@@ -220,7 +220,7 @@ def classify_compiler_arguments(
             )
             index += 2
             continue
-        if argument in {"-Xlint", "-nowarn", "-deprecation"} or argument.startswith(
+        if argument in {"-Xlint", "-nowarn", "-deprecation", "-verbose", "-Xdiags:compact", "-Xdiags:verbose"} or argument.startswith(
             "-Xlint:"
         ):
             decisions.append(
@@ -238,7 +238,7 @@ def classify_compiler_arguments(
             ))
             index += 1
             continue
-        if argument == "-proc:none":
+        if argument in {"-proc:none", "-proc:full"}:
             decisions.append(
                 CompilerArgumentDecision(
                     argument=argument,

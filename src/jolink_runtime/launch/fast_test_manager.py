@@ -29,6 +29,7 @@ from .build_log import redacted_build_log_tail as _redacted_build_log_tail
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import attach_maven_native
+from .maven_compiler_policy import jdt_preference
 from .lombok_capabilities import native_compiler_warnings
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
 from .jdt_compilation import (
@@ -1212,8 +1213,9 @@ class FastTestManager:
             native_maven=any(m.get("native_compile", {}).get("maven") for m in snapshot.get("moduleWorlds", ())),
         )
         if any(m.get("native_compile", {}).get("maven") for m in snapshot.get("moduleWorlds", ())):
-            unsupported_test_compiler = [name for name in unsupported_test_compiler
-                                         if name != "testCompile.compilerVersion"]
+            # The native session executes Maven's selected compiler configurations;
+            # they no longer need a second JDT-specific interpretation here.
+            unsupported_test_compiler = []
         if unsupported_test_compiler:
             raise FastTestManagerError(
                 "FAST_TEST_COMPILER_CONFIGURATION_UNSUPPORTED",
@@ -1603,6 +1605,8 @@ class FastTestManager:
 
         def shared(name: str) -> bool:
             observed = values.get(name, [])
+            if jdt_preference(name, observed):
+                return True
             if not observed:
                 return False
             if name in expected_levels:
@@ -1632,14 +1636,10 @@ class FastTestManager:
                 return {
                     value.casefold() for value in observed
                 } <= {"true", "false"}
-            if name in {"showWarnings", "showDeprecation", "debug",
-                        "testShowWarnings", "testCompile.showWarnings",
-                        "testCompile.showDeprecation", "testCompile.debug"}:
+            if name == "testShowWarnings":
                 # Development compilation collects errors only and always
                 # retains debug attributes, independently of native preferences.
                 return {value.casefold() for value in observed} <= {"true", "false"}
-            if name in {"debuglevel", "testCompile.debuglevel"}:
-                return True  # source/lines/vars are all kept for joLink debugging.
             if name in {"testCompile.generatedSourcesDirectory", "testCompile.generatedTestSourcesDirectory"}:
                 # The Probe exports each active goal's resolved generated output
                 # directory; both compilation paths use it for source origins.

@@ -51,7 +51,7 @@ import org.codehaus.plexus.util.xml.Xpp3Dom;
 )
 public final class ExportBuildWorldMojo extends AbstractMojo {
     private static final String SCHEMA = "jolink.maven-build-world-probe.v2";
-    private static final String PROBE_VERSION = "0.1.0-fasttest59";
+    private static final String PROBE_VERSION = "0.1.0-fasttest61";
     private static final String IMPLEMENTATION_ID_RESOURCE =
         "/META-INF/jolink/probe-implementation-id.txt";
     private static final String PROCESSOR_SERVICE =
@@ -724,8 +724,9 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         Xpp3Dom configuration = selected.configuration;
         String proc = childValue(configuration, "proc");
         List<String> arguments = compilerArguments(configuration);
-        boolean disabledArgument = arguments.contains("-proc:none") && (proc.isEmpty() || "none".equalsIgnoreCase(proc));
-        if (disabledArgument) proc = "none";
+        for (String argument : arguments)
+            if (java.util.Arrays.asList("-proc:none", "-proc:full", "-proc:only").contains(argument))
+                proc = argument.substring("-proc:".length());
         String processingMode = processingMode(proc);
         List<String> options = compilerOptions(configuration);
         List<String> explicitNames = childValues(
@@ -743,9 +744,9 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         int legacyOptionCount = legacyProcessorOptionCount(configuration);
         int procPropertyCount = procPropertySourceCount();
         int unmodeledCompilerArgCount =
-            unmodeledProcessorCompilerArgCount(configuration, disabledArgument);
+            unmodeledProcessorCompilerArgCount(configuration);
         boolean executionConfiguration = hasProcessorConfiguration(configuration);
-        if (procPropertyCount > 0) {
+        if (proc.contains("${")) {
             return new ProcessorFacts(
                 processingMode,
                 "PROC_PROPERTY_UNRESOLVED",
@@ -916,7 +917,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
             || child(configuration, "annotationProcessors") != null
             || !childValue(configuration, "proc").isEmpty()
             || !compilerOptions(configuration).isEmpty()
-            || unmodeledProcessorCompilerArgCount(configuration, false) > 0
+            || unmodeledProcessorCompilerArgCount(configuration) > 0
         ) {
             return true;
         }
@@ -956,11 +957,11 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
     }
 
     private static int unmodeledProcessorCompilerArgCount(
-        Xpp3Dom configuration, boolean disabledArgument
+        Xpp3Dom configuration
     ) {
         int count = 0;
         for (String arg : compilerArguments(configuration)) {
-            if (disabledArgument && "-proc:none".equals(arg)) continue;
+            if (java.util.Arrays.asList("-proc:none", "-proc:full", "-proc:only").contains(arg)) continue;
             if (isUnmodeledProcessorCompilerArg(arg)) count++;
         }
         Xpp3Dom legacy = child(configuration, "compilerArguments");

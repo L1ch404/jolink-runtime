@@ -61,7 +61,7 @@ final class TestRuntimeConfiguration {
                     ExportBuildWorldMojo.field(out, "kind", kind, true);
                     try {
                         append(out, project, session, plugin, id, goal, kind, plugins, plans, modular);
-                        if (!plugin.getDependencies().isEmpty() && !"runtime".equals(System.getProperty("jolink.probe.scope"))
+                        if (!"runtime".equals(System.getProperty("jolink.probe.scope"))
                                 && Boolean.parseBoolean(project.getProperties().getProperty("jolink.probe.testSourcesRequired", "true"))) {
                             TestProviderDependencies provider = TestProviderDependencies.resolve(plugin, project, resolver, repositorySession);
                             if (provider != null) {

@@ -72,6 +72,19 @@ final class CompilerExecutions {
                 // overrides, without executing its compiler goal.
                 plans.setupMojoExecution(session, project, execution);
                 PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
+                // A property alone need not appear in the effective POM's plugin XML.
+                // Use the installed Mojo's binding, not a guessed property-name map:
+                // old compiler versions do not bind every modern maven.compiler.* option.
+                for (Xpp3Dom bound : execution.getConfiguration().getChildren()) {
+                    if (selected.getChild(bound.getName()) != null || bound.getValue() == null
+                            || !bound.getValue().startsWith("${maven.compiler.")) continue;
+                    Object value = evaluator.evaluate(bound.getValue());
+                    if (value instanceof String || value instanceof Number || value instanceof Boolean || value instanceof File) {
+                        Xpp3Dom resolved = new Xpp3Dom(bound.getName());
+                        resolved.setValue(value.toString());
+                        selected.addChild(resolved);
+                    }
+                }
                 String parameter = "compile".equals(goal) ? "generatedSourcesDirectory" : "generatedTestSourcesDirectory";
                 Xpp3Dom node = execution.getConfiguration().getChild(parameter);
                 File generated = null;

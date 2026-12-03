@@ -17,6 +17,7 @@ from .maven_compile_scope import (
 from .processor_path import jdt_processor_paths, processor_path, processor_settings
 from .module_configuration import module_configuration, unrepresented_patches
 from .lombok_capabilities import native_lombok_reason
+from .maven_compiler_policy import native_compiler_required
 
 
 def skipped_preparation_steps(modules) -> tuple[str, ...]:
@@ -42,9 +43,8 @@ def _platform_home(build_jdk, compiler, mixed_target=None):
     return select_target_system_home((build_jdk.home,), compiler["target_level"])
 
 
-def _requires_native_compiler(compiler, profile):
-    # This javac switch changes platform symbol visibility, not just diagnostics.
-    return compiler["native_legacy"] or "-XDignore.symbol.file" in profile.unresolved_arguments
+def _requires_native_compiler(compiler, profile, configurations):
+    return compiler["native_legacy"] or native_compiler_required(configurations, profile)
 
 
 def load_module_worlds(
@@ -178,9 +178,8 @@ def load_module_worlds(
             }
         )
         if (any(str(path) in local_outputs for path in factories)
-                or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile)
+                or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile, configurations)
                 or lombok_reason
-                or any(c.find("{*}compilerVersion") is not None for c in configurations)
                 or any(p.is_relative_to(r) for p in replacements for r in snapshot["compileSourceRoots"])):
             modules[-1]["native_main_compile"] = True
             modules[-1]["target_level"] = mixed_target or compiler["target_level"]
@@ -199,8 +198,7 @@ def load_module_worlds(
             )
             test_configs = maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
             test_profile = maven._compiler_argument_profile(test_configs)
-            if (snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(test_model, test_profile)
-                    or any(c.find("{*}compilerVersion") is not None for c in test_configs)
+            if (snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(test_model, test_profile, test_configs)
                     or any(p.is_relative_to(r) for p in replacements for r in snapshot["testCompileSourceRoots"])):
                 modules[-1]["native_test_compile"] = True
             if unrepresented_patches(test_profile, allowed_patches, directory):

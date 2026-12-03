@@ -49,6 +49,8 @@ final class TestProviderDependencies {
                 continue;
             }
             CollectRequest request = new CollectRequest().setRepositories(project.getRemotePluginRepositories());
+            for (org.apache.maven.artifact.Artifact artifact : project.getArtifacts())
+                request.addManagedDependency(new Dependency(RepositoryUtils.toArtifact(artifact), "runtime"));
             request.addDependency(dep.setScope("runtime"));
             boolean seenRoot = false, engine = false;
             List<String> missing = new ArrayList<>();
@@ -81,6 +83,21 @@ final class TestProviderDependencies {
                 result.extra.addAll(missing);
             } else if (!missing.isEmpty()) return null; // Not an engine; only an already-present closure is represented.
         }
+        // Surefire's smart engine resolution: plugin-side engine selection wins;
+        // otherwise an API-only project uses that API's exact engine version.
+        // Do not choose versions from whatever jars happen to be cached locally.
+        if (result.framework == null && !projectFiles.containsKey("org.junit.jupiter:junit-jupiter-engine:jar:")) {
+            org.apache.maven.artifact.Artifact api = project.getArtifactMap().get("org.junit.jupiter:junit-jupiter-api");
+            if (api != null) {
+                platformVersion = addEngine("org.junit.jupiter", "junit-jupiter-engine", api.getBaseVersion(),
+                        project, resolver, session, runtime, result);
+                if ((project.getArtifactMap().containsKey("junit:junit") || project.getArtifactMap().containsKey("junit:junit-dep"))
+                        && !projectFiles.containsKey("org.junit.vintage:junit-vintage-engine:jar:"))
+                    addEngine("org.junit.vintage", "junit-vintage-engine", api.getBaseVersion(),
+                            project, resolver, session, runtime, result);
+                result.select("junit5");
+            }
+        }
         if ("junit5".equals(result.framework) && platformVersion != null
                 && !projectFiles.containsKey("org.junit.platform:junit-platform-engine:jar:")
                 && !runtime.containsKey("org.junit.platform:junit-platform-launcher:jar:")) {
@@ -92,5 +109,30 @@ final class TestProviderDependencies {
                     project.getRemotePluginRepositories(), "plugin")).getArtifact().getFile().getCanonicalPath());
         }
         return result;
+    }
+
+    private static String addEngine(String group, String name, String version, MavenProject project,
+            RepositorySystem resolver, RepositorySystemSession session, Map<String,File> runtime,
+            TestProviderDependencies result) throws Exception {
+        CollectRequest request = new CollectRequest().setRepositories(project.getRemotePluginRepositories());
+        request.addDependency(new Dependency(new DefaultArtifact(group, name, "jar", version), "runtime"));
+        // Retain the project's dependency mediation, as Surefire narrows provider
+        // dependencies against test dependencies before creating its classloader.
+        for (org.apache.maven.artifact.Artifact artifact : project.getArtifacts())
+            request.addManagedDependency(new Dependency(RepositoryUtils.toArtifact(artifact), "runtime"));
+        String platform = null;
+        for (ArtifactResult resolved : resolver.resolveDependencies(session, new DependencyRequest(request,
+                (node, parents) -> node.getDependency() == null ||
+                        Arrays.asList("compile", "runtime", "").contains(node.getDependency().getScope()))).getArtifactResults()) {
+            Artifact artifact = resolved.getArtifact();
+            String id = key(artifact);
+            if ("org.junit.platform:junit-platform-engine:jar:".equals(id)) platform = artifact.getVersion();
+            if (!runtime.containsKey(id)) {
+                File file = artifact.getFile().getCanonicalFile();
+                runtime.put(id, file);
+                result.extra.add(file.getPath());
+            }
+        }
+        return platform;
     }
 }
