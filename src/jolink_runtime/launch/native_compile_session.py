@@ -38,6 +38,7 @@ class NativeCompileSession:
         # these same tasks will rewrite. Test and application have separate baselines.
         produced = {Path(p) for m in modules for p in m["native_compile"].get("extraGeneratedPaths", ())}
         generated = set(self._outputs) | produced
+        self.generated_inputs = produced
         self.producer_inputs = []
         for m in modules:
             plan = m["native_compile"]
@@ -58,6 +59,7 @@ class NativeCompileSession:
         self.last_close_clean = False
         self.working_compile_state = "unknown"
         self.stamps = {}
+        self.failed_inputs = None
         self.digests = {}
         self.pending = {}
         self._index_dirty = False
@@ -85,10 +87,28 @@ class NativeCompileSession:
 
     def workspace_source_changes(self):
         now = self._inputs()
-        return tuple(Path(p) for p in self.stamps.keys() | now.keys() if self.stamps.get(p) != now.get(p))
+        # Reverting a failed edit can equal the last successful inputs, but the
+        # native compiler's working outputs may still be partial. Rebuild then.
+        failed = self.failed_inputs if self.failed_inputs is not None else self.stamps
+        return tuple(Path(p) for p in self.stamps.keys() | now.keys() | failed.keys()
+                     if self.stamps.get(p) != now.get(p) or failed.get(p) != now.get(p))
 
     def _committed_inputs(self, before):
-        return before
+        # Generators create/change Java files during compilation. Record those
+        # owned outputs after the build, keeping the pre-build snapshot of other
+        # inputs so concurrent edits remain pending. Do not stop watching a
+        # source directory merely because a generator declares it as an output.
+        roots = [p for p in self.generated_inputs if any(p.is_relative_to(r) or r.is_relative_to(p)
+                                                       for r in self.workspace_source_roots())]
+        if not roots:
+            return before
+        result = {p: stamp for p, stamp in before.items() if not any(Path(p).is_relative_to(r) for r in roots)}
+        for root in roots:
+            for path in root.rglob("*") if root.is_dir() else (root,):
+                if path.suffix in LANGUAGE_SUFFIXES and path.is_file():
+                    st = path.stat()
+                    result[str(path)] = [st.st_mtime_ns, st.st_size]
+        return result
 
     def start(self, *, reuse_workspace=False, run_operation=None, probe_refreshed=False):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -120,6 +140,7 @@ class NativeCompileSession:
         result = (run_operation(spec) if run_operation else
                   self.supervisor.run(spec, owner=AttemptToken(uuid.uuid4().hex, 1)))
         if not result.succeeded:
+            self.failed_inputs = before
             self.working_compile_state = "failed"
             self.last_compile_diagnostics = ({"message": "\n".join(redacted_build_log_tail(log))},)
             self.last_compile_error_count = len(self.last_compile_diagnostics)
@@ -157,7 +178,10 @@ class NativeCompileSession:
             stale.unlink(missing_ok=True)
             self.pending[key] = True
         self.stamps, self.digests = self._committed_inputs(before), digests
+        self.failed_inputs = None
         self.working_compile_state = "valid"
+        self.last_compile_diagnostics = ()
+        self.last_compile_error_count = 0
         self.ready = True
         self._index_dirty = True
         self.save_source_index()
