@@ -49,6 +49,7 @@ from .jdt_compile_session import (
     SUPPORTED_JAVA_LEVELS,
     JdtCompileError,
     PersistentJdtCompileSession,
+    select_target_system_home,
 )
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
 from .maven_probe import MavenProbeError, ProductMavenProbe
@@ -1759,41 +1760,14 @@ class FastTestManager:
         candidates: list[Path] = [build_jdk.home]
         for homes in preferences.jdk_homes_by_name.values():
             candidates.extend(homes)
-        java_home = os.environ.get("JAVA_HOME")
-        if java_home:
-            candidates.append(Path(java_home))
-        seen: set[str] = set()
-        for raw in candidates:
-            home = raw.expanduser().resolve(strict=False)
-            key = os.path.normcase(str(home))
-            if key in seen:
-                continue
-            seen.add(key)
-            release = home / "release"
-            try:
-                text = release.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            major = JavaToolchainCandidate(
-                home=home,
-                java_executable=home / "bin/java",
-                javac_executable=home / "bin/javac",
-                source="fast_test_target",
-            ).major_version
-            platform_available = (
-                (
-                    (home / "jre/lib/rt.jar").is_file()
-                    or (home / "lib/rt.jar").is_file()
-                )
-                if target_level == 8
-                else (home / "lib/jrt-fs.jar").is_file()
-            )
-            if major == target_level and platform_available:
-                return home
-        raise FastTestManagerError(
-            "FAST_TEST_TARGET_JDK_UNAVAILABLE",
-            f"Fast Test requires a local Java {target_level} target JDK.",
-        )
+        try:
+            return select_target_system_home(candidates, target_level)
+        except JdtCompileError as error:
+            if error.error_code != "JDT_TARGET_PLATFORM_UNAVAILABLE":
+                raise
+            raise FastTestManagerError(
+                "FAST_TEST_TARGET_JDK_UNAVAILABLE", str(error), context=error.context,
+            ) from error
 
     def _select_maven(
         self,

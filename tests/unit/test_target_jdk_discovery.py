@@ -2,6 +2,10 @@ from pathlib import Path
 
 from jolink_runtime.launch.idea_environment import IdeaEnvironmentImporter
 from jolink_runtime.launch.jdt_compile_session import select_target_system_home
+from jolink_runtime.launch.fast_test_manager import FastTestManager, FastTestManagerError
+from jolink_runtime.launch.idea_environment import IdeaBuildPreferences
+from types import SimpleNamespace
+import pytest
 
 
 def platform(home, version=24):
@@ -38,3 +42,27 @@ def test_registered_wrong_level_is_not_used_as_target(tmp_path, monkeypatch):
     monkeypatch.setattr("jolink_runtime.launch.toolchain.shutil.which", lambda _: str(target / "bin/java"))
     monkeypatch.delenv("JAVA_HOME", raising=False)
     assert select_target_system_home((), 24) == target
+
+
+def test_fast_test_and_launch_share_home_installations_and_preferences(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("JAVA_HOME", raising=False)
+    installed = platform(tmp_path / ".jdks/target", 24)
+    build = SimpleNamespace(home=platform(tmp_path / "build", 25))
+    preferences = IdeaBuildPreferences()
+    assert FastTestManager._select_target_java(preferences, build, target_level=24) == installed
+    assert select_target_system_home((build.home,), 24) == installed
+    registered = platform(tmp_path / "registered", 24)
+    preferences.jdk_homes_by_name["target"] = (registered,)
+    assert FastTestManager._select_target_java(preferences, build, target_level=24) == registered
+
+
+def test_fast_test_preserves_missing_platform_error(monkeypatch, tmp_path):
+    from jolink_runtime.launch import fast_test_manager as module
+    from jolink_runtime.launch.jdt_compile_session import JdtCompileError
+    def missing(*args, **kwargs):
+        raise JdtCompileError("JDT_TARGET_PLATFORM_UNAVAILABLE", "missing target")
+    monkeypatch.setattr(module, "select_target_system_home", missing, raising=False)
+    with pytest.raises(FastTestManagerError) as raised:
+        FastTestManager._select_target_java(IdeaBuildPreferences(), SimpleNamespace(home=tmp_path), target_level=24)
+    assert raised.value.error_code == "FAST_TEST_TARGET_JDK_UNAVAILABLE"

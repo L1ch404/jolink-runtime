@@ -13,8 +13,11 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("version", ["1.16.16", "1.16.20"])
-def test_legacy_lombok_native_config_test_launch_restart_and_reopen(tmp_path, version):
+@pytest.mark.parametrize("version,compiler", [
+    ("1.16.16", "2.5.1"), ("1.16.20", "2.3.2"),
+    ("1.16.16", "3.1"), ("1.16.16", "3.11.0"), ("1.16.20", "3.11.0"),
+])
+def test_legacy_lombok_native_config_test_launch_restart_and_reopen(tmp_path, version, compiler):
     require_real_mcp_java_e2e()
     jdk = os.environ.get("JOLINK_TEST_JAVA8_HOME")
     if not jdk or not shutil.which("mvn"):
@@ -31,7 +34,7 @@ def test_legacy_lombok_native_config_test_launch_restart_and_reopen(tmp_path, ve
 <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
 <dependencies><dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>{version}</version><scope>provided</scope></dependency>
 <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies>
-<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>3.11.0</version></plugin>
+<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>{compiler}</version></plugin>
 <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin></plugins></build></project>''')
     config = write("src/main/java/example/lombok.config", "lombok.accessors.chain = false\n")
     write("lombok.config", "config.stopBubbling = true\nlombok.accessors.chain = true\n")
@@ -84,9 +87,11 @@ public class App {
                         assert launched.get("startup_state") == "ready", launched
                         assert value() == ("example.Bean" if reopened else "void")
                         if not reopened:
+                            source_before = (bean.read_bytes(), bean.stat().st_mtime_ns)
                             config.write_text("lombok.accessors.chain = true\n")
                             failed = await run()
                             assert failed.get("tests") == failed.get("failed_count") == 1, failed
+                            assert (bean.read_bytes(), bean.stat().st_mtime_ns) == source_before
                             test.write_text(test_source.replace('"void"','"example.Bean"'))
                             assert (await run()).get("passed")
                             assert value() == "void"

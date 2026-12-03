@@ -9,6 +9,35 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 3 日同批回归：旧编译插件刷新与 Fast Test 目标 JDK
+
+uReplicator 的原生编译成功，joLink 则在原生回放中给 Compiler Plugin 2.5.1 注入了
+它不支持的 useIncrementalCompilation。已用原版 Probe 复现同一参数错误。
+刷新现在读取实际 Mojo 参数表：支持该能力的插件沿用输入清单刷新；旧插件使用自己的
+source/class 时间戳判定，因此只在已发现的配置、处理器等刷新场景过期对应编译输出的
+class 时间戳。没有修改源码内容或 mtime，没有升级项目插件，也没有每轮执行 clean。
+旧插件及现代插件的配置变更都验证了真正生成新 class，而不只是消除参数报错。
+源码删除且缺少可靠产物记录时的既有 clean 要求未在本轮改变，保留原有回归。
+
+UUID 暴露的是两套发现逻辑：Fast Test 的私有扫描只看 build JDK、IDEA 表和 JAVA_HOME，
+遗漏了公共选择函数已有的 ~/.jdks／系统目录。现已删除这段重复扫描，共用
+select_target_system_home；保留调用者的已知候选顺序以及 Fast Test 的缺失平台错误码。
+在 JAVA_HOME、构建及运行 JDK 均保持 21 时，独立 HOME 下的 JDK8 目标平台可被找到；
+Java8 目标误用 List.of 仍编译失败，不会因宿主 JDK21 而混入较新平台 API。
+
+uReplicator 越过编译后又实际暴露 TestNG 6.5.1 的 XmlTest.setPreserveOrder(String)
+与新版本 Boolean 签名差异。Runner 按实际 API 绑定，保留执行顺序，不替换业务依赖。
+新增 6.5.1／7.5 的真实原生对照与 MCP 排序、红绿、HTTP 更新及重开测试。
+
+验证：Compiler Plugin 2.3.2、2.5.1、3.1、3.11.0；新增定向 MCP 9 项通过，
+既有原生源码删除、Reactor Processor、私有源码回归 7 项通过。
+可移植测试 1,555 项通过；最终 wheel/sdist 隔离安装验证通过，Maven Probe 为 fasttest59。
+原固定 SHA 的 uReplicator 原生所选测试 1/1，UUID 原生 4/4；安装后的 wheel 在
+独立源码检出与全新 joLink 缓存中分别冷、暖、重开通过 1/1 和 4/4。
+ControllerStarter 和 Jug 的 launch/restart 均实际运行并正常退出 0，
+验证的是帮助入口和编译链路，不代表 Kafka／ZooKeeper 服务已就绪。
+使用临时 Restlet HTTPS settings 和已下载的相同坐标依赖；没有修改原项目 POM 或源码。
+
 ## Gradle 跨 included build 产物已接通
 
 此前 `GRADLE_INCLUDED_BUILD_UNSUPPORTED` 的 Java 业务依赖路径现已接通，

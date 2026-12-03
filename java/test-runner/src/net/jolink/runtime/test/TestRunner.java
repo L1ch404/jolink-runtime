@@ -459,7 +459,13 @@ public final class TestRunner {
         Object test = testType.getConstructor(suiteType).newInstance(suite);
         testType.getMethod("setName", String.class)
                 .invoke(test, "explicit selectors");
-        testType.getMethod("setPreserveOrder", Boolean.class).invoke(test, Boolean.TRUE);
+        // TestNG's XML API used a String before changing to Boolean. Preserve
+        // the requested class order through the API the project actually ships.
+        try {
+            testType.getMethod("setPreserveOrder", Boolean.class).invoke(test, Boolean.TRUE);
+        } catch (NoSuchMethodException legacy) {
+            testType.getMethod("setPreserveOrder", String.class).invoke(test, "true");
+        }
 
         Map<String, Set<String>> selected =
                 new LinkedHashMap<String, Set<String>>();

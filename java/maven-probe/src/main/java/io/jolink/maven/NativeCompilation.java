@@ -3,6 +3,7 @@ package io.jolink.maven;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.util.*;
 import org.apache.maven.execution.MavenSession;
@@ -65,8 +66,8 @@ final class NativeCompilation {
         } finally { session.setCurrentProject(previous); }
     }
 
-    /** Maven's incremental compiler normally ignores removed classpath entries. Only
-     * reset its input index for affected goals; Maven owns cleanup via createdFiles.lst. */
+    /** Recheck affected goals through the mechanism their compiler Mojo provides.
+     * Source selection and class cleanup remain the compiler's responsibility. */
     private static void refreshCompilerInputs(MavenSession session, MavenProject project, MojoExecution e,
             Element change, File directory, Log log) throws Exception {
         Path build = new File(project.getBuild().getDirectory()).getCanonicalFile().toPath();
@@ -76,16 +77,11 @@ final class NativeCompilation {
         Path inputs = status.resolve("inputFiles.lst"), outputs = status.resolve("createdFiles.lst");
         Xpp3Dom config = e.getConfiguration();
         Xpp3Dom incremental = config.getChild("useIncrementalCompilation");
-        if (incremental == null) {
-            incremental = new Xpp3Dom("useIncrementalCompilation");
-            config.addChild(incremental);
-        }
-        Object setting = incremental.getValue() == null ? null
+        Object setting = incremental == null || incremental.getValue() == null ? null
                 : new PluginParameterExpressionEvaluator(session, e).evaluate(incremental.getValue());
         if (Boolean.parseBoolean(change.getAttribute("removed")) &&
                 ("false".equalsIgnoreCase(String.valueOf(setting)) || !Files.isRegularFile(inputs) || !Files.isRegularFile(outputs))) {
-            Path classes = new File("compile".equals(e.getGoal()) ? project.getBuild().getOutputDirectory()
-                    : project.getBuild().getTestOutputDirectory()).toPath();
+            Path classes = compilerOutput(session, project, e);
             if (Files.isDirectory(classes)) try (java.util.stream.Stream<Path> tree = Files.walk(classes)) {
                 if (tree.anyMatch(p -> p.toString().endsWith(".class") && Files.isRegularFile(p))) {
                     String reason = "Old classes remain without reliable Maven compiler ownership records for "
@@ -96,10 +92,39 @@ final class NativeCompilation {
                 }
             }
         }
-        // On an empty source set keep the previous list: it is how Maven notices
-        // that the last input was removed. Never remove class files ourselves.
-        if (Boolean.parseBoolean(change.getAttribute("sources"))) Files.deleteIfExists(inputs);
-        incremental.setValue("true");
-        log.info("joLink refreshed compiler inputs after source removal: " + e.getGoal() + "@" + e.getExecutionId());
+        if (e.getMojoDescriptor().getParameterMap().containsKey("useIncrementalCompilation")) {
+            // On an empty source set keep the previous list: it is how Maven
+            // notices the last input was removed. Maven owns class cleanup.
+            if (Boolean.parseBoolean(change.getAttribute("sources"))) Files.deleteIfExists(inputs);
+            if (incremental == null) {
+                incremental = new Xpp3Dom("useIncrementalCompilation");
+                config.addChild(incremental);
+            }
+            incremental.setValue("true");
+        } else {
+            // Older compiler Mojos use source/class timestamps, not an input
+            // ledger. Expire compiled outputs so the actual compiler selects
+            // unchanged sources after a processor/configuration change. Keep
+            // source files and the project's compiler configuration untouched.
+            Path classes = compilerOutput(session, project, e);
+            if (Files.isDirectory(classes)) try (java.util.stream.Stream<Path> tree = Files.walk(classes)) {
+                for (Path path : (Iterable<Path>) tree.filter(p -> p.toString().endsWith(".class")
+                        && Files.isRegularFile(p))::iterator)
+                    Files.setLastModifiedTime(path, FileTime.fromMillis(0));
+            }
+        }
+        log.info("joLink refreshed compiler inputs: " + e.getGoal() + "@" + e.getExecutionId());
+    }
+
+    private static Path compilerOutput(MavenSession session, MavenProject project, MojoExecution e) throws Exception {
+        Xpp3Dom parameter = e.getConfiguration().getChild("outputDirectory");
+        String raw = parameter == null ? null : parameter.getValue() != null
+                ? parameter.getValue() : parameter.getAttribute("default-value");
+        PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, e);
+        Object value = raw == null ? null : evaluator.evaluate(raw);
+        File directory = value == null ? new File("compile".equals(e.getGoal())
+                ? project.getBuild().getOutputDirectory() : project.getBuild().getTestOutputDirectory())
+                : evaluator.alignToBaseDirectory(new File(value.toString()));
+        return directory.toPath();
     }
 }
