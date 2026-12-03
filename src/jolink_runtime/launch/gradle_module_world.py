@@ -112,6 +112,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     def needs_gradle(source, compiler):
         return ((source.get("classesDirectories") and compiler["destinationDirectory"] not in source["classesDirectories"])
                 or source.get("archive") or source.get("extraOutputDirs") or compiler.get("customCompileActions")
+                or compiler.get("generatedSourceDependencies")
                 or compiler.get("fileBackedCompilerArguments") or compiler.get("compilerArgumentProvidersUnmodeled")
                 or classify_compiler_arguments(compiler["compilerArgsPrivate"]).unresolved_arguments)
 

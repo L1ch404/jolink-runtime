@@ -120,7 +120,7 @@ final class GradleModuleGraph {
             // root cannot substitute for the resolved multi-release JAR.
             Task compiler = p.getTasks().getByName(s.getCompileJavaTaskName());
             if (!s.getName().equals("main") || ((Jar) jar).getManifest().getAttributes().containsKey("Automatic-Module-Name") || (compiler instanceof JavaCompile &&
-                    !s.getOutput().getClassesDirs().contains(((JavaCompile)compiler).getDestinationDirectory().get().getAsFile())))
+                    !s.getOutput().getClassesDirs().contains(JavaTaskCompatibility.destination((JavaCompile)compiler))))
                 selectedJars.put(s, (Jar) jar);
             return "jar";
         }

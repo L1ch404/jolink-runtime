@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from .configuration_inputs import gradle_directory_files
+from .toolchain import wrapper_argv
+
+# System properties are accepted by older wrappers too. Gradle 6.x used the
+# unsafe spelling before configuration cache became a stable option.
+NO_CONFIGURATION_CACHE = ("-Dorg.gradle.configuration-cache=false", "-Dorg.gradle.unsafe.configuration-cache=false")
 
 
 class GradleProbeError(RuntimeError):
@@ -129,9 +134,9 @@ class ProductGradleProbe:
                 "The Gradle Probe scope is invalid.",
             )
         command = [
-            str(wrapper),
+            *wrapper_argv(wrapper),
             "--no-daemon",
-            "--no-configuration-cache",
+            *NO_CONFIGURATION_CACHE,
             "--stacktrace",
             "-I",
             str(prepared.init_script),

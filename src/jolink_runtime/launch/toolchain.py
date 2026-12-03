@@ -313,6 +313,13 @@ class JavaToolchainResolver:
         )
 
 
+def wrapper_argv(wrapper: Path) -> tuple[str, ...]:
+    """Run checked-out wrappers without changing the user's executable bits."""
+    if _IS_WINDOWS or os.access(wrapper, os.X_OK):
+        return (str(wrapper),)
+    return ("/bin/sh", str(wrapper))
+
+
 class MavenToolResolver:
     """Resolve Maven command candidates without invoking them."""
 
@@ -344,10 +351,7 @@ class MavenToolResolver:
 
         wrapper = project_root / ("mvnw.cmd" if _IS_WINDOWS else "mvnw")
         if wrapper.is_file():
-            if _IS_WINDOWS or os.access(wrapper, os.X_OK):
-                prefix = (str(wrapper),)
-            else:
-                prefix = ("/bin/sh", str(wrapper))
+            prefix = wrapper_argv(wrapper)
             candidates.append(
                 MavenToolCandidate(
                     argv_prefix=prefix,

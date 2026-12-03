@@ -17,7 +17,21 @@ import java.util.List;
 
 /** Resolve project identity through Gradle's build tree, never project path alone. */
 final class CompositeProjects {
+    private static final boolean MODERN_STATE = java.util.Arrays.stream(org.gradle.api.internal.project.ProjectState.class.getMethods())
+            .anyMatch(m -> m.getName().equals("fromMutableState"));
     static <T> T read(Project project, Callable<T> query) {
+        if (!MODERN_STATE) {
+            org.gradle.api.internal.project.ProjectState state = ((ProjectInternal) project).getServices().get(ProjectStateRegistry.class).stateFor(project);
+            try {
+                org.gradle.internal.Factory<T> factory = () -> {
+                    try { return query.call(); }
+                    catch (Exception e) { throw new GradleException("Unable to read " + project, e); }
+                };
+                @SuppressWarnings("unchecked") T value = (T) org.gradle.api.internal.project.ProjectState.class
+                        .getMethod("withMutableState", org.gradle.internal.Factory.class).invoke(state, factory);
+                return value;
+            } catch (ReflectiveOperationException e) { throw new GradleException("Unable to lock " + project, e); }
+        }
         return ((ProjectInternal) project).getServices().get(ProjectStateRegistry.class).stateFor(project).fromMutableState(ignored -> {
             try { return query.call(); }
             catch (RuntimeException error) { throw error; }
@@ -26,6 +40,7 @@ final class CompositeProjects {
     }
 
     static Project producer(Project consumer, ProjectComponentIdentifier id) {
+        if (!MODERN_STATE && id.getBuild().isCurrentBuild()) return consumer.getRootProject().project(id.getProjectPath());
         // Resolution has configured the producer. Query Gradle by its complete
         // component identity, including the owning build.
         return ((ProjectInternal) consumer).getServices().get(ProjectStateRegistry.class)

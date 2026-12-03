@@ -37,13 +37,11 @@ import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
 import org.gradle.api.tasks.testing.testng.TestNGOptions;
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.result.ResolvedComponentResult;
-import org.gradle.jvm.toolchain.JavaCompiler;
-import org.gradle.jvm.toolchain.JavaLauncher;
 
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules16";
+    private static final String VERSION = "0.1.0-modules17";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -431,8 +429,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("processResourcesActionCount",
                 processResources.getActions().size());
         result.put("classesActionCount", classes.getActions().size());
-        Path classOutput = compileJava.getDestinationDirectory()
-                .get().getAsFile().toPath().toAbsolutePath().normalize();
+        Path classOutput = JavaTaskCompatibility.destination(compileJava).toPath().toAbsolutePath().normalize();
         List<String> overlapping = new ArrayList<>();
         for (Task task : project.getTasks()) {
             for (File output : task.getOutputs().getFiles().getFiles()) {
@@ -503,8 +500,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                 ? null : orderedFiles(task.getOptions().getSourcepath().getFiles()));
         result.put("classpath", orderedFiles(task.getClasspath().getFiles()));
         result.put("jpms", ModuleConfiguration.compile(task, graph.projects.values()));
-        result.put("destinationDirectory", canonical(
-                task.getDestinationDirectory().get().getAsFile()));
+        result.put("destinationDirectory", canonical(JavaTaskCompatibility.destination(task)));
         result.put("encoding", task.getOptions().getEncoding() == null
                 ? java.nio.charset.Charset.defaultCharset().name() : task.getOptions().getEncoding());
         result.put("debug", task.getOptions().isDebug());
@@ -523,16 +519,11 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                 task.getOptions().getAnnotationProcessorPath() == null
                         ? Collections.<File>emptySet()
                         : task.getOptions().getAnnotationProcessorPath().getFiles()));
-        result.put("generatedSourceOutputDirectory", providerFile(
-                task.getOptions().getGeneratedSourceOutputDirectory()));
-        result.put("release", task.getOptions().getRelease().getOrNull());
-        JavaCompiler compiler = task.getJavaCompiler().getOrNull();
+        File generated = JavaTaskCompatibility.generated(task);
+        result.put("generatedSourceOutputDirectory", generated == null ? null : canonical(generated));
         File fallbackHome = task.getOptions().getForkOptions().getJavaHome();
         if (fallbackHome == null) fallbackHome = currentJavaHome();
-        result.put("compilerJavaHome", compiler == null ? canonical(fallbackHome) : canonical(
-                compiler.getMetadata().getInstallationPath().getAsFile()));
-        result.put("compilerJavaVersion", compiler == null ? Integer.parseInt(org.gradle.api.JavaVersion.current().getMajorVersion())
-                : compiler.getMetadata().getLanguageVersion().asInt());
+        JavaTaskCompatibility.compiler(task, fallbackHome, result);
         return result;
     }
 
@@ -542,7 +533,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("framework", framework(task));
         Object compileTest = task.getProject().getTasks().findByName("compileTestJava");
         boolean modularTests = false;
-        if (compileTest instanceof JavaCompile && task.getModularity().getInferModulePath().get())
+        if (compileTest instanceof JavaCompile && JavaTaskCompatibility.since("6.4") && task.getModularity().getInferModulePath().get())
             for (File source : ((JavaCompile) compileTest).getSource()) if (source.getName().equals("module-info.java")) modularTests = true;
         result.put("useModulePath", modularTests);
         result.put("testClassesDirectories", orderedFiles(
@@ -576,17 +567,10 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("failFast", task.getFailFast());
         result.put("dryRun", dryRun(task));
         result.put("scanForTestClasses", task.isScanForTestClasses());
-        JavaLauncher launcher = task.getJavaLauncher().getOrNull();
         File executable = task.getExecutable() == null
                 ? new File(currentJavaHome(), "bin/" + (File.separatorChar == '\\' ? "java.exe" : "java"))
                 : new File(task.getExecutable());
-        result.put("javaHome", launcher == null ? canonical(currentJavaHome()) : canonical(
-                launcher.getMetadata().getInstallationPath().getAsFile()));
-        result.put("javaExecutable", launcher == null ? canonical(executable) : canonical(
-                launcher.getExecutablePath().getAsFile()));
-        result.put("javaVersion", launcher == null ? Integer.parseInt(org.gradle.api.JavaVersion.current().getMajorVersion())
-                : launcher.getMetadata().getLanguageVersion().asInt());
-        result.put("javaSelectionSource", launcher == null ? "gradle_default_executable" : "resolved_java_launcher");
+        JavaTaskCompatibility.launcher(task, currentJavaHome(), executable, result);
         result.put("minHeapSize", task.getMinHeapSize());
         result.put("maxHeapSize", task.getMaxHeapSize());
         result.put("jvmArgumentProviderCount",

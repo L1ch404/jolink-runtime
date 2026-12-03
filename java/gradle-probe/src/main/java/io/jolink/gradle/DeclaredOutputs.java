@@ -109,12 +109,20 @@ final class DeclaredOutputs {
             Set<Path> roots = new LinkedHashSet<>();
             for (String file : files) roots.add(new File(file).toPath());
             for (Map<String, Object> tree : trees) roots.add(new File((String) tree.get("directory")).toPath());
-            for (Task task : consumer.getTaskDependencies().getDependencies(consumer)) {
-                if (seen.contains(task)) continue;
+            Deque<Task> pending = new ArrayDeque<>(consumer.getTaskDependencies().getDependencies(consumer));
+            Set<Task> searched = new HashSet<>();
+            while (!pending.isEmpty()) {
+                Task task = pending.removeFirst();
+                if (seen.contains(task) || !searched.add(task)) continue;
                 Set<String> outputs = paths(task.getOutputs().getFiles().getFiles());
                 boolean feedsInput = outputs.stream().map(p -> new File(p).toPath())
                         .anyMatch(out -> roots.stream().anyMatch(in -> in.startsWith(out) || out.startsWith(in)));
-                if (!feedsInput) continue;
+                if (!feedsInput) {
+                    // Lifecycle/aggregate tasks may sit between the compiler and
+                    // the producer. They need not declare their own file outputs.
+                    pending.addAll(task.getTaskDependencies().getDependencies(task));
+                    continue;
+                }
                 seen.add(task);
                 generated.addAll(outputs);
                 Inputs upstream = new Inputs();

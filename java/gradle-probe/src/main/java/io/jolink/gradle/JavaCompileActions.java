@@ -40,10 +40,21 @@ final class JavaCompileActions {
                 !stock.equals(task.getActions().stream().map(Object::getClass).collect(Collectors.toList()));
         if (custom) model.put("customCompileActions", true);
         List<CommandLineArgumentProvider> providers = task.getOptions().getCompilerArgumentProviders();
-        if (!custom && providers.isEmpty() && task.getOptions().getCompilerArgs().isEmpty()) return;
+        // Standard JavaCompile actions can still depend on source producers.
+        // Keep their original inputs, including empty file trees, for warm builds.
+        DeclaredOutputs.Inputs sources = new DeclaredOutputs.Inputs();
+        ((FileCollectionInternal) task.getSource()).visitStructure(sources);
+        Set<String> generated = new LinkedHashSet<>();
+        sources.followProducers(task, new HashSet<>(), generated);
+        if (!generated.isEmpty()) model.put("generatedSourceDependencies", true);
+        if (!custom && providers.isEmpty() && task.getOptions().getCompilerArgs().isEmpty() && generated.isEmpty()) return;
         // Only inputs registered by the build, not JavaCompile's annotated source
         // and classpath. Keep the file tree (including its filters) even when empty.
         DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
+        if (!generated.isEmpty()) {
+            inputs.files.addAll(sources.files);
+            inputs.trees.addAll(sources.trees);
+        }
         for (Method visit : TaskInputsInternal.class.getMethods()) {
             if (!visit.getName().equals("visitRegisteredProperties")) continue;
             // Gradle 7 and 8 moved the visitor interface and changed its method
@@ -70,7 +81,6 @@ final class JavaCompileActions {
                 if (!inputs.files.isEmpty() || !inputs.trees.isEmpty()) model.put("fileBackedCompilerArguments", true);
             }
             visit.invoke(task.getInputs(), collector);
-            Set<String> generated = new LinkedHashSet<>();
             inputs.followProducers(task, new HashSet<>(), generated);
             model.put("extraGeneratedPaths", generated);
             inputs.exportTo(model);

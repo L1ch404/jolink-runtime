@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
+from .toolchain import wrapper_argv
+from .gradle_probe import NO_CONFIGURATION_CACHE
 
 
 class GradleNativeSession(NativeCompileSession):
@@ -52,7 +54,7 @@ class GradleNativeSession(NativeCompileSession):
 
     def _command(self, inputs):
         wrapper = self.directory / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        args = [str(wrapper), "--console=plain", "--no-daemon"]
+        args = [*wrapper_argv(wrapper), "--console=plain", "--no-daemon", *NO_CONFIGURATION_CACHE]
         if {"--offline", "-o"}.intersection(os.environ.get("GRADLE_ARGS", "").split()):
             args.append("--offline")
         return (*args, *self.tasks)

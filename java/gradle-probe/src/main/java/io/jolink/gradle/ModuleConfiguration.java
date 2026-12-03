@@ -16,7 +16,7 @@ final class ModuleConfiguration {
     static Map<String, Object> compile(JavaCompile task, Collection<Project> projects) throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         File source = descriptor(task);
-        boolean module = task.getModularity().getInferModulePath().get() && source != null;
+        boolean module = JavaTaskCompatibility.since("6.4") && task.getModularity().getInferModulePath().get() && source != null;
         // inferModulePath controls dependency placement, not whether javac
         // compiles an explicitly supplied module-info.java as a named module.
         result.put("moduleDescriptor", source == null ? null : source.getCanonicalPath());
@@ -44,7 +44,7 @@ final class ModuleConfiguration {
             if (selected != null && !graph.containsMainOutput(project, selected.getClasspath())) return null;
         }
         if (selected == null) return null;
-        boolean module = selected.getModularity().getInferModulePath().get()
+        boolean module = JavaTaskCompatibility.since("6.4") && selected.getModularity().getInferModulePath().get()
                 && selected.getMainModule().isPresent();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("taskPath", selected.getPath());
@@ -57,6 +57,7 @@ final class ModuleConfiguration {
     }
 
     private static List<String> paths(JavaCompile task, boolean module, FileCollection classpath, Collection<Project> projects) throws Exception {
+        if (!module) return Collections.emptyList();
         Method access = JavaCompile.class.getDeclaredMethod("getJavaModuleDetector");
         access.setAccessible(true);
         Object detector = access.invoke(task);
@@ -68,7 +69,7 @@ final class ModuleConfiguration {
                 Object compile = producer.getTasks().findByName("compileJava");
                 boolean named = compile instanceof JavaCompile && descriptor((JavaCompile) compile) != null;
                 if (named) {
-                    File output = ((JavaCompile) compile).getDestinationDirectory().get().getAsFile();
+                    File output = JavaTaskCompatibility.destination((JavaCompile) compile);
                     if (classpath.getFiles().contains(output)) selected.add(output);
                 }
                 Object jar = producer.getTasks().findByName("jar");
