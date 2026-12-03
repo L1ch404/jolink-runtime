@@ -9,6 +9,63 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 4 日第三／四批：编译配置、JUnit 引擎和源码生产者
+
+按根因处理两批报告，没有按仓库名分支，也没有把未知编译参数简单丢弃。
+
+- Maven Probe 从实际 compiler Mojo 的属性绑定求值，不再看到
+  `maven.compiler.proc` 就报告 `PROC_PROPERTY_UNRESOLVED`。保留已选 execution 的显式配置；
+  旧插件未声明的属性不由 joLink 猜成已生效。`none/full` 的参数形式也进入同一处理流程。
+- 共享编译策略区分诊断／调度偏好和编译语义：`verbose`、`-verbose`、`-Xdiags:*`、
+  `showCompilationChanges`、`staleMillis`、debug/lint 等不再阻断 JDT 的开发态编译。
+  `-Werror`、`failOnWarning=true` 以及需要 javac 行为的选项，交给已有持久 Maven
+  编译通道；不声称 ECJ 和 javac 的告警集合相同，不吞掉告警失败。
+  `compilerId`、compilerVersion/executable/toolchain、`implicit`、`proc=only`、
+  preview 等设置按相同策略分流；并非宣称所有任意插件、平台组合均已实测。
+- JUnit API-only 的项目按实际 API 版本解析 Jupiter Engine；混用 JUnit4 时补充对应 Vintage。
+  项目／插件已经声明的引擎仍保留其版本，传递依赖遵循项目已有选择，Launcher 使用对应
+  Platform 版本。这些依赖只进入所选测试执行的运行时，不污染应用 classpath。
+- Maven/Gradle 共用 Wrapper 启动方式：POSIX 脚本没有执行位时通过 `/bin/sh` 运行，
+  不替用户 chmod。关闭 Gradle configuration cache 使用新旧版本均可解析的系统属性，
+  不再把新版 CLI flag 传给 6.0.1。Java task 的输出、APT 输出、toolchain/modularity、
+  项目状态锁按对应版本 API 读取；不存在的旧版能力不伪造为新版配置。
+- 标准 JavaCompile 的 actions 没变化，不代表没有生成步骤。按 Gradle 实际任务依赖和
+  输入／输出关系识别源码生产者（包括中间聚合任务），复用原生 Gradle 任务图和持久会话。
+  跟踪生产者的原始文件／目录输入，不按 lexer/parser、文件后缀或项目名字写特例。
+  生成源码在构建后记录状态，之后仍观察这些目录，避免多编一次或漏掉混放的普通源码。
+- 红绿测试又确认了共享 native 会话的恢复缺口：新增坏文件编译失败后删除它，输入可能
+  恢复到上次成功快照，但工作输出仍需恢复。现在额外保留本次失败输入，能够识别该回退，
+  不把旧诊断永久卡在 Fast Test；测试和运行产物仍隔离。
+
+验证入口：`test_cohort_compiler_configuration.py` 覆盖冷、暖、修改、失败／恢复、HTTP
+启动／restart、测试不更新活跃应用、关闭／重开；另保留 native 输入与编译策略单元测试。
+旧 execution 选择、debug 信息、JUnit 配置、Gradle 自定义编译 actions、跨 included build
+继续交叉回归。Maven Probe 为 fasttest61，Gradle Probe 为 modules17。
+
+原固定 SHA 的 Problem 1/1、Flatten 1/1、Assembly 1/1、Archetype 1/1、Jar Plugin 2/2、
+CSRFGuard 4/4、MCS 1/1、MicroJava 9/9、Micronaut 1/1 已经通过真实 MCP；
+MCS 的版本入口和 MicroJava CLI 退出 0，后者生成
+1,178 字节样例产物，没有执行该字节码。MicroJava 第二次无改动复用为零编译。
+没有入口的库／Maven 插件不硬造原项目入口；同配置的独立 HTTP 夹具验证启动和 restart。
+Gradle 6.0.1/JDK11 验证直接与间接生成任务两条完整 MCP 路径；9.4/JDK17 回归 composite。
+Micronaut 保持原 Wrapper 无执行位，测试暖跑零编译；launch／restart 使用不同 PID，
+本地 HTTP 均返回该项目根路径的 404。没有调用模型生成接口，不将 404 描述为业务健康验证。
+
+定向 39 个 MCP 用例最终均通过；初轮缺少 Vintage 的离线缓存，补齐同版本依赖后单独
+重跑通过。生成状态收口后，又运行 15 个编译配置／自定义 action 交叉用例，全部通过。
+另有 Gradle 6.0.1 两项、9.4 composite 一项，可移植测试 1,572 项通过。
+wheel／sdist 隔离安装 smoke 通过；wheel 还执行了 5 组上述完整 MCP 场景。
+
+本机网络准备与产品问题分开：冷缓存的 Surefire/Vintage、Gradle 插件 TLS/缓存问题
+先修复测试环境，再重跑；依赖坐标、版本和业务源码不改。私有临时下载转发只在测试环境
+使用，没有进入 joLink。历史失败日志保留，不把依赖未下载当作产品通过。
+
+后续观察：Archetype、Jar Plugin 的所选测试连续及重开均通过，但无源码修改时仍再次
+准备 Probe／原生编译；日志显示工作区 `reusable=True`，不能把它说成 JDT 丢失状态。
+已记录为准备阶段／配置失效范围的性能跟进，尚未确定根因，不为消掉耗时跳过生成步骤。
+image-comparison 的原生历史仓库依赖问题仍沿用报告中的环境阻塞记录；本轮用真实
+Gradle 6.0.1 验证了已修的协议／接口，不把它等同于整个原项目已通过。
+
 ## 12 月 3 日同批回归：旧编译插件刷新与 Fast Test 目标 JDK
 
 uReplicator 的原生编译成功，joLink 则在原生回放中给 Compiler Plugin 2.5.1 注入了
