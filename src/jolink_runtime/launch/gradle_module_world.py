@@ -170,6 +170,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         test = item.get("compileTestJava")
         preparations = [task.get("sourcePreparation", {}) for task in
                         (compile, test or {}, *(s.get("compileTask", {}) for s in item.get("selectedVariants", {}).values()))]
+        if item["projectDirectory"] == selected:
+            preparations.append(model.get("testRuntime", {}).get("argumentInputs", {}))
         settings = _compiler_settings(compile, native=native)
         output = compile["destinationDirectory"]
         test_output = (

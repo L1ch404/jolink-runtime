@@ -20,6 +20,9 @@ _MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 _MAX_REPORT_BYTES = 8 * 1024 * 1024
 
 
+REQUESTED_TEST_PROPERTIES = ("-Dmaven.test.skip=false", "-DskipTests=false")
+
+
 class MavenProbeError(RuntimeError):
     def __init__(
         self,

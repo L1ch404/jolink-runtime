@@ -102,14 +102,9 @@ final class JavaCompileActions {
                 // Ask Gradle to visit just the providers' annotated properties (not
                 // the whole compiler classpath). File/directory inputs can change
                 // the emitted flags without any change to sources or build scripts.
-                String pkg = visitor.getPackage().getName();
-                Class<?> type = Class.forName(pkg + (pkg.equals("org.gradle.internal.properties")
-                        ? ".bean.PropertyWalker" : ".PropertyWalker"), false, visitor.getClassLoader());
-                Object walker = ((ProjectInternal) task.getProject()).getServices().get(type);
-                Method walk = java.util.Arrays.stream(type.getMethods())
-                        .filter(m -> m.getName().equals("visitProperties") && m.getParameterCount() == 3).findFirst().get();
-                Object validation = walk.getParameterTypes()[1].getField("NOOP").get(null);
-                for (CommandLineArgumentProvider provider : providers) walk.invoke(walker, provider, validation, collector);
+                DeclaredOutputs.Inputs declared = ArgumentProviderInputs.collect(task, providers);
+                inputs.files.addAll(declared.files);
+                inputs.trees.addAll(declared.trees);
                 if (!inputs.files.isEmpty() || !inputs.trees.isEmpty()) model.put("fileBackedCompilerArguments", true);
             }
             visit.invoke(task.getInputs(), collector);

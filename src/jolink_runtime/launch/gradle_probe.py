@@ -21,9 +21,10 @@ NO_CONFIGURATION_CACHE = ("-Dorg.gradle.configuration-cache=false", "-Dorg.gradl
 
 
 class GradleProbeError(RuntimeError):
-    def __init__(self, error_code: str, message: str) -> None:
+    def __init__(self, error_code: str, message: str, *, context: dict | None = None) -> None:
         super().__init__(message)
         self.error_code = error_code
+        self.context = context or {}
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,7 @@ class ProductGradleProbe:
         scope: str | None = None,
         main_class: str | None = None,
         tests: tuple[str, ...] = (),
+        test_task: str = "",
         target_directory: Path | None = None,
     ) -> tuple[str, ...]:
         scope = prepared.scope if scope is None else scope
@@ -154,6 +156,8 @@ class ProductGradleProbe:
             command.append(f"-Djolink.gradle.mainClass={main_class}")
         if tests:
             command.append("-Djolink.gradle.testClasses=" + ",".join(tests))
+        if test_task:
+            command.append("-Djolink.gradle.testTask=" + test_task)
         if target_directory is not None:
             command.append(f"-Djolink.gradle.targetDirectory={target_directory.resolve()}")
         command.append(prepared.task_name)
@@ -171,6 +175,7 @@ class ProductGradleProbe:
             raise GradleProbeError(
                 str(model.get("errorCode", "GRADLE_BUILD_WORLD_UNSUPPORTED")),
                 str(model.get("message", "The Gradle Build World is unsupported.")),
+                context={"test_task_candidates": model["test_task_candidates"]} if "test_task_candidates" in model else None,
             )
         if (
             model.get("schema") != "jolink.gradle-build-world-probe.v1"

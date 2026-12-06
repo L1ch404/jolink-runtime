@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote
 from xml.etree import ElementTree as ET
 
 from .native_compile_session import NativeCompileSession
-from .maven_probe import ProductMavenProbe
+from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
 
@@ -276,6 +276,7 @@ class MavenNativeSession(NativeCompileSession):
                     item.text = str(view) if view is not None else value
         ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
         return (*plan["command"], "--batch-mode", "-f", str(self.directory/"pom.xml"), "-s", str(probe.settings_file),
+                *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
                 "-Dmaven.repo.local=" + plan["repository"], *(("--offline",) if plan["offline"] else ()),
                 *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
                 probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=true",

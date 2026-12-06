@@ -29,7 +29,7 @@ JUnit 4 项目在 Surefire/Failsafe provider properties 中配置的 `listener` 
 - 沿用只收集错误的诊断策略，`showWarnings/showDeprecation`及等价诊断参数不再
   因true/false写法被拒绝；编译错误仍返回，未知扩展和`failOnWarning`没有一概忽略。
 
-当前Test模型为v20、启动模型为v17，旧模型首次重新Probe；不要求删除缓存。
+当前Test模型为v22、启动模型为v18，旧模型首次重新Probe；不要求删除缓存。
 后续仍按实际编译配置复用JDT状态，诊断/debug偏好变化不单独触发Java重编。
 
 冷Probe期间已知构建配置发生变化，会返回`BUILD_CONFIGURATION_CHANGED`并提示重试，
@@ -67,6 +67,24 @@ Gradle 联合编译项目仍用相同测试入口和独立 Runner，只更换编
 产物隔离及范围见[Gradle 多模块](gradle-modules.zh-CN.md)。
 
 ## 测试进程的运行配置
+
+### 显式选测与 Gradle 任务选择
+
+Fast Test 的 `tests` 表示调用者确实要执行这些测试。Maven 准备及原生编译调用统一传
+`-Dmaven.test.skip=false -DskipTests=false`，并在实际需要的 `testCompile/testResources`
+Mojo 上关闭其 `skip`，包括 POM 硬编码值。不修改项目 POM，不开启无关模块的测试，
+也不执行 Surefire/Failsafe 整个生命周期；测试仍由独立 Runner 执行。
+
+Gradle 以实际 `Test.testClassesDirs`、SourceSet 源码根和显式测试选择器关联任务：
+可用的默认 `test` 优先，否则唯一匹配自动选择；多个匹配返回 `test_task_candidates`。
+可用可选参数 `test_task` 指定任务名或完整路径，例如 `:app:integrationTest`。
+不按 `testJava17` 等名称猜 JDK，也不为枚举候选解析整个 JDK 矩阵。
+所选任务的源码集、框架、classpath、JavaLauncher 和运行配置随模型保存，结果返回
+实际 `test_task`；切换任务会刷新运行模型，不把任务名加入 Java 编译身份。
+
+测试 JVM 的 `jvmArgumentProviders` 与普通 `jvmArgs` 一起由 Gradle 求值后导出；
+Provider 的声明文件／目录输入复用现有缓存失效跟踪。没有为某个插件硬编码
+`--add-opens`。这不表示任意未声明 I/O、Test 自定义 actions 和整条任务依赖链均已复现。
 
 ### JPMS基础支持
 

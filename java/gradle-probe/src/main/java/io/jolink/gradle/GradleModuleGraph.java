@@ -24,12 +24,12 @@ final class GradleModuleGraph {
     final Map<SourceSet, Jar> selectedJars = new LinkedHashMap<>();
     final Set<String> includedRoots = new LinkedHashSet<>();
 
-    GradleModuleGraph(Project target, boolean tests) throws IOException {
+    GradleModuleGraph(Project target, SourceSet tests) throws IOException {
         List<Map.Entry<Project, SourceSet>> pending = new ArrayList<>();
         if (!CompositeProjects.buildPath(target).isEmpty()) includedRoots.add(target.getRootDir().getCanonicalPath());
         SourceSetContainer initial = target.getExtensions().getByType(SourceSetContainer.class);
         select(target, initial.getByName("main"), pending);
-        if (tests) select(target, initial.getByName("test"), pending);
+        if (tests != null) select(target, tests, pending);
         for (int i = 0; i < pending.size(); i++) {
             Project project = pending.get(i).getKey();
             SourceSet source = pending.get(i).getValue();

@@ -71,6 +71,7 @@ final class CompilerExecutions {
                 // Obtain the plugin's actual parameter defaults as well as user
                 // overrides, without executing its compiler goal.
                 plans.setupMojoExecution(session, project, execution);
+                RequestedTests.configure(project, execution, selected);
                 PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
                 // A property alone need not appear in the effective POM's plugin XML.
                 // Use the installed Mojo's binding, not a guessed property-name map:

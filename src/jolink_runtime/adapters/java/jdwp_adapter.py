@@ -2519,6 +2519,7 @@ class JavaRuntime(Runtime):
                 build_java_home=getattr(action, "build_java_home", ""),
                 maven_home=getattr(action, "maven_home", ""),
                 maven_settings=getattr(action, "maven_settings", ""),
+                test_task=getattr(action, "test_task", ""),
                 build_system=str(
                     getattr(action, "build_system", "") or ""
                 ),

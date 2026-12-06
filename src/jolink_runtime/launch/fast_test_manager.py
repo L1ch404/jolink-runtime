@@ -53,7 +53,7 @@ from .jdt_compile_session import (
     select_target_system_home,
 )
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
-from .maven_probe import MavenProbeError, ProductMavenProbe
+from .maven_probe import MavenProbeError, ProductMavenProbe, REQUESTED_TEST_PROPERTIES
 from .gradle_probe import (
     GradleProbeError,
     ProductGradleProbe,
@@ -138,6 +138,7 @@ class TestAttempt:
     build_java_home: str = ""
     maven_home: str = ""
     maven_settings: str = ""
+    test_task: str = ""
     bootstrap_timeout_seconds: float = _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS
     state: str = "starting"
     started_at: float = field(default_factory=time.time)
@@ -219,6 +220,7 @@ class TestAttempt:
                     "skipped_compiler_checks", "skipped_build_steps",
                     "test_execution_ids", "not_applied_test_settings",
                     "compile_backend_reasons",
+                    "test_task", "test_task_candidates",
                 }
             })
             if payload.get("passed") is not True:
@@ -281,6 +283,7 @@ class FastTestManager:
         build_java_home: str = "",
         maven_home: str = "",
         maven_settings: str = "",
+        test_task: str = "",
         bootstrap_timeout_seconds: float = (
             _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS
         ),
@@ -325,6 +328,7 @@ class FastTestManager:
                 build_java_home=build_java_home,
                 maven_home=maven_home,
                 maven_settings=maven_settings,
+                test_task=test_task,
                 timeout_seconds=timeout,
                 bootstrap_timeout_seconds=bootstrap_timeout,
             )
@@ -543,6 +547,8 @@ class FastTestManager:
                 provenance = getattr(
                     project, "runner_support_provenance", {}
                 )
+                if provenance.get("test_task"):
+                    attempt.result["test_task"] = provenance["test_task"]
                 if reasons := native_compiler_warnings(getattr(project.compiler, "modules", ())):
                     attempt.result["compile_backend_reasons"] = list(reasons)
                 if execution_ids:
@@ -646,6 +652,7 @@ class FastTestManager:
             and project.project_root == attempt.project_path
             and project.build_system == provider.kind
             and project.compiler.ready
+            and self._test_task_matches(project, attempt)
             and self._test_selection_in_module(project.compiler.test_source_roots, attempt.tests,
                                                native=isinstance(project.compiler, GradleNativeSession))
             and self._cache.snapshot_is_current(
@@ -659,7 +666,7 @@ class FastTestManager:
         cached = self._cache.load(attempt.project_path, provider.kind, build_preferences=preferences)
         if cached is not None:
             world, build_jdk = cached
-            if self._test_selection_in_module(world.test_source_roots, attempt.tests,
+            if self._test_task_matches(world, attempt) and self._test_selection_in_module(world.test_source_roots, attempt.tests,
                                               native=world.compilation_configuration.get("gradle_native", False)):
                 project = self._start_build_world(
                     attempt=attempt, world=world, build_jdk=build_jdk
@@ -669,6 +676,13 @@ class FastTestManager:
         project = provider.bootstrap(self, attempt)
         self._project = project
         return project
+
+    @staticmethod
+    def _test_task_matches(world, attempt):
+        if world.build_system != "gradle":
+            return True
+        provenance = getattr(world, "runner_support_provenance", {})
+        return provenance.get("requested_test_task", "") == getattr(attempt, "test_task", "")
 
     @staticmethod
     def _test_selection_in_module(roots, tests, *, native=False):
@@ -854,6 +868,7 @@ class FastTestManager:
                         prepared=prepared,
                         offline=offline,
                         tests=attempt.tests,
+                        test_task=attempt.test_task,
                         target_directory=attempt.project_path,
                     ),
                     cwd=project,
@@ -946,6 +961,7 @@ class FastTestManager:
             "-s",
             str(prepared_probe.settings_file),
             f"-Dmaven.repo.local={local_repository}",
+            *REQUESTED_TEST_PROPERTIES,
         ]
         if preferences.active_profiles:
             command.extend(["-P", ",".join(preferences.active_profiles)])
@@ -1190,6 +1206,7 @@ class FastTestManager:
                 "testCompile.annotationProcessors",
                 # Maven's stale-source selection does not configure JDT's builder.
                 "testCompile.useIncrementalCompilation",
+                "testCompile.skip",
                 "testRelease", "testSource", "testTarget", "testEncoding",
                 "testCompile.release", "testCompile.source", "testCompile.target", "testCompile.encoding",
                 "testIncludes", "testExcludes", "testCompile.testIncludes", "testCompile.testExcludes",
@@ -1932,6 +1949,8 @@ class FastTestManager:
             return error.suggested_next_step
         if code == "UNDECLARED_SOURCE_CHANGES":
             return "Retry test and include every edited main/test Java source_file."
+        if code == "GRADLE_TEST_TASK_AMBIGUOUS":
+            return "Retry the same test selection with test_task set to one of test_task_candidates."
         if code in {"TEST_TIMEOUT", "TEST_OUTPUT_LIMIT_EXCEEDED"}:
             return "Narrow the explicit test selection or adjust the bounded timeout/output."
         if code == "FAST_TEST_BOOTSTRAP_TIMEOUT":

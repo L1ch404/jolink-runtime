@@ -3,6 +3,20 @@ from pathlib import Path
 from jolink_runtime.launch.fast_test_cache import _inputs
 
 
+def test_selected_task_is_part_of_model_reuse_not_compiler_identity():
+    from types import SimpleNamespace
+    from jolink_runtime.launch.fast_test_manager import FastTestManager
+    from jolink_runtime.launch.jdt_modules import compilation_modules
+
+    world = SimpleNamespace(build_system="gradle", runner_support_provenance={"requested_test_task": ":app:one"})
+    assert FastTestManager._test_task_matches(world, SimpleNamespace(test_task=":app:one"))
+    assert not FastTestManager._test_task_matches(world, SimpleNamespace(test_task=":app:two"))
+    assert not FastTestManager._test_task_matches(world, SimpleNamespace(test_task=""))
+    # The runtime task choice does not require new bytecode if compile inputs did not change.
+    module = {"source_roots": ["src"], "classpath": [], "preparation_inputs": ["one-args.txt"]}
+    assert compilation_modules((module,)) == compilation_modules(({**module, "preparation_inputs": ["two-args.txt"]},))
+
+
 def test_generator_inputs_use_stat_and_track_add_edit_delete(tmp_path, monkeypatch):
     from jolink_runtime.launch.configuration_inputs import preparation_stamps
 

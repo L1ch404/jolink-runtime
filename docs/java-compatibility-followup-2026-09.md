@@ -9,6 +9,66 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 6 日第五批：先统一显式选测模型
+
+原报告为 `joLink-cohort-5-20-projects-2026-12-04.md`，固定源码提交 `a0aa00a4`。
+本轮先处理同一层的三个问题，不把整份报告标记为已解决：
+
+- **Maven 默认跳过测试但 Runner 仍选类**：Fast Test 在模型构建前显式关闭
+  `maven.test.skip/skipTests`；实际需要的标准 testCompile/testResources Mojo 复用
+  `RequestedTests`，包括原生编译会话。原 POM 不变，应用 main 编译不受影响。
+- **Gradle 默认 test 被禁用／非默认测试源码集**：Probe 通过 Test 输出与 SourceSet
+  关联实际任务，使用其框架、classpath、编译作用域和 JavaLauncher。默认可用时直接选，
+  否则唯一匹配自动选择；歧义返回候选，新增可选 `test_task` 供调用者明确指定。
+  运行模型及持久缓存区分任务，普通默认项目不因此提前初始化所有额外 Test 任务。
+- **Gradle JVM 参数 Provider 漏读**：执行实际 Provider 的 `asArguments()`，保留配置
+  的模块开放及其他参数。编译器和 JVM Provider 的声明输入统一通过 Gradle PropertyWalker
+  读取，文件变化进入现有准备失效机制；不为 ProjectBuilder 添加包名／插件特例。
+
+新增 `tests/e2e/test_selected_test_model.py`：覆盖 Maven 属性／硬编码 skip、JDT／原生
+编译、Gradle 任务矩阵／独立源码集／唯一任务、Provider 文件变化、冷暖／重开复用，
+以及同一输入下 Fast Test 与应用 HTTP 启动／restart 隔离。没有更换 JDT 或 Test Runner。
+Maven Probe 为 fasttest63、Gradle Probe 为 modules19；Test 模型 v22 首次重新准备。
+
+原项目 perfect-ssm 与 ssm-demo：不改 POM、不由调用者传开启测试开关，MCP 首次与
+无改动复跑均 4/4；对应原生 Maven 显式开启后也是 4/4。gradle-download-task 的
+TempAndMoveTest 在不额外传模块开放参数时恢复 2/2；原生同选测也 2/2（排除额外
+functionalTest 矩阵）。下载握手失败使用临时本机 HTTPS 转发，同坐标、同版本，
+不是产品修复或测试断言变化。
+
+CycloneDX 原固定提交：未指定任务返回 5 个实际候选；指定 `testJava25` 后，
+SchemaVersionMapperTest 首次／无改动均 10/10，第二次零编译；原生同任务同选测
+10/10。没有修改源码或依赖版本。原生命令还执行了该任务要求的 SBOM／本地发布／
+legacy fixture 准备，不能从这一不读取它们的测试类推导所有其他 TestKit 测试都已通过。
+
+本机验证：可移植测试 1,592 项通过；新增 6 组与既有生成／编译回归合计 22 组真实
+MCP 通过，另有 8.14 buildSrc 交叉回归通过。最终 wheel 独立安装后再跑 3 组 Gradle
+任务选择／源码集／Provider 输入／缓存测试通过；wheel 与 sdist 的真实 MCP 安装后
+启动／HotSwap／restart／Fast Test smoke 均通过。compileall、diff --check 通过。
+Gradle 6.0.1 的一项已确认旧缺口单列如下，不计为通过；不是“所有兼容性项已修复”。
+
+### 此批仍需继续处理／确认
+
+- Keyist / Lombok 1.18.12：静态能力判断通过，实际 OSGi LombokConfiguration 加载失败；
+  应修实际加载能力分流，不改项目依赖版本、不按项目名回退。
+- Cosium：Surefire 插件依赖来自同 Reactor 的 google-java-format；需区分运行支持依赖
+  和应用依赖，并补上其实际生产者，不能一律合入应用 classpath。
+- Surefire：消费者需要前置模块 package 阶段的 Shade 产物，原生 compile 本身也不够；
+  需要前置 artifact 的生产步骤，不盲目对整个项目执行 package/install/tests。
+- BlindWatermark：Gradle 5.2.1 内部 API 缺 FileCollectionStructureVisitor；原生测试另有
+  OpenCV JNI 问题，两者不能混为同一个故障。
+- 补测确认 **Gradle 6.0.1 的 buildSrc 变化感知**仍有缺口：普通 Java 编辑可触发
+  增量，但修改 convention plugin 使源码根从 business-java 改为 alternate-java 时，
+  模型仍使用旧根。修改前 `1969186` 同条件复现，8.14 同例通过；普通 6.0.1
+  多模块启动／restart／选测／重开通过。与 5.2.1 的加载 ABI 问题一起推进，但不混作
+  同一根因。测试夹具先将 JavaPluginExtension 的 String 参数改为所有版本均接受的
+  JavaVersion，已用原生 Gradle 确认前一个编译失败来自夹具，而非 joLink。
+- CycloneDX 所选 Test 任务的额外 fixture／发布产物依赖，仍需按实际运行继续核对；
+  本轮任务选择不等于完整执行它的全部 actions 和前置任务。
+- freefair/gradle-plugins、ArchForge、java-ddd-example 启动的等待尚未定位；lion、
+  native-build-tools 的原生对照也未完成，不能直接归为环境或产品缺陷。
+- git-commit-id 两边同样发生 Byte Buddy 附加失败，目前未证实 joLink 特有问题。
+
 ## 12 月 5 日：准备阶段复用与 restart 参数
 
 已用原固定 SHA 的 Jar Plugin、Archetype、MicroJava 在真实 MCP 中复现并定位：

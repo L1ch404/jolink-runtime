@@ -362,6 +362,8 @@ def create_gradle_test_build_world(
             "build_system": "gradle",
             "gradle_version": model["gradleVersion"],
             "test_framework": runtime["framework"],
+            "requested_test_task": model.get("requestedTestTask", ""),
+            "test_task": runtime.get("taskPath", ""),
         },
         native_resource_oracle_required=bool(main_processors),
         skipped_compiler_checks=tuple(sorted(set(
@@ -457,6 +459,8 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
             "build_system": "gradle",
             "gradle_version": model["gradleVersion"],
             "test_framework": runtime["framework"],
+            "requested_test_task": model.get("requestedTestTask", ""),
+            "test_task": runtime.get("taskPath", ""),
         },
     )
 

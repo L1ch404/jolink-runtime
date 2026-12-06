@@ -65,6 +65,7 @@ final class SourcePreparation {
                 if ((!MAIN.contains(phase) && !(tests && TEST.contains(phase)) && !afterCompile && !lateFrontend) ||
                         !(resource || isDeclared(project, execution))) continue;
                 plans.setupMojoExecution(session, project, execution);
+                RequestedTests.configure(project, execution, execution.getConfiguration());
                 String identity = execution.getGroupId() + ":" + execution.getArtifactId() + ":" + execution.getGoal() + "@" + execution.getExecutionId();
                 String skipReason = mapping.skipReason(session, project, execution);
                 if (skipReason != null) {

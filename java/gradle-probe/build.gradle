@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'io.jolink'
-version = '0.1.0-modules18'
+version = '0.1.0-modules19'
 
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8

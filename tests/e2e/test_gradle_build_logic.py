@@ -88,7 +88,7 @@ public class Convention implements Plugin<Project> {
  public void apply(Project p) {
   p.getPluginManager().apply("java");
   JavaPluginExtension java=p.getExtensions().getByType(JavaPluginExtension.class);
-  java.setSourceCompatibility("8"); java.setTargetCompatibility("8");
+  java.setSourceCompatibility(JavaVersion.VERSION_1_8); java.setTargetCompatibility(JavaVersion.VERSION_1_8);
   SourceSetContainer sets=p.getExtensions().getByType(SourceSetContainer.class);
   sets.getByName("main").getJava().setSrcDirs(Collections.singleton(MAIN_ROOT));
   sets.getByName("test").getJava().setSrcDirs(Collections.singleton("checks-java"));
@@ -211,7 +211,7 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                     if cycle == 0:
                         main.write_text(original.replace("return 1", "return 3"))
                         result = await run_test()
-                        assert result.get("failed_count") == 1, result
+                        assert result.get("failed_count") == 1, json.dumps(result)
                         assert loads() == count
                         main.write_text(original)
                         assert (await run_test())["passed"]

@@ -54,6 +54,7 @@ final class NativeCompilation {
                     && ("compile".equals(e.getGoal()) || (tests && "testCompile".equals(e.getGoal())));
                 if (compiler || ("process-test-classes".equals(e.getLifecyclePhase()) && post.contains(identity))) {
                     plans.setupMojoExecution(session, project, e);
+                    RequestedTests.configure(project, e, e.getConfiguration());
                     if (!e.getForkedExecutions().isEmpty()) throw new MojoExecutionException("Native compilation cannot replay a fork: " + identity);
                     if (compiler && refresh.containsKey(e.getGoal()))
                         refreshCompilerInputs(session, project, e, refresh.get(e.getGoal()), directory, log);
