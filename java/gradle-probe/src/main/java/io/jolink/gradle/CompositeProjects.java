@@ -19,6 +19,14 @@ import java.util.List;
 final class CompositeProjects {
     private static final boolean MODERN_STATE = java.util.Arrays.stream(org.gradle.api.internal.project.ProjectState.class.getMethods())
             .anyMatch(m -> m.getName().equals("fromMutableState"));
+    static Project configuredProject(org.gradle.api.internal.project.ProjectState state) {
+        if (MODERN_STATE) return state.getMutableModel();
+        try {
+            org.gradle.api.internal.SettingsInternal settings = (org.gradle.api.internal.SettingsInternal)
+                    BuildState.class.getMethod("getLoadedSettings").invoke(state.getOwner());
+            return settings.getGradle().getRootProject().project(state.getComponentIdentifier().getProjectPath());
+        } catch (ReflectiveOperationException e) { throw new GradleException("Unable to read configured nested project", e); }
+    }
     static <T> T read(Project project, Callable<T> query) {
         if (!MODERN_STATE) {
             org.gradle.api.internal.project.ProjectState state = ((ProjectInternal) project).getServices().get(ProjectStateRegistry.class).stateFor(project);

@@ -11,6 +11,9 @@ import org.gradle.api.GradleException;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.internal.GradleInternal;
+import org.gradle.api.internal.project.ProjectState;
+import org.gradle.api.internal.project.ProjectStateRegistry;
+import org.gradle.api.internal.tasks.execution.ExecuteTaskBuildOperationType;
 import org.gradle.api.invocation.Gradle;
 import org.gradle.api.initialization.ProjectDescriptor;
 import org.gradle.api.tasks.SourceSet;
@@ -31,6 +34,8 @@ final class GradleConfigurationInputs {
         final Set<File> scripts = new LinkedHashSet<>();
         final Map<String, String> stamps = new LinkedHashMap<>();
         final Set<String> changes = new LinkedHashSet<>();
+        final Set<File> configurationSources = new LinkedHashSet<>();
+        volatile boolean configuring = true;
 
         synchronized void record(File file) {
             try {
@@ -94,6 +99,8 @@ final class GradleConfigurationInputs {
             @Override
             public void started(BuildOperationDescriptor operation, OperationStartEvent event) {
                 Object details = operation.getDetails();
+                if (observed.configuring && details instanceof ExecuteTaskBuildOperationType.Details)
+                    observeBuildLogic(gradle, (ExecuteTaskBuildOperationType.Details) details, observed);
                 if (!(details instanceof ApplyScriptPluginBuildOperationType.Details)) return;
                 String path = ((ApplyScriptPluginBuildOperationType.Details) details).getFile();
                 if (path == null) return; // Remote script freshness is outside local file tracking.
@@ -112,20 +119,53 @@ final class GradleConfigurationInputs {
         };
         operations.addListener(listener);
         gradle.buildFinished(result -> operations.removeListener(listener));
-        gradle.beforeSettings(settings -> {
+        org.gradle.api.Action<org.gradle.api.initialization.Settings> settingsInputs = settings -> {
             File root = settings.getSettingsDir();
             for (String name : Arrays.asList("settings.gradle", "settings.gradle.kts", "gradle.properties", "gradle"))
                 observed.record(new File(root, name));
-        });
+        };
+        if (JavaTaskCompatibility.since("6.0")) gradle.beforeSettings(settingsInputs);
+        else gradle.settingsEvaluated(settingsInputs);
         // Project properties are loaded before beforeProject callbacks. Settings
         // has already resolved custom project directories, but that load has not
         // happened yet at settingsEvaluated.
         gradle.settingsEvaluated(settings -> recordProjects(settings.getRootProject(), observed));
+        gradle.projectsEvaluated(ignored -> observed.configuring = false);
         gradle.beforeProject(project -> {
             observed.record(project.getBuildFile());
             observed.record(new File(project.getProjectDir(), "gradle.properties"));
         });
         return observed;
+    }
+
+    private static void observeBuildLogic(Gradle gradle, ExecuteTaskBuildOperationType.Details task, ObservedInputs observed) {
+        // Older Gradle does not propagate -I to buildSrc. Build-tree operations
+        // still expose its real projects and tasks, including UP-TO-DATE builds.
+        if (task.getBuildPath().equals(((GradleInternal) gradle).getIdentityPath().getPath())) return;
+        String taskProject = task.getTaskPath().substring(0, task.getTaskPath().lastIndexOf(':'));
+        if (taskProject.isEmpty()) taskProject = ":";
+        ProjectStateRegistry registry = ((GradleInternal) gradle).getServices().get(ProjectStateRegistry.class);
+        for (ProjectState state : registry.getAllProjects()) {
+            if (!state.getOwner().getIdentityPath().getPath().equals(task.getBuildPath())) continue;
+            if (!state.getComponentIdentifier().getProjectPath().equals(taskProject)) continue;
+            Project project = CompositeProjects.configuredProject(state);
+            SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
+            if (sets == null) continue;
+            for (SourceSet source : sets) {
+                boolean consumed = source.getOutput().getClassesDirs().getBuildDependencies().getDependencies(null).stream()
+                        .anyMatch(producer -> producer.getPath().equals(task.getTaskPath()));
+                if (!consumed) continue;
+                synchronized (observed) {
+                    observed.record(project.getBuildFile());
+                    observed.record(new File(project.getProjectDir(), "gradle.properties"));
+                    for (File root : source.getAllSource().getSrcDirs()) {
+                        if (root.toPath().startsWith(project.getBuildDir().toPath())) continue;
+                        observed.configurationSources.add(root);
+                        observed.record(root);
+                    }
+                }
+            }
+        }
     }
 
     private static void recordProjects(ProjectDescriptor project, ObservedInputs observed) {
@@ -215,6 +255,10 @@ final class GradleConfigurationInputs {
         Set<String> changes = new LinkedHashSet<>();
         synchronized (observed) {
             for (File script : observed.scripts) files.add(script.getCanonicalPath());
+            for (File source : observed.configurationSources) {
+                directories.add(source.getCanonicalPath());
+                sourceDirectories.add(source.getCanonicalPath());
+            }
             stamps.putAll(observed.stamps);
             changes.addAll(observed.changes);
         }

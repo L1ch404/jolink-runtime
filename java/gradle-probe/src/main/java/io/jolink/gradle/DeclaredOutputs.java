@@ -4,12 +4,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
-import org.gradle.api.internal.file.FileCollectionInternal;
-import org.gradle.api.internal.file.FileCollectionStructureVisitor;
-import org.gradle.api.internal.file.FileTreeInternal;
-import org.gradle.api.internal.file.collections.FileSystemMirroringFileTree;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.util.PatternSet;
@@ -21,7 +18,7 @@ final class DeclaredOutputs {
         model.put("archive", jar.getArchiveFile().get().getAsFile().getCanonicalPath());
         model.put("archiveTask", jar.getPath());
         Inputs inputs = new Inputs();
-        ((FileCollectionInternal) jar.getInputs().getFiles()).visitStructure(inputs);
+        inputs.read(jar.getInputs().getFiles());
         Map<String, Object> facts = new LinkedHashMap<>();
         inputs.exportTo(facts);
         facts.put("extraGeneratedPaths", Collections.singletonList(jar.getTemporaryDir().getCanonicalPath()));
@@ -75,7 +72,7 @@ final class DeclaredOutputs {
         Set<String> generated = new LinkedHashSet<>();
         for (Task task : producers) {
             generated.addAll(paths(task.getOutputs().getFiles().getFiles()));
-            ((FileCollectionInternal)task.getInputs().getFiles()).visitStructure(inputs);
+            inputs.read(task.getInputs().getFiles());
         }
         model.put("extraOutputDirs", extra);
         model.put("extraOutputTasks", tasks);
@@ -96,9 +93,12 @@ final class DeclaredOutputs {
     }
 
     /** Keep file-tree roots and patterns even if no file currently matches. */
-    static final class Inputs implements FileCollectionStructureVisitor {
+    static final class Inputs {
         final Set<String> files = new LinkedHashSet<>();
         final Set<Map<String, Object>> trees = new LinkedHashSet<>();
+        void read(FileCollection collection) {
+            FileCollectionInputs.read(collection, this);
+        }
         void exportTo(Map<String, Object> model) {
             model.put("extraInputFiles", files);
             model.put("extraInputTrees", trees);
@@ -126,7 +126,7 @@ final class DeclaredOutputs {
                 seen.add(task);
                 generated.addAll(outputs);
                 Inputs upstream = new Inputs();
-                ((FileCollectionInternal) task.getInputs().getFiles()).visitStructure(upstream);
+                upstream.read(task.getInputs().getFiles());
                 upstream.followProducers(task, seen, generated);
                 files.addAll(upstream.files);
                 trees.addAll(upstream.trees);
@@ -136,10 +136,10 @@ final class DeclaredOutputs {
             try { return f.getCanonicalPath(); }
             catch (IOException e) { throw new org.gradle.api.GradleException("Cannot resolve producer input " + f, e); }
         }
-        public void visitCollection(FileCollectionInternal.Source ignored, Iterable<File> entries) {
+        void collection(Iterable<File> entries) {
             for (File f : entries) files.add(canonical(f));
         }
-        public void visitFileTree(File dir, PatternSet patterns, FileTreeInternal tree) {
+        void tree(File dir, PatternSet patterns) {
             Map<String, Object> input = new LinkedHashMap<>();
             input.put("directory", canonical(dir));
             input.put("includes", patterns.getIncludes());
@@ -147,12 +147,8 @@ final class DeclaredOutputs {
             if (!patterns.isCaseSensitive()) input.put("caseSensitive", false);
             trees.add(input);
         }
-        public void visitFileTreeBackedByFile(File f, FileTreeInternal tree, FileSystemMirroringFileTree mirror) {
+        void backingFile(File f) {
             files.add(canonical(f));
-        }
-        // Also part of the visitor interface on Gradle 7.
-        public void visitGenericFileTree(FileTreeInternal tree, FileSystemMirroringFileTree mirror) {
-            visitCollection(FileCollectionInternal.OTHER, tree);
         }
     }
 }

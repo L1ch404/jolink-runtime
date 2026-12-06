@@ -1031,7 +1031,7 @@ class PersistentJdtCompileSession:
             path.expanduser().resolve(strict=True) for path in processor_entries
         )
         self.java_agents = tuple(java_agents)
-        self._lombok = LombokConfigurationInputs(self.root, enabled=bool(self.java_agents))
+        self._lombok = LombokConfigurationInputs(self.root, enabled=bool(self.java_agents), java_agents=self.java_agents)
         self._processor_inputs = ProcessorFileInputs()
         self.module_name = module_name
         self.module_descriptor = module_descriptor

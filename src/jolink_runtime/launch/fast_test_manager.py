@@ -221,6 +221,7 @@ class TestAttempt:
                     "test_execution_ids", "not_applied_test_settings",
                     "compile_backend_reasons",
                     "test_task", "test_task_candidates",
+                    "lombok_artifacts",
                 }
             })
             if payload.get("passed") is not True:
@@ -1951,6 +1952,8 @@ class FastTestManager:
             return "Retry test and include every edited main/test Java source_file."
         if code == "GRADLE_TEST_TASK_AMBIGUOUS":
             return "Retry the same test selection with test_task set to one of test_task_candidates."
+        if code == "LOMBOK_JDT_INCOMPATIBLE":
+            return "Use the project's formal build for this Lombok version. joLink has not changed the dependency or applied an update."
         if code in {"TEST_TIMEOUT", "TEST_OUTPUT_LIMIT_EXCEEDED"}:
             return "Narrow the explicit test selection or adjust the bounded timeout/output."
         if code == "FAST_TEST_BOOTSTRAP_TIMEOUT":

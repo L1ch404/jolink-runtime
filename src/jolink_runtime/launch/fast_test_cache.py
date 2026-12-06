@@ -22,7 +22,7 @@ from .configuration_inputs import (
 )
 from .probe_configuration import recorded_configuration_inputs
 
-_SCHEMA = "jolink.fast-test-world.v22"
+_SCHEMA = "jolink.fast-test-world.v23"
 
 
 def _paths(values) -> tuple[Path, ...]:

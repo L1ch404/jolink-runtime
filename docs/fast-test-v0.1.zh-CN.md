@@ -29,7 +29,7 @@ JUnit 4 项目在 Surefire/Failsafe provider properties 中配置的 `listener` 
 - 沿用只收集错误的诊断策略，`showWarnings/showDeprecation`及等价诊断参数不再
   因true/false写法被拒绝；编译错误仍返回，未知扩展和`failOnWarning`没有一概忽略。
 
-当前Test模型为v22、启动模型为v18，旧模型首次重新Probe；不要求删除缓存。
+当前Test模型为v23、启动模型为v19，旧模型首次重新Probe；不要求删除缓存。
 后续仍按实际编译配置复用JDT状态，诊断/debug偏好变化不单独触发Java重编。
 
 冷Probe期间已知构建配置发生变化，会返回`BUILD_CONFIGURATION_CHANGED`并提示重试，
@@ -39,6 +39,11 @@ SourceSet采用实际生产任务开始前的消费基线。详见兼容性跟�
 远端或隐式I/O及更早模型构造交错，不宣称都具备原子快照。
 
 ### Lombok目录配置
+
+实际 JAR 的 Lombok 类／配置 API 无法由 JDT 加载时，返回 `LOMBOK_JDT_INCOMPATIBLE`
+及 `lombok_artifacts`，包含路径、内部版本及来源；不根据文件名猜版本，不自动升级或
+替换依赖。此轮对已实测不兼容的 1.18.12 只完善诊断，不新增兼容回退。成功／缓存
+复用路径不额外读取版本元数据；普通配置 I/O 错误不误分类为版本不兼容。
 
 已镜像的Java源码使用原始路径交给Lombok自身配置解析器，保留父目录/子目录覆盖、
 import及main/test和模块作用域。配置输入及有效值指纹随source-index保存；仅配置

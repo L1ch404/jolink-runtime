@@ -2,7 +2,33 @@
 
 from functools import lru_cache
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+
+
+def lombok_artifacts(java_agents) -> list[dict]:
+    """Read the installed JAR's identity, not its filename or a declared POM version."""
+    artifacts = []
+    for value in dict.fromkeys(java_agents):
+        path = Path(str(value).removesuffix("=ECJ"))
+        artifact = {"path": str(path), "version": None}
+        try:
+            with ZipFile(path) as archive:
+                if "META-INF/MANIFEST.MF" in archive.namelist():
+                    text = archive.read("META-INF/MANIFEST.MF").decode("utf-8", errors="replace").replace("\r\n", "\n")
+                    headers = dict(line.split(":", 1) for line in text.split("\n\n", 1)[0].replace("\n ", "").splitlines() if ":" in line)
+                    version = next((v.strip() for k, v in headers.items() if k.lower() == "lombok-version"), "")
+                    if version:
+                        artifact.update(version=version, version_source="manifest:Lombok-Version")
+                properties = "META-INF/maven/org.projectlombok/lombok/pom.properties"
+                if artifact["version"] is None and properties in archive.namelist():
+                    for line in archive.read(properties).decode("utf-8", errors="replace").splitlines():
+                        key, _, value = line.partition("=")
+                        if key.strip() == "version" and value.strip():
+                            artifact.update(version=value.strip(), version_source="maven:pom.properties")
+        except (OSError, BadZipFile) as error:
+            artifact["metadata_error"] = type(error).__name__
+        artifacts.append(artifact)
+    return artifacts
 
 
 @lru_cache(maxsize=128)

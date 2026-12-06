@@ -49,7 +49,8 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
     target = "TestPayload" if test_only else "Payload"
     transform = """
         task.doLast {
-            File output = new File(task.destinationDirectory.get().asFile, 'example/TARGET.class')
+            File classes = task.hasProperty('destinationDirectory') ? task.destinationDirectory.get().asFile : task.destinationDir
+            File output = new File(classes, 'example/TARGET.class')
             String original = new String(output.bytes, 'ISO-8859-1')
             if (!original.contains('-marker-')) throw new GradleException('missing bytecode marker')
             String prefix = PREFIX

@@ -1,7 +1,6 @@
 package io.jolink.gradle;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -12,7 +11,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.gradle.api.internal.GeneratedSubclasses;
 import org.gradle.api.internal.TaskInputsInternal;
-import org.gradle.api.internal.file.FileCollectionInternal;
 import org.gradle.api.internal.project.ProjectInternal;
 import org.gradle.api.internal.project.taskfactory.TaskActionFactory;
 import org.gradle.api.internal.project.taskfactory.TaskClassInfo;
@@ -29,7 +27,7 @@ final class JavaCompileActions {
 
     static Set<Task> sourceProducers(JavaCompile task) throws Exception {
         DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
-        ((FileCollectionInternal) task.getSource()).visitStructure(inputs);
+        inputs.read(task.getSource());
         Set<Task> producers = new LinkedHashSet<>();
         inputs.followProducers(task, producers, new LinkedHashSet<>());
         return producers;
@@ -54,14 +52,14 @@ final class JavaCompileActions {
             stock = new ArrayList<>();
             for (Object f : factories) stock.add(((TaskActionFactory) f).create(instances).getClass());
         }
-        boolean custom = GeneratedSubclasses.unpackType(task) != JavaCompile.class ||
+        boolean custom = GeneratedSubclasses.unpack(task.getClass()) != JavaCompile.class ||
                 !stock.equals(task.getActions().stream().map(Object::getClass).collect(Collectors.toList()));
         if (custom) model.put("customCompileActions", true);
         List<CommandLineArgumentProvider> providers = task.getOptions().getCompilerArgumentProviders();
         // Standard JavaCompile actions can still depend on source producers.
         // Keep their original inputs, including empty file trees, for warm builds.
         DeclaredOutputs.Inputs sources = new DeclaredOutputs.Inputs();
-        ((FileCollectionInternal) task.getSource()).visitStructure(sources);
+        sources.read(task.getSource());
         Set<String> generated = new LinkedHashSet<>();
         Set<Task> producers = new LinkedHashSet<>();
         sources.followProducers(task, producers, generated);
@@ -72,8 +70,8 @@ final class JavaCompileActions {
             // A grammar edit or removed output must prepare resources again.
             DeclaredOutputs.Inputs preparation = new DeclaredOutputs.Inputs();
             for (Task producer : producers) {
-                ((FileCollectionInternal) producer.getInputs().getFiles()).visitStructure(preparation);
-                ((FileCollectionInternal) producer.getOutputs().getFiles()).visitStructure(preparation);
+                preparation.read(producer.getInputs().getFiles());
+                preparation.read(producer.getOutputs().getFiles());
             }
             Map<String,Object> facts = new LinkedHashMap<>();
             preparation.exportTo(facts);
@@ -92,12 +90,7 @@ final class JavaCompileActions {
             // Gradle 7 and 8 moved the visitor interface and changed its method
             // signature. Both end the file-property callback with (value, fileType).
             Class<?> visitor = visit.getParameterTypes()[0];
-            Object collector = Proxy.newProxyInstance(visitor.getClassLoader(), new Class<?>[]{visitor},
-                    (proxy, method, args) -> {
-                        if (method.getName().equals("visitInputFileProperty"))
-                            ((FileCollectionInternal) task.getProject().files(args[args.length - 2])).visitStructure(inputs);
-                        return null;
-                    });
+            Object collector = ArgumentProviderInputs.visitor(task, visitor, inputs);
             if (!providers.isEmpty()) {
                 // Ask Gradle to visit just the providers' annotated properties (not
                 // the whole compiler classpath). File/directory inputs can change

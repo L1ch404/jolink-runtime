@@ -9,6 +9,54 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 6 日第二批：旧 Gradle API 与 Lombok 版本诊断
+
+上一批已提交为 `e072bf0`；这一批不改测试框架、不升级项目依赖、不新增旧 Lombok 兼容回退。
+Gradle Probe 为 modules20；Test／启动模型分别升为 v23／v19，让之前漏记录 buildSrc
+输入的模型重新导出一次。不删除持久编译工作区，编译配置没变时仍复用已有产物。
+
+- **Gradle 5.2.1 Probe 加载**：文件集合访问按实际可用接口选择新 `visitStructure` 或旧
+  `visitLeafCollections`。保留目录根、includes/excludes、空文件树和归档输入，不改成
+  只看已有文件，也不扫描整个工作区。源码生产者、资源／附加输出、编译器／测试 JVM
+  参数 Provider 共用同一读取层。编译任务类型使用新旧版本均有的 unpack(Class)，
+  Provider 属性读取适配旧 PropertySpecFactory/PropertyVisitor；不只是移除错误检查。
+- **旧 buildSrc 缓存缺口**：实测 6.0.1 不把 `-I` 传给 buildSrc，因此原来的子构建
+  observer 未运行。现在用 Gradle 的 build-tree 任务事件及 ProjectStateRegistry 找到
+  配置阶段真正执行的源码生产工程，在消费前记录其真实 SourceSet 输入；UP-TO-DATE
+  的构建同样记录。通过构建身份／工程路径匹配，不按 buildSrc 目录名猜源码位置。
+  业务编译阶段不新增这类配置扫描；5.2.1／6.0.1 的 buildSrc 改源码根及恢复已通过。
+- **Lombok 按用户决定暂不增加版本兼容**：JDT 配置桥实际发生 Lombok 类／反射 API
+  加载失败时明确返回 `LOMBOK_JDT_INCOMPATIBLE`，附 `lombok_artifacts`（实际 JAR 路径、
+  内部版本和版本来源），保留原异常。读取 Manifest 的 `Lombok-Version`，缺失时读该
+  JAR 内的 Maven pom.properties；都没有则返回未知，不根据文件名或声明的 POM 猜。
+  普通配置读取失败保留原错误类型，成功／无变化复用不新增版本文件 I/O。
+  没有设置推测的版本黑名单，也不改变此前已经验证的原生编译通道。
+
+Keyist 原固定提交、原 Lombok 1.18.12：真实 Fast Test 已得到明确版本及加载失败原因，
+没有将拒绝记为支持。Maven／Gradle 夹具交叉验证 Fast Test、launch、restart 的拒绝，
+以及切换回已支持版本后的恢复；项目版本由测试显式修改，产品不会自行替换。
+
+BlindWatermark 原固定提交、Gradle 5.2.1／JDK 11：Fast Test 已编译 11 个源码并执行
+4 个测试；应用启动也越过 Probe／JDT，实际执行到 main。两者在本机 ARM Mac 上均因
+`jniopenblas_nolapack` 缺失失败，原生 Gradle 同选测 0/4、同 main 帮助入口同样失败。
+因此结论是 **Probe／编译阻塞已修，原项目 JNI 运行未通过**，不是整个项目通过。
+下载使用隔离配置将同坐标公开依赖转到 Central；没有修改业务源码／依赖版本。
+
+额外记录：Gradle 5.2.1 原生 `compileTestJava` 对仅修改 CompilerArgumentProvider 的
+声明文件出现 `UP-TO-DATE`，`-Werror` 未重新执行；新鲜原生副本也复现。joLink 使用
+原生编译时仍可能继承该缓存行为，本轮未为旧 Gradle 增加强制重编策略。输入能够读取
+不等于旧 Gradle 自身会正确失效，后续单独处理；不把该原生失败用例计为通过。
+
+验证入口：`test_gradle_build_logic.py`、`test_gradle_compile_actions.py`、
+`test_gradle_modules.py`、`test_selected_test_model.py`、新增
+`test_lombok_version_diagnostics.py`，以及 JAR 元数据／错误分类／缓存迁移单元测试。
+本机普通回归 1,600 项通过，现代 Gradle 的 18 组 MCP 流程通过；5.2.1 已覆盖多模块、
+buildSrc／外部脚本变化、文件树输入／编译 actions、3 种测试任务选择，6.0.1 的 buildSrc
+变化／恢复／重开通过。最终 wheel 安装后再跑旧 Gradle 多模块与 Maven／Gradle Lombok
+诊断共 3 组通过；wheel／sdist 独立安装后的真实启动／HotSwap／restart／Fast Test
+smoke 均通过，compileall 与 diff --check 通过。
+原项目 JNI 失败和原生 5.2.1 Provider 缓存失败不计为通过。
+
 ## 12 月 6 日第五批：先统一显式选测模型
 
 原报告为 `joLink-cohort-5-20-projects-2026-12-04.md`，固定源码提交 `a0aa00a4`。
@@ -49,20 +97,21 @@ Gradle 6.0.1 的一项已确认旧缺口单列如下，不计为通过；不是�
 
 ### 此批仍需继续处理／确认
 
-- Keyist / Lombok 1.18.12：静态能力判断通过，实际 OSGi LombokConfiguration 加载失败；
-  应修实际加载能力分流，不改项目依赖版本、不按项目名回退。
+- Keyist / Lombok 1.18.12：实际 OSGi 加载不兼容；按用户决定不新增兼容，第二批补充
+  实际 JAR 版本及明确拒绝，见上文。
 - Cosium：Surefire 插件依赖来自同 Reactor 的 google-java-format；需区分运行支持依赖
   和应用依赖，并补上其实际生产者，不能一律合入应用 classpath。
 - Surefire：消费者需要前置模块 package 阶段的 Shade 产物，原生 compile 本身也不够；
   需要前置 artifact 的生产步骤，不盲目对整个项目执行 package/install/tests。
-- BlindWatermark：Gradle 5.2.1 内部 API 缺 FileCollectionStructureVisitor；原生测试另有
-  OpenCV JNI 问题，两者不能混为同一个故障。
+- BlindWatermark：Gradle 5.2.1 Probe 内部 API 已在第二批适配；OpenCV JNI 问题保留，
+  两者不能混为同一个故障。
 - 补测确认 **Gradle 6.0.1 的 buildSrc 变化感知**仍有缺口：普通 Java 编辑可触发
   增量，但修改 convention plugin 使源码根从 business-java 改为 alternate-java 时，
   模型仍使用旧根。修改前 `1969186` 同条件复现，8.14 同例通过；普通 6.0.1
   多模块启动／restart／选测／重开通过。与 5.2.1 的加载 ABI 问题一起推进，但不混作
   同一根因。测试夹具先将 JavaPluginExtension 的 String 参数改为所有版本均接受的
   JavaVersion，已用原生 Gradle 确认前一个编译失败来自夹具，而非 joLink。
+  第二批已修复此变化感知缺口，见上文。
 - CycloneDX 所选 Test 任务的额外 fixture／发布产物依赖，仍需按实际运行继续核对；
   本轮任务选择不等于完整执行它的全部 actions 和前置任务。
 - freefair/gradle-plugins、ArchForge、java-ddd-example 启动的等待尚未定位；lion、

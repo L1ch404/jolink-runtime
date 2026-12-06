@@ -7,9 +7,10 @@ from pathlib import Path
 
 
 class LombokConfigurationInputs:
-    def __init__(self, root: Path, *, enabled: bool):
+    def __init__(self, root: Path, *, enabled: bool, java_agents=()):
         self.root = root
         self.enabled = enabled
+        self.java_agents = tuple(java_agents)
         self.groups: dict[str, dict] = {}
         self.stamps: dict[str, list[int] | None] = {}
         self.dirty: set[Path] = set()
@@ -70,11 +71,20 @@ class LombokConfigurationInputs:
         self._mapped = mapped
         return self.dirty
 
-    @staticmethod
-    def _groups(result):
+    def _groups(self, result):
         if result.get("ok") is not True:
             from .jdt_compile_session import JdtCompileError
-            raise JdtCompileError("LOMBOK_CONFIGURATION_FAILED", result.get("message", "Lombok configuration could not be resolved."))
+            from .lombok_capabilities import lombok_artifacts
+            message = result.get("message", "Lombok configuration could not be resolved.")
+            artifacts = lombok_artifacts(self.java_agents)
+            incompatible = "lombok." in message and any(name in message for name in (
+                "ClassNotFoundException", "NoSuchMethodException", "NoSuchFieldException", "NoClassDefFoundError",
+            ))
+            if incompatible:
+                versions = ", ".join(item["version"] or "unknown version" for item in artifacts)
+                message = f"Configured Lombok ({versions}) cannot initialize with joLink's JDT compiler. {message}"
+            raise JdtCompileError("LOMBOK_JDT_INCOMPATIBLE" if incompatible else "LOMBOK_CONFIGURATION_FAILED",
+                                  message, context={"lombok_artifacts": artifacts})
         return {group["directory"]: group for group in result["groups"]}
 
     def _remember(self, groups):
