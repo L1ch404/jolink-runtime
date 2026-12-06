@@ -140,7 +140,17 @@ def preparation_stamps(paths, roots=(), resource_sets=(), named_outputs=(), base
         root = Path(resource["directory"])
         for path in selected_files(root, resource):
             stat = path.stat()
-            result[str(path)] = [stat.st_mtime_ns, stat.st_size]
+            # A generated resource may also be an explicitly observed output.
+            # Preserve that content-aware comparison over the broad resource tree.
+            result.setdefault(str(path), [stat.st_mtime_ns, stat.st_size])
+    return result
+
+
+def module_preparation_fields(modules):
+    """The same preparation selections feed launch and Fast Test caches."""
+    result = {key: tuple(dict.fromkeys(Path(p) for module in modules for p in module.get(key, ())))
+              for key in ("preparation_inputs", "preparation_roots", "preparation_named_outputs")}
+    result["preparation_resource_sets"] = tuple(r for module in modules for r in module.get("preparation_resource_sets", ()))
     return result
 
 

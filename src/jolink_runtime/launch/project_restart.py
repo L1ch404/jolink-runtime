@@ -20,18 +20,33 @@ from .startup_timing import StartupTimings
 from .toolchain import java_executable_path
 
 
+def restart_request(request, action):
+    """Apply caller overrides before choosing reuse or a fresh project launch."""
+    changes = {}
+    home = getattr(action, "java_home", None)
+    if home is not None:
+        changes["java_home"] = Path(home).expanduser().resolve(strict=False)
+    for name in ("app_args", "vm_args"):
+        value = getattr(action, name)
+        if value is not None:
+            changes[name] = tuple(value)
+    if action.ready_port > 0:
+        changes.update(ready_port=action.ready_port,
+                       startup_wait_timeout_seconds=action.startup_wait_timeout_seconds)
+    if "jdwp_port" in getattr(action, "_launch_overrides", ()):
+        changes["jdwp_port"] = action.jdwp_port
+    return replace(request, **changes) if changes else request
+
+
 def start_project_restart(runtime, action):
     snapshot = runtime._launch_controller.snapshot()
     attempt_id = snapshot.get("attempt_id")
     with runtime._project_state_lock:
         prepared = runtime._project_update_plans.get(attempt_id)
         session = runtime._project_sessions.get(attempt_id)
-    request = runtime._last_project_request
-    home = getattr(action, "java_home", None)
-    if home is not None:
-        request = replace(request, java_home=Path(home).expanduser().resolve(strict=False))
-        if prepared is not None:
-            prepared = replace(prepared, request=replace(prepared.request, java_home=request.java_home))
+    request = restart_request(runtime._last_project_request, action)
+    if prepared is not None and request is not runtime._last_project_request:
+        prepared = replace(prepared, request=request)
     # A stopped/unavailable session or changed build model uses the existing
     # launch path, including its Probe cache refresh and persistent workspace.
     if (prepared is None or session is None or not session.refresh_compile_ready()
@@ -57,19 +72,14 @@ def application_jdk_changed(prepared):
 
 def restart_compiled(runtime, action, *, attempt_id, prepared, session):
     """Replace the JVM only; the caller has already compiled its source delta."""
-    request = prepared.request
-    if action.ready_port > 0:
-        request = replace(request, ready_port=action.ready_port,
-                          startup_wait_timeout_seconds=action.startup_wait_timeout_seconds)
-    if "jdwp_port" in getattr(action, "_launch_overrides", ()):
-        request = replace(request, jdwp_port=action.jdwp_port)
+    request = restart_request(prepared.request, action)
     plan = prepared.jvm_plan
     if request.java_home is not None:
         plan = replace(plan, java_executable=java_executable_path(request.java_home))
-    if action.app_args is not None:
-        plan = replace(plan, program_args=tuple(action.app_args))
-    if action.vm_args is not None:
-        plan = replace(plan, jvm_args=tuple(action.vm_args))
+    if request.app_args is not None:
+        plan = replace(plan, program_args=request.app_args)
+    if request.vm_args is not None:
+        plan = replace(plan, jvm_args=request.vm_args)
     prepared = replace(prepared, jvm_plan=plan, request=request)
     with runtime._project_state_lock:
         runtime._preserve_project_sessions.add(attempt_id)

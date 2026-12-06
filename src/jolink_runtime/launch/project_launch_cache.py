@@ -24,7 +24,7 @@ from .probe_configuration import recorded_configuration_inputs
 from .idea_environment import build_preferences_key
 
 
-_SCHEMA = "jolink.project-launch-cache.v17"
+_SCHEMA = "jolink.project-launch-cache.v18"
 
 
 def _path(value: Any) -> Path:

@@ -51,6 +51,7 @@ from .compiler_profile import skipped_compiler_checks, compiler_check_warnings
 from .module_configuration import main_module_fields, descriptor_inputs
 from .maven_probe import MavenProbeError, ProductMavenProbe
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
+from .configuration_inputs import module_preparation_fields
 from .maven_module_world import load_module_worlds, skipped_preparation_steps, preparation_warnings
 from .maven_reactor import maven_build_root
 from .project_launch_cache import (
@@ -431,10 +432,7 @@ class ProjectLaunchPipeline:
             processor_entries=tuple(Path(p) for p in target["processor_entries"]),
             processor_names=tuple(target.get("processor_names", ())),
             processor_options=target.get("processor_options", {}),
-            preparation_inputs=tuple(Path(p) for m in modules for p in m.get("preparation_inputs", ())),
-            preparation_named_outputs=tuple(Path(p) for m in modules for p in m.get("preparation_named_outputs", ())),
-            preparation_roots=tuple(Path(p) for m in modules for p in m.get("preparation_roots", ())),
-            preparation_resource_sets=tuple(r for m in modules for r in m.get("preparation_resource_sets", ())),
+            **module_preparation_fields(modules),
             lombok_entries=tuple(dict.fromkeys(Path(p) for m in modules for p in m["lombok_entries"])),
             target_java_home=Path(target["target_java_home"]), source_encoding=target["source_encoding"],
             source_level=target["source_level"], target_level=target.get("target_level", target["source_level"]),
@@ -703,26 +701,6 @@ class ProjectLaunchPipeline:
             model = probe.load_model(prepared_probe)
         finally:
             probe.cleanup(prepared_probe)
-        manifest_started = time.monotonic()
-        source_after = self.source_manifest_fingerprint(source_roots)
-        resource_after = build_input_manifest((), resource_roots)
-        source_after_ms = (time.monotonic() - manifest_started) * 1000
-        if source_before != source_after:
-            raise LaunchPipelineFailure(
-                LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
-                "Project Java sources changed while Gradle was building.",
-                retryable=True,
-                suggested_next_step="Wait for source edits to settle and retry.",
-            )
-        if resource_before != resource_after:
-            raise LaunchPipelineFailure(
-                LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
-                "Project resources changed while Gradle was building.",
-                retryable=True,
-                suggested_next_step=(
-                    "Wait for resource edits to settle and retry launch."
-                ),
-            )
         configuration_inputs, environment_names = self._gradle_inputs(project)
         try:
             world = create_gradle_runtime_build_world(
@@ -738,6 +716,30 @@ class ProjectLaunchPipeline:
                 retryable=False,
                 suggested_next_step="Use the formal Gradle launch for this project.",
             ) from error
+        # Native projects compile after preparation. Their declared generators
+        # may write Java/resources during Probe; these are not concurrent edits.
+        # JDT-only resource copying retains the pre/post observation below.
+        native = any("native_compile" in m for m in world.jdt_plan.modules)
+        manifest_started = time.monotonic()
+        source_after = self.source_manifest_fingerprint(source_roots)
+        resource_after = build_input_manifest((), resource_roots)
+        source_after_ms = (time.monotonic() - manifest_started) * 1000
+        if not native and source_before != source_after:
+            raise LaunchPipelineFailure(
+                LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
+                "Project Java sources changed while Gradle was building.",
+                retryable=True,
+                suggested_next_step="Wait for source edits to settle and retry.",
+            )
+        if not native and resource_before != resource_after:
+            raise LaunchPipelineFailure(
+                LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
+                "Project resources changed while Gradle was building.",
+                retryable=True,
+                suggested_next_step=(
+                    "Wait for resource edits to settle and retry launch."
+                ),
+            )
         plan = configuration.bind(world.jdt_plan, native=(model,))
         world = replace(world, configuration_inputs=plan.configuration_inputs, jdt_plan=plan)
         runtime_jdk = self._select_runtime_java(

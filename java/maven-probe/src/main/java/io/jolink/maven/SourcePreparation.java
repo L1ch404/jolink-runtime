@@ -127,6 +127,12 @@ final class SourcePreparation {
                 executions.add(identity);
             }
             resources.finish(project, inputs);
+            // The build directory is also injected as general Mojo context
+            // (e.g. buildDir/buildDirectory). Its descendants include compiler
+            // ledgers and test output, not just preparation inputs. Keep the
+            // directory's existence, and retain separately collected concrete
+            // files/subdirectories; never turn this context into a recursive scan.
+            if (inputs.remove(build.toString()) && Files.isDirectory(build)) registrations.add(build.toString());
             inputs.addAll(sourceOverrides.values()); // rebuild a removed private output on the next Probe
             List<String> inputPaths = new ArrayList<>(inputs);
             List<String> rootPaths = new ArrayList<>(registrations);

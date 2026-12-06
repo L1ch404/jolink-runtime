@@ -71,6 +71,27 @@ def test_literal_preparation_selection_does_not_walk_compiler_outputs(tmp_path, 
     assert set(preparation_stamps([], resource_sets=resources)) == {str(selected)}
     selected.unlink()
     assert preparation_stamps([], resource_sets=resources) == {}
+
+
+@pytest.mark.parametrize("kind", ["test", "launch"])
+def test_generated_resource_keeps_its_named_output_comparison(model, kind):
+    output = model.root / "target/prepared/value.txt"
+    output.parent.mkdir(parents=True)
+    output.write_text("A")
+    resources = ({"directory": str(output.parent), "includes": ["**/*"]},)
+    model.plan = replace(model.plan, preparation_inputs=(output,), preparation_named_outputs=(output,),
+                         preparation_resource_sets=resources)
+    model.world = replace(model.world, modules=({"module_root":str(model.root),
+        "preparation_inputs":[str(output)], "preparation_named_outputs":[str(output)],
+        "preparation_resource_sets":resources},))
+    model.save(kind)
+    st = output.stat()
+    os.utime(output, ns=(st.st_atime_ns, st.st_mtime_ns+10_000_000_000))
+    assert model.load(kind) is not None
+    output.write_text("B")
+    assert model.load(kind) is None
+    output.unlink()
+    assert model.load(kind) is None
 from jolink_runtime.launch.jdt_modules import compilation_modules
 
 
@@ -146,6 +167,7 @@ def test_resource_bookkeeping_is_not_a_compiler_configuration_change():
 
 @pytest.mark.parametrize("kind,old_schema", [
     ("test", "jolink.fast-test-world.v11"), ("launch", "jolink.project-launch-cache.v7"),
+    ("test", "jolink.fast-test-world.v20"), ("launch", "jolink.project-launch-cache.v17"),
 ])
 def test_old_unfiltered_model_is_refreshed_without_deleting_compiled_outputs(model, kind, old_schema):
     model.save(kind)

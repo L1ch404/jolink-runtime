@@ -17,6 +17,49 @@ from jolink_runtime.launch.application_wait import application_waiter
 from jolink_runtime.launch.configuration_inputs import build_configuration_stamps
 from jolink_runtime.launch.jdt_compile_session import PersistentJdtCompileSession
 from jolink_runtime.launch.project_session import JavaProjectSession
+from jolink_runtime.launch.project_launcher import ProjectLaunchRequest
+
+
+@pytest.mark.parametrize("args", [None, [], ["new", "with space"]])
+@pytest.mark.parametrize("vm", [None, [], ["-Dvalue=new value"]])
+def test_restart_request_preserves_omitted_and_clears_explicit_empty(tmp_path, args, vm):
+    old = ProjectLaunchRequest(tmp_path, "App", 5505, 8080, 30,
+                               app_args=("old",), vm_args=("-Dvalue=old",), build_java_home=tmp_path/"build-jdk")
+    options = {"action": "restart"}
+    if args is not None: options["app_args"] = args
+    if vm is not None: options["vm_args"] = vm
+    request = project_restart.restart_request(old, parse_runtime_action(options))
+    assert request.app_args == (old.app_args if args is None else tuple(args))
+    assert request.vm_args == (old.vm_args if vm is None else tuple(vm))
+    assert request.jdwp_port == 5505 and request.ready_port == 8080
+    assert request.build_java_home == old.build_java_home
+    assert old.app_args == ("old",) and old.vm_args == ("-Dvalue=old",)
+
+
+def test_restart_request_updates_jdk_and_explicit_ports(tmp_path):
+    old = ProjectLaunchRequest(tmp_path, "App", 5505, 8080, 15)
+    action = parse_runtime_action({"action":"restart", "java_home":str(tmp_path/"jdk"),
+                                   "jdwp_port":5005, "ready_port":8081, "timeout":4})
+    request = project_restart.restart_request(old, action)
+    assert request.java_home == (tmp_path/"jdk").resolve()
+    assert request.jdwp_port == 5005 and request.ready_port == 8081
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_both_restart_branches_receive_the_same_overrides(running, monkeypatch, fallback):
+    runtime = running.runtime
+    action = parse_runtime_action({"action":"restart", "app_args":["B"], "vm_args":["-Dvalue=B"]})
+    monkeypatch.setattr(project_restart.JdtLaunchService, "configuration_rejection",
+                        staticmethod(lambda _: RuntimeResult(ok=False) if fallback else None))
+    normal = Mock(return_value=RuntimeResult(ok=True))
+    reprepare = Mock(return_value=RuntimeResult(ok=True))
+    monkeypatch.setattr(runtime._jdt_reload_service, "start", normal)
+    monkeypatch.setattr(runtime, "restart_project", reprepare)
+    project_restart.start_project_restart(runtime, action)
+    request = reprepare.call_args.args[1] if fallback else normal.call_args.kwargs["prepared"].request
+    assert request.app_args == ("B",) and request.vm_args == ("-Dvalue=B",)
+    assert request.project_path == runtime._last_project_request.project_path
+    (normal if fallback else reprepare).assert_not_called()
 
 
 @pytest.fixture
@@ -43,11 +86,12 @@ def running(tmp_path, monkeypatch):
     plan = SimpleNamespace(project_root=tmp_path, configuration_inputs=(),
         preparation_baseline={}, preparation_inputs=(), preparation_roots=(), preparation_resource_sets=(),
         configuration_stamps=build_configuration_stamps(tmp_path, "maven", ()))
+    request = ProjectLaunchRequest(tmp_path, "fixture", 5005, 0, 30)
     prepared = ProjectUpdatePlan(attempt_directory=tmp_path, project_session=session,
-                                 jdt_build_world_plan=plan)
+                                 jdt_build_world_plan=plan, request=request)
     runtime = JavaRuntime()
     runtime._proc._process = SimpleNamespace(pid=1, is_alive=lambda: True)
-    runtime._last_project_request = object()
+    runtime._last_project_request = request
     runtime._project_sessions["active"] = session
     runtime._project_update_plans["active"] = prepared
     runtime._launch_controller = SimpleNamespace(snapshot=lambda: {"attempt_id": "active", "generation": 1})

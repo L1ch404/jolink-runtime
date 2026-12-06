@@ -168,6 +168,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         main = item["main"]
         compile = item["compileJava"]
         test = item.get("compileTestJava")
+        preparations = [task.get("sourcePreparation", {}) for task in
+                        (compile, test or {}, *(s.get("compileTask", {}) for s in item.get("selectedVariants", {}).values()))]
         settings = _compiler_settings(compile, native=native)
         output = compile["destinationDirectory"]
         test_output = (
@@ -210,10 +212,11 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 else [],
                 "resource_roots": main.get("preparedResourceDirectories", main["resourceDirectories"]),
                 "test_resource_roots": item.get("test", {}).get("preparedResourceDirectories", []),
-                "preparation_inputs": list(dict.fromkeys(
-                    p for sources in (main, item.get("test", {}))
-                    for p in sources.get("resourcePreparationInputs", ())
-                )),
+                "preparation_inputs": list(dict.fromkeys([
+                    *(p for sources in (main, item.get("test", {})) for p in sources.get("resourcePreparationInputs", ())),
+                    *(p for facts in preparations for p in facts.get("extraInputFiles", ())),
+                ])),
+                "preparation_resource_sets": [tree for facts in preparations for tree in facts.get("extraInputTrees", ())],
                 **settings,
             }
         )

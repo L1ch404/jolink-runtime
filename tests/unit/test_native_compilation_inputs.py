@@ -6,7 +6,7 @@ from jolink_runtime.launch.gradle_native_session import GradleNativeSession
 from jolink_runtime.launch.jdt_compile_session import JdtCompileError
 
 
-def compiler(tmp_path):
+def compiler(tmp_path, *, named=False):
     source = tmp_path / 'src'
     generated = tmp_path / 'generated'
     source.mkdir()
@@ -17,9 +17,26 @@ def compiler(tmp_path):
     out.mkdir()
     module = dict(module_root=str(tmp_path), source_roots=[str(source), str(generated)], test_source_roots=[],
                   output_directory=str(out), test_output_directory=str(tmp_path/'test'),
+                  preparation_named_outputs=[str(grammar)] if named else [],
                   native_compile=dict(build_root=str(tmp_path), tasks=['classes'], outputs=[str(out)],
                                       resource_inputs=[], extraInputFiles=[str(grammar)], extraGeneratedPaths=[str(generated)]))
     return GradleNativeSession(tmp_path/'private', (module,), tmp_path, tmp_path/'jdk'), source, generated, grammar
+
+
+def test_native_compiler_uses_same_comparison_for_named_preparation_outputs(tmp_path):
+    import os
+    c, _, _, artifact = compiler(tmp_path, named=True)
+    try:
+        c.start(run_operation=lambda _: SimpleNamespace(succeeded=True))
+        st = artifact.stat()
+        os.utime(artifact, ns=(st.st_atime_ns,st.st_mtime_ns+10_000_000_000))
+        assert c.workspace_source_changes() == ()
+        artifact.write_text('B')
+        assert c.workspace_source_changes() == (artifact,)
+        artifact.unlink()
+        assert c.workspace_source_changes() == (artifact,)
+    finally:
+        c.close()
 
 
 def test_generated_sources_do_not_make_warm_compilation_dirty(tmp_path):

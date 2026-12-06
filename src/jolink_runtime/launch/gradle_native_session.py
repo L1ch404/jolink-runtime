@@ -3,8 +3,7 @@ import os
 from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
-from .toolchain import wrapper_argv
-from .gradle_probe import NO_CONFIGURATION_CACHE
+from .gradle_probe import ProductGradleProbe
 
 
 class GradleNativeSession(NativeCompileSession):
@@ -54,7 +53,11 @@ class GradleNativeSession(NativeCompileSession):
 
     def _command(self, inputs):
         wrapper = self.directory / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        args = [*wrapper_argv(wrapper), "--console=plain", "--no-daemon", *NO_CONFIGURATION_CACHE]
-        if {"--offline", "-o"}.intersection(os.environ.get("GRADLE_ARGS", "").split()):
-            args.append("--offline")
-        return (*args, *self.tasks)
+        # Keep the same Gradle initialization as preparation: otherwise Gradle
+        # invalidates user doFirst/doLast action implementations between calls.
+        # Request only the compiler tasks, not the model export task.
+        probe = ProductGradleProbe.load()
+        prepared = probe.prepare(self.root / "gradle-init", scope="test" if self.test_source_roots else "runtime")
+        args = probe.command(wrapper=wrapper, prepared=prepared,
+            offline=bool({"--offline", "-o"}.intersection(os.environ.get("GRADLE_ARGS", "").split())))
+        return (*args[:-1], "-Djolink.gradle.nativeCompile=true", "--console=plain", *self.tasks)

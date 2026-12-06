@@ -18,10 +18,11 @@ from .configuration_inputs import (
     configuration_file_stamps,
     maven_configuration_files,
     preparation_stamps,
+    module_preparation_fields,
 )
 from .probe_configuration import recorded_configuration_inputs
 
-_SCHEMA = "jolink.fast-test-world.v20"
+_SCHEMA = "jolink.fast-test-world.v21"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -232,10 +233,11 @@ class FastTestCache:
     @staticmethod
     def model_snapshot(world):
         """The same captured inputs accompany both the live model and its disk copy."""
-        inputs = [str(p) for m in world.modules for p in m.get("preparation_inputs", ())]
-        roots = [str(p) for m in world.modules for p in m.get("preparation_roots", ())]
-        resources = [r for m in world.modules for r in m.get("preparation_resource_sets", ())]
-        named = [str(p) for m in world.modules for p in m.get("preparation_named_outputs", ())]
+        preparation = module_preparation_fields(world.modules)
+        inputs = list(map(str, preparation["preparation_inputs"]))
+        roots = list(map(str, preparation["preparation_roots"]))
+        resources = list(preparation["preparation_resource_sets"])
+        named = list(map(str, preparation["preparation_named_outputs"]))
         return {
             "build_preferences": dict(world.build_preferences),
             "configuration_files": [str(p) for p in _world_configuration_files(world)],

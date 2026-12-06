@@ -14,6 +14,7 @@ from .gradle_module_world import LANGUAGE_SUFFIXES
 from .source_selection import selected_files as _producer_files
 from .jdt_compile_session import JdtCompileError, JdtCompileResult
 from .process_supervisor import AttemptToken, ProcessSupervisor
+from .configuration_inputs import preparation_stamps
 
 
 
@@ -39,6 +40,7 @@ class NativeCompileSession:
         produced = {Path(p) for m in modules for p in m["native_compile"].get("extraGeneratedPaths", ())}
         generated = set(self._outputs) | produced
         self.generated_inputs = produced
+        self.named_preparation_outputs = {str(p) for m in modules for p in m.get("preparation_named_outputs", ())}
         self.producer_inputs = []
         for m in modules:
             plan = m["native_compile"]
@@ -83,6 +85,12 @@ class NativeCompileSession:
             for path in _producer_files(root, spec, excluded):
                 stat = path.stat()
                 result[str(path)] = [stat.st_mtime_ns, stat.st_size]
+        named = self.named_preparation_outputs & result.keys()
+        if named:
+            # Launch and tests can prepare the same generated resource. Use the
+            # same content-aware comparison as their Probe caches, rather than
+            # recompiling because the other consumer rewrote identical bytes.
+            result.update(preparation_stamps(named, named_outputs=named, baseline=self.stamps))
         return result
 
     def workspace_source_changes(self):

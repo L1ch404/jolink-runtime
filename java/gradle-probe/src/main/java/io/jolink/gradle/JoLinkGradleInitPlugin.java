@@ -41,7 +41,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules17";
+    private static final String VERSION = "0.1.0-modules18";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -76,7 +76,10 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             throw new GradleException(
                     "GRADLE_PROBE_SCOPE_INVALID: " + exportScope);
         }
-        scriptInputs = GradleConfigurationInputs.observeScripts(gradle, outputPath());
+        boolean nativeCompilation = Boolean.parseBoolean(property("jolink.gradle.nativeCompile", "false"));
+        // Native compilation shares task setup, but does not collect another
+        // Build World or hash build-logic inputs solely for an unused export.
+        if (!nativeCompilation) scriptInputs = GradleConfigurationInputs.observeScripts(gradle, outputPath());
         gradle.beforeProject(new Action<Project>() {
             @Override
             public void execute(final Project project) {
@@ -86,7 +89,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                         ignored -> configureProject(project));
             }
         });
-        gradle.projectsEvaluated(build -> GradleConfigurationInputs.capture(build, outputPath(), scriptInputs));
+        if (!nativeCompilation)
+            gradle.projectsEvaluated(build -> GradleConfigurationInputs.capture(build, outputPath(), scriptInputs));
     }
 
     private void configureProject(final Project project) {
@@ -147,8 +151,22 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             List<Object> resources = new ArrayList<>();
             for (Project module : graph.projects.values()) {
                 CompositeProjects.read(module, () -> {
-                    for (SourceSet s : graph.scopes.get(module))
-                        resources.add(CompositeProjects.taskReference(project, module.getTasks().getByName(s.getProcessResourcesTaskName())));
+                    for (SourceSet s : graph.scopes.get(module)) {
+                        Task copy = module.getTasks().getByName(s.getProcessResourcesTaskName());
+                        Task compile = module.getTasks().getByName(s.getCompileJavaTaskName());
+                        if (compile instanceof JavaCompile) {
+                            for (Task producer : JavaCompileActions.sourceProducers((JavaCompile) compile)) {
+                                // A generator can write resources too. Prepare it
+                                // before Copy and the model snapshot, but preserve
+                                // resource -> generator dependencies already in
+                                // the native graph (e.g. a filtered schema input).
+                                resources.add(CompositeProjects.taskReference(project, producer));
+                                if (!JavaCompileActions.dependsOn(producer, copy, new LinkedHashSet<>()))
+                                    copy.dependsOn(CompositeProjects.taskReference(module, producer));
+                            }
+                        }
+                        resources.add(CompositeProjects.taskReference(project, copy));
+                    }
                     return null;
                 });
             }

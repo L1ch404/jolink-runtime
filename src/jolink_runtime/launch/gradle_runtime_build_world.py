@@ -11,6 +11,7 @@ from .module_configuration import main_module_fields, descriptor_inputs
 from typing import Any, Sequence
 
 from .build_world_identity import build_world_fingerprint
+from .configuration_inputs import module_preparation_fields
 from .compiler_profile import classify_compiler_arguments, skipped_compiler_checks
 from .jdt_compile_session import SUPPORTED_JAVA_LEVELS, JdtBuildWorldPlan, resource_tree_fingerprint, select_target_system_home
 
@@ -429,7 +430,7 @@ def _module_runtime_world(model, project_root, inputs, environment_names):
         processor_entries=tuple(Path(p) for p in target["processor_entries"]),
         processor_names=tuple(target.get("processor_names", ())),
         processor_options=target.get("processor_options", {}),
-        preparation_inputs=tuple(dict.fromkeys(Path(p) for m in modules for p in m.get("preparation_inputs", ()))),
+        **module_preparation_fields(modules),
         lombok_entries=tuple(
             dict.fromkeys(Path(p) for m in modules for p in m["lombok_entries"])
         ),
