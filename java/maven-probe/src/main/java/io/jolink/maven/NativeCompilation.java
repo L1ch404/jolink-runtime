@@ -20,6 +20,11 @@ import org.w3c.dom.NodeList;
 final class NativeCompilation {
     static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
             BuildPluginManager plugins, File directory, boolean tests, Log log) throws MojoExecutionException {
+        execute(session, project, plans, plugins, directory, tests, log, false);
+    }
+
+    static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
+            BuildPluginManager plugins, File directory, boolean tests, Log log, boolean preparingArtifact) throws MojoExecutionException {
         MavenProject previous = session.getCurrentProject();
         try {
             session.setCurrentProject(project);
@@ -27,7 +32,8 @@ final class NativeCompilation {
             Map<String, Element> refresh = new HashMap<>();
             DocumentBuilderFactory xml = DocumentBuilderFactory.newInstance();
             xml.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            NodeList modules = xml.newDocumentBuilder().parse(new File(directory, "compile-inputs.xml")).getElementsByTagName("module");
+            NodeList modules = (preparingArtifact ? xml.newDocumentBuilder().newDocument()
+                    : xml.newDocumentBuilder().parse(new File(directory, "compile-inputs.xml"))).getElementsByTagName("module");
             for (int i=0; i<modules.getLength(); i++) {
                 Element module = (Element) modules.item(i);
                 if (!new File(module.getAttribute("root")).equals(project.getBasedir())) continue;

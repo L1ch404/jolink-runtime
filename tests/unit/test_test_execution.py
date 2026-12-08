@@ -26,6 +26,12 @@ def test_file_properties_override_legacy_properties(project):
     assert "-Dvalue=file" in runtime_options(e, project)[0]["jvm_arguments"]
 
 
+def test_system_loader_transport_flag_does_not_reject_standalone_runner(project):
+    disabled, _ = runtime_options(execution(extra="<useSystemClassLoader>false</useSystemClassLoader>"), project)
+    enabled, _ = runtime_options(execution(extra="<useSystemClassLoader>true</useSystemClassLoader>"), project)
+    assert disabled == enabled
+
+
 def test_modern_property_container_accepts_named_property_entries(project):
     e = execution(
         extra="<systemPropertyVariables>\n<property><name>path</name><value>folder</value></property>\n</systemPropertyVariables>"

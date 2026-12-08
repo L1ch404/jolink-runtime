@@ -29,7 +29,7 @@ JUnit 4 项目在 Surefire/Failsafe provider properties 中配置的 `listener` 
 - 沿用只收集错误的诊断策略，`showWarnings/showDeprecation`及等价诊断参数不再
   因true/false写法被拒绝；编译错误仍返回，未知扩展和`failOnWarning`没有一概忽略。
 
-当前Test模型为v23、启动模型为v19，旧模型首次重新Probe；不要求删除缓存。
+当前Test模型为v25、启动模型为v20，旧模型首次重新Probe；不要求删除缓存。
 后续仍按实际编译配置复用JDT状态，诊断/debug偏好变化不单独触发Java重编。
 
 冷Probe期间已知构建配置发生变化，会返回`BUILD_CONFIGURATION_CHANGED`并提示重试，
@@ -74,6 +74,12 @@ Gradle 联合编译项目仍用相同测试入口和独立 Runner，只更换编
 ## 测试进程的运行配置
 
 ### 显式选测与 Gradle 任务选择
+
+Maven 测试插件依赖先按现有执行选择规则确定 Surefire／Failsafe 环境，只准备选中
+环境的生产模块。仅这类项目的首次准备额外查询一次执行配置，缓存复用不会重复查询。
+普通插件库不直接混入测试或应用 classpath，标准 Provider 与 JUnit Engine 分别处理。
+上游需要 Shade 等后置产物时使用实际 JAR，编译／产物生产复用原生 Maven 和持久会话，
+应用与 Fast Test 仍读各自的稳定输出。额外文件输入及生成文件复用同一失效跟踪机制。
 
 Fast Test 的 `tests` 表示调用者确实要执行这些测试。Maven 准备及原生编译调用统一传
 `-Dmaven.test.skip=false -DskipTests=false`，并在实际需要的 `testCompile/testResources`

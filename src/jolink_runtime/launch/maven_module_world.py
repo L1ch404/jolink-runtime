@@ -64,6 +64,7 @@ def load_module_worlds(
     ]
     local_outputs = {str(Path(s["outputDirectory"])) for s in snapshots}
     local_outputs.update(str(Path(s["testOutputDirectory"])) for s in snapshots)
+    local_outputs.update(s["producedArtifact"] for s in snapshots if s.get("producedArtifact"))
     modules = []
     for snapshot in snapshots:
         project = snapshot["project"]
@@ -165,7 +166,8 @@ def load_module_worlds(
                 "lombok_entries": [str(path) for path in lombok],
                 "preparation_inputs": snapshot.get("preparationInputs", []),
                 "prepared_source_files": snapshot.get("preparedSourceFiles", {}),
-                "preparation_named_outputs": snapshot.get("preparationNamedOutputs", []),
+                "preparation_named_outputs": list(dict.fromkeys((*snapshot.get("preparationNamedOutputs", []),
+                                                                  *snapshot.get("artifactProducts", [])))),
                 "preparation_roots": snapshot.get("preparationRoots", []),
                 "preparation_resource_sets": snapshot.get("preparationResourceSets", []),
                 "preparation_executions": snapshot.get("preparationExecutions", []),
@@ -173,11 +175,14 @@ def load_module_worlds(
                 "post_test_inputs": snapshot.get("postTestInputs", []),
                 "post_test_products": snapshot.get("postTestProducts", []),
                 "native_test_phase": "process-test-classes" if snapshot.get("postTestExecutions") else None,
+                "produced_artifact": snapshot.get("producedArtifact"),
+                "artifact_inputs": snapshot.get("artifactInputs", []),
+                "artifact_products": snapshot.get("artifactProducts", []),
                 "skipped_build_steps": snapshot.get("skippedPreparationExecutions", []),
                 **processor_settings(processing),
             }
         )
-        if (any(str(path) in local_outputs for path in factories)
+        if (snapshot.get("nativeArtifactCompile") or any(str(path) in local_outputs for path in factories)
                 or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile, configurations)
                 or lombok_reason
                 or any(p.is_relative_to(r) for p in replacements for r in snapshot["compileSourceRoots"])):

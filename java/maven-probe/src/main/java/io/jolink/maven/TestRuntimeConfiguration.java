@@ -34,6 +34,13 @@ final class TestRuntimeConfiguration {
             BuildPluginManager plugins, LifecycleExecutionPlanCalculator plans, boolean modular,
             org.eclipse.aether.RepositorySystem resolver, org.eclipse.aether.RepositorySystemSession repositorySession)
             throws MojoExecutionException {
+        appendExecutions(out, project, session, plugins, plans, modular, resolver, repositorySession, true);
+    }
+
+    static void appendExecutions(StringBuilder out, MavenProject project, MavenSession session,
+            BuildPluginManager plugins, LifecycleExecutionPlanCalculator plans, boolean modular,
+            org.eclipse.aether.RepositorySystem resolver, org.eclipse.aether.RepositorySystemSession repositorySession,
+            boolean resolveProviders) throws MojoExecutionException {
         MavenProject previous = session.getCurrentProject();
         try {
             session.setCurrentProject(project);
@@ -61,7 +68,9 @@ final class TestRuntimeConfiguration {
                     ExportBuildWorldMojo.field(out, "kind", kind, true);
                     try {
                         append(out, project, session, plugin, id, goal, kind, plugins, plans, modular);
-                        if (!"runtime".equals(System.getProperty("jolink.probe.scope"))
+                        String selected = System.getProperty("jolink.probe.testPlugins");
+                        if (resolveProviders && (selected == null || java.util.Arrays.asList(selected.split(",")).contains(kind))
+                                && !"runtime".equals(System.getProperty("jolink.probe.scope"))
                                 && Boolean.parseBoolean(project.getProperties().getProperty("jolink.probe.testSourcesRequired", "true"))) {
                             TestProviderDependencies provider = TestProviderDependencies.resolve(plugin, project, resolver, repositorySession);
                             if (provider != null) {

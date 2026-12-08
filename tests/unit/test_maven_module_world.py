@@ -32,6 +32,10 @@ def test_native_module_world_preserves_roots_encoding_and_heap(tmp_path, monkeyp
         "testClasspathElements": [],
         "runtimeClasspathElements": [str(output)],
         "resourceDirectories": [],
+        "nativeArtifactCompile": True,
+        "producedArtifact": str(project / "target/producer.jar"),
+        "artifactInputs": [str(project / "assembly.txt")],
+        "artifactProducts": [str(project / "dependency-reduced-pom.xml")],
         "generatedSourceOutputDirectory": str(project / "custom-generated-main"),
         "generatedTestSourceOutputDirectory": str(project / "custom-generated-test"),
         "annotationProcessing": {"processorProviderArtifactPaths": []},
@@ -79,3 +83,15 @@ def test_native_module_world_preserves_roots_encoding_and_heap(tmp_path, monkeyp
     assert tested["test_compiler"]["processor_source_roots"] == snapshot["testCompileSourceRoots"]
     assert tested["generated_source_directory"] == snapshot["generatedSourceOutputDirectory"]
     assert tested["test_compiler"]["generated_source_directory"] == snapshot["generatedTestSourceOutputDirectory"]
+    assert tested["native_main_compile"]
+    assert tested["produced_artifact"] == snapshot["producedArtifact"]
+    assert tested["preparation_named_outputs"] == snapshot["artifactProducts"]
+    from jolink_runtime.launch.maven_native_session import attach_maven_native
+    attach_maven_native((tested,), target=project, build_root=project, maven_argv=("mvn",),
+                        settings=None, local_repository=tmp_path/"repo", offline=True,
+                        profiles=(), tests=True, test_plugins=["surefire"])
+    native = tested["native_compile"]
+    assert native["archives"] == [snapshot["producedArtifact"]]
+    assert snapshot["producedArtifact"] in native["outputs"]
+    assert native["extraInputFiles"] == snapshot["artifactInputs"]
+    assert native["maven"]["test_plugins"] == ["surefire"]

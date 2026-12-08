@@ -860,9 +860,11 @@ def test_probe_settings_are_deleted_when_maven_bootstrap_fails(
     manager.close()
 
 
+@pytest.mark.parametrize("selection_pass", [False, True])
 def test_maven_bootstrap_timeout_is_structured_and_uses_long_budget(
     tmp_path: Path,
     monkeypatch,
+    selection_pass,
 ) -> None:
     settings = tmp_path / "maven-probe-settings.xml"
     settings.write_text("<settings/>\n", encoding="utf-8")
@@ -881,16 +883,24 @@ def test_maven_bootstrap_timeout_is_structured_and_uses_long_budget(
     )
     manager = FastTestManager()
     now = time.monotonic()
-    observed_timeout = None
+    clock = [now]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    observed_timeouts = []
 
     def timed_out(spec, **_kwargs):
-        nonlocal observed_timeout
-        observed_timeout = spec.timeout_seconds
+        observed_timeouts.append(spec.timeout_seconds)
+        selecting = selection_pass and len(observed_timeouts) == 1
+        if selecting:
+            (output / "test-runtime.selection").write_text(json.dumps([{
+                "id": "maven-surefire-plugin:default-test", "kind": "surefire", "configurationPrivate": "<configuration/>"}]))
+            clock[0] += 40
+        elif selection_pass:
+            assert "-Djolink.probe.testPlugins=surefire" in spec.argv
         return OperationResult(
             operation_name="maven_fast_test_bootstrap",
-            return_code=1,
+            return_code=0 if selecting else 1,
             cancelled=False,
-            timed_out=True,
+            timed_out=not selecting,
             started_at=now,
             finished_at=now,
             output_capture=log,
@@ -926,7 +936,7 @@ def test_maven_bootstrap_timeout_is_structured_and_uses_long_budget(
             log=log,
         )
 
-    assert observed_timeout == 900.0
+    assert observed_timeouts == ([900.0, 860.0] if selection_pass else [900.0])
     assert captured.value.error_code == "FAST_TEST_BOOTSTRAP_TIMEOUT"
     assert captured.value.context == {
         "stage": "maven_test_probe",

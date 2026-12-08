@@ -39,7 +39,7 @@ from .jdt_compilation import (
 from .jdt_modules import ModuleCompileSession
 from .maven_reactor import maven_build_root
 from .maven_module_world import load_module_worlds, combine_effective_poms, skipped_preparation_steps
-from .test_execution import run_test_executions
+from .test_execution import execution_groups, run_test_executions
 from .test_output import TestOutputLog, read_test_output
 from .maven_compile_scope import probe_compiler_scope, compiler_parameters
 from .module_configuration import main_module_fields, descriptor_inputs
@@ -681,7 +681,8 @@ class FastTestManager:
     @staticmethod
     def _test_task_matches(world, attempt):
         if world.build_system != "gradle":
-            return True
+            plugins = getattr(world, "runner_support_provenance", {}).get("maven_test_plugins")
+            return plugins is None or set(plugins) == {execution["kind"] for execution, _ in execution_groups(world.test_executions, attempt.tests) if execution}
         provenance = getattr(world, "runner_support_provenance", {})
         return provenance.get("requested_test_task", "") == getattr(attempt, "test_task", "")
 
@@ -800,7 +801,7 @@ class FastTestManager:
         directory = Path(native["baseDirectory"])
         attach_maven_native(snapshot.get("moduleWorlds", ()), target=directory, build_root=workspace.build_root,
             maven_argv=maven.argv_prefix, settings=source_settings, local_repository=local_repository,
-            offline=offline, profiles=preferences.active_profiles, tests=True)
+            offline=offline, profiles=preferences.active_profiles, tests=True, test_plugins=snapshot.get("selectedTestPlugins"))
         module = MavenModule(
             relative_path=Path(os.path.relpath(directory, workspace.project_root)).as_posix(),
             directory=directory, pom_file=directory / "pom.xml",
@@ -950,6 +951,8 @@ class FastTestManager:
         offline: bool,
         effective_pom: Path,
         log: Path,
+        selected_plugins: tuple[str, ...] | None = None,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
         attempt.require_not_cancelled()
         command = [
@@ -979,6 +982,10 @@ class FastTestManager:
             ]
         )
         command.append("-Djolink.probe.testClasses=" + ",".join(attempt.tests))
+        if selected_plugins is not None:
+            command.append("-Djolink.probe.testPlugins=" + ",".join(selected_plugins))
+        if deadline is None:
+            deadline = time.monotonic() + getattr(attempt, "bootstrap_timeout_seconds", _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS)
         if attempt.source_files:
             command.append("-Djolink.probe.sourceFiles=" + ",".join(attempt.source_files))
         try:
@@ -987,11 +994,7 @@ class FastTestManager:
                     argv=tuple(command),
                     cwd=workspace.build_root,
                     environment=JavaToolchainResolver.maven_environment(build_jdk),
-                    timeout_seconds=getattr(
-                        attempt,
-                        "bootstrap_timeout_seconds",
-                        _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
-                    ),
+                    timeout_seconds=max(0.1, deadline-time.monotonic()),
                     output_capture=log,
                     max_output_bytes=16 * 1024 * 1024,
                     operation_name="maven_fast_test_bootstrap",
@@ -1026,6 +1029,14 @@ class FastTestManager:
                         "bootstrap_log_tail": _redacted_build_log_tail(log),
                     },
                 )
+            selection_file = prepared_probe.output_directory / "test-runtime.selection"
+            if selected_plugins is None and selection_file.is_file():
+                executions = json.loads(selection_file.read_text(encoding="utf-8"))
+                selected_plugins = tuple(sorted({execution["kind"] for execution, _ in execution_groups(executions, attempt.tests) if execution}))
+                return self._run_maven_probe_bootstrap(attempt=attempt, probe=probe, prepared_probe=prepared_probe,
+                    maven=maven, preferences=preferences, workspace=workspace, build_jdk=build_jdk,
+                    local_repository=local_repository, offline=offline, effective_pom=effective_pom, log=log,
+                    selected_plugins=selected_plugins, deadline=deadline)
             module_root = Path(
                 (prepared_probe.output_directory / "selected-module.txt").read_text(encoding="utf-8"))
             snapshot = probe.load_snapshot(prepared_probe, module_root=module_root)
@@ -1128,6 +1139,7 @@ class FastTestManager:
             dict.fromkeys((*runtime_classpath, *runner_support))
         )
         runner_support_provenance = {
+            "maven_test_plugins": snapshot.get("selectedTestPlugins"),
             "selection_source": test_runtime.get(
                 "runnerSupportSelectionSource"
             ),

@@ -51,7 +51,7 @@ import org.codehaus.plexus.util.xml.Xpp3Dom;
 )
 public final class ExportBuildWorldMojo extends AbstractMojo {
     private static final String SCHEMA = "jolink.maven-build-world-probe.v2";
-    private static final String PROBE_VERSION = "0.1.0-fasttest63";
+    private static final String PROBE_VERSION = "0.1.0-fasttest69";
     private static final String IMPLEMENTATION_ID_RESOURCE =
         "/META-INF/jolink/probe-implementation-id.txt";
     private static final String PROCESSOR_SERVICE =
@@ -379,6 +379,13 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         stringList(out, "postTestExecutions", contextPaths(SourcePreparation.POST_TEST), true);
         stringList(out, "postTestInputs", contextPaths(SourcePreparation.POST_INPUTS), true);
         stringList(out, "postTestProducts", contextPaths(SourcePreparation.POST_PRODUCTS), true);
+        if (System.getProperty("jolink.probe.testPlugins") != null)
+            stringList(out, "selectedTestPlugins", java.util.Arrays.asList(System.getProperty("jolink.probe.testPlugins").split(",")), true);
+        booleanField(out, "nativeArtifactCompile", Boolean.TRUE.equals(project.getContextValue(ReactorArtifacts.COMPILE)), true);
+        stringList(out, "artifactInputs", contextPaths(ReactorArtifacts.INPUTS), true);
+        stringList(out, "artifactProducts", contextPaths(ReactorArtifacts.PRODUCTS), true);
+        Object producedArtifact = project.getContextValue(ReactorArtifacts.KEY);
+        if (producedArtifact instanceof File) field(out, "producedArtifact", canonical((File) producedArtifact), true);
         stringList(out, "preparationRoots", contextPaths(SourcePreparation.ROOTS), true);
         resourceInputs(out);
         stringList(out, "preparationExecutions", contextPaths(SourcePreparation.EXECUTIONS), true);

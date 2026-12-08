@@ -200,7 +200,7 @@ final class SourcePreparation {
         collectPaths(configuration, evaluator, project, paths, resourceExecution, false);
     }
 
-    private static void collectPaths(Xpp3Dom configuration, PluginParameterExpressionEvaluator evaluator,
+    static void collectPaths(Xpp3Dom configuration, PluginParameterExpressionEvaluator evaluator,
             MavenProject project, Set<String> paths, boolean resourceExecution, boolean post) throws Exception {
         if (configuration == null) return;
         for (Xpp3Dom child : configuration.getChildren()) {

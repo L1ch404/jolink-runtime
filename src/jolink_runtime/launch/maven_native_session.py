@@ -14,6 +14,7 @@ from .native_compile_session import NativeCompileSession
 from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
+from .configuration_inputs import preparation_stamps
 
 
 def _deletion_refresh(modules, previous, current, config_roots=()):
@@ -110,7 +111,7 @@ def _config_stub(dest, original, *, imports=True):
         dest.write_text(contents, encoding="utf-8")
 
 
-def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests):
+def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None):
     if not any(m.get("native_main_compile") or (tests and (m.get("native_test_compile") or m.get("native_test_phase"))) for m in modules):
         return
     for m in modules:
@@ -120,10 +121,14 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         if tests and "test_compiler" in m:
             m["test_compiler"]["skipped_compiler_checks"] = []
         outputs = [m["output_directory"]]
+        archives = [m["produced_artifact"]] if m.get("produced_artifact") else []
+        outputs.extend(archives)
         if tests and "test_compiler" in m:
             outputs.append(m["test_output_directory"])
         m["native_compile"] = {
             "build_root": str(build_root), "outputs": outputs,
+            "archives": archives,
+            "extraInputFiles": m.get("artifact_inputs", ()),
             "resource_inputs": m.get("post_test_inputs", ()),
             "extraInputTrees": m.get("preparation_resource_sets", ()),
         }
@@ -132,6 +137,7 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
                 "command": list(maven_argv), "settings": str(settings) if settings else None,
                 "profiles": list(profiles), "repository": str(local_repository), "offline": offline,
                 "scope": "test" if tests else "runtime",
+                "test_plugins": test_plugins,
             }
 
 
@@ -158,6 +164,8 @@ class MavenNativeSession(NativeCompileSession):
             if native_lombok_reason(compiler.get("lombok_entries", ())) for r in m[roots]}
         self._config_roots_changed = set()
         self.product_files = {p for m in modules for p in m.get("post_test_products", ())}
+        self.artifact_products = {p for m in modules for p in m.get("artifact_products", ())
+                                  if not any(Path(p).is_relative_to(out) for out in self._outputs)}
         self.aliases = {}
         for m in modules:
             for test in ("", "test_"):
@@ -172,6 +180,7 @@ class MavenNativeSession(NativeCompileSession):
         # instead of using their private classpath. Observe only named files,
         # not every generated class or an entire target tree.
         result = dict(before)
+        result.update(preparation_stamps(self.artifact_products, named_outputs=self.artifact_products, baseline=self.stamps))
         for name in self.product_files:
             path = Path(name)
             if path.is_file():
@@ -277,6 +286,7 @@ class MavenNativeSession(NativeCompileSession):
         ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
         return (*plan["command"], "--batch-mode", "-f", str(self.directory/"pom.xml"), "-s", str(probe.settings_file),
                 *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
+                *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
                 "-Dmaven.repo.local=" + plan["repository"], *(("--offline",) if plan["offline"] else ()),
                 *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
                 probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=true",

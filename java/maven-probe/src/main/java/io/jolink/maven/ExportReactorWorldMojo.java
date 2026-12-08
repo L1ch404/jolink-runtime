@@ -31,6 +31,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
     @Component private org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator executionPlans;
     @Component private org.apache.maven.plugin.BuildPluginManager pluginManager;
     @Component private org.apache.maven.model.building.ModelProcessor modelProcessor;
+    @Component private org.apache.maven.lifecycle.internal.MojoExecutor mojoExecutor;
 
     public void execute() throws MojoExecutionException {
         try {
@@ -49,7 +50,24 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             if (selected == null) throw new MojoExecutionException("Target module is not in this reactor");
             java.nio.file.Files.write(output.toPath().resolve("selected-module.txt"),
                     selected.getBasedir().getCanonicalPath().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String selectedPlugins = System.getProperty("jolink.probe.testPlugins");
+            if ("test".equals(scope) && selectedPlugins == null && System.getProperty("jolink.probe.nativeCompile") == null) {
+                boolean needsSelection = false;
+                for (String kind : Arrays.asList("surefire", "failsafe")) {
+                    org.apache.maven.model.Plugin plugin = selected.getPlugin("org.apache.maven.plugins:maven-"+kind+"-plugin");
+                    needsSelection |= plugin != null && !plugin.getDependencies().isEmpty();
+                }
+                if (needsSelection) {
+                    StringBuilder runtime = new StringBuilder();
+                    TestRuntimeConfiguration.appendExecutions(runtime, selected, session, pluginManager,
+                            executionPlans, false, artifactResolver, session.getRepositorySession(), false);
+                    java.nio.file.Files.write(output.toPath().resolve("test-runtime.selection"), runtime.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    return; // Python reuses its existing execution selector before preparing plugin producers.
+                }
+            }
             final WorkspaceReader previous = session.getRepositorySession().getWorkspaceReader();
+            Set<MavenProject> packaged = new LinkedHashSet<>();
+            ReactorArtifacts production = new ReactorArtifacts(session, executionPlans, pluginManager, mojoExecutor);
             DefaultRepositorySystemSession repositorySession = new DefaultRepositorySystemSession(session.getRepositorySession());
             repositorySession.setWorkspaceReader(new WorkspaceReader() {
                 public WorkspaceRepository getRepository() { return new WorkspaceRepository("jolink-reactor"); }
@@ -59,7 +77,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                         if ("tests".equals(a.getClassifier()) && "jar".equals(a.getExtension())) return new File(p.getBuild().getTestOutputDirectory());
                         if (!a.getClassifier().isEmpty()) return previous == null ? null : previous.findArtifact(a);
                         if (a.getExtension().equals("pom")) return p.getFile();
-                        if (a.getExtension().equals("jar")) return new File(p.getBuild().getOutputDirectory());
+                        if (a.getExtension().equals("jar")) return packaged.contains(p) ? ReactorArtifacts.file(p) : new File(p.getBuild().getOutputDirectory());
                     }
                     return previous == null ? null : previous.findArtifact(a);
                 }
@@ -98,9 +116,26 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                         if ("tests".equals(a.getClassifier())) testsRequired.add(local.getId());
                         upstream.add(local);
                         pending.add(local);
+                        if (a.getClassifier().isEmpty() && production.transformed(local)) packaged.add(local);
                     }
                 }
                 p.setArtifacts(artifacts);
+                if (tests) for (String name : Arrays.asList("maven-surefire-plugin", "maven-failsafe-plugin")) {
+                    String kind = name.equals("maven-surefire-plugin") ? "surefire" : "failsafe";
+                    if (selectedPlugins == null || !Arrays.asList(selectedPlugins.split(",")).contains(kind)) continue;
+                    org.apache.maven.model.Plugin plugin = p.getPlugin("org.apache.maven.plugins:" + name);
+                    if (plugin == null) continue;
+                    for (org.apache.maven.model.Dependency dependency : plugin.getDependencies()) {
+                        for (org.eclipse.aether.resolution.ArtifactResult resolvedPlugin : TestProviderDependencies.closure(dependency,p,artifactResolver,repositorySession)) {
+                            Artifact artifact = resolvedPlugin.getArtifact();
+                            MavenProject local = projects.get(artifact.getGroupId()+":"+artifact.getArtifactId()+":"+artifact.getVersion());
+                            if (local == null || "pom".equals(local.getPackaging())) continue;
+                            packaged.add(local);
+                            if ("tests".equals(artifact.getClassifier())) testsRequired.add(local.getId());
+                            if (local != p) { upstream.add(local); pending.add(local); }
+                        }
+                    }
+                }
                 p.getProperties().setProperty("jolink.probe.testSourcesRequired", Boolean.toString(tests));
                 Set<MavenProject> processors = ReactorProcessorDependencies.collect(p,
                         CompilerExecutions.resolve(session, p, executionPlans), tests, projects.values(),
@@ -110,12 +145,25 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             }
             // Maven's graph omits annotationProcessorPaths. Include those edges
             // while preserving its order for unrelated modules.
+            Set<MavenProject> prepareCompile = new LinkedHashSet<>(packaged);
+            boolean expanded;
+            do { expanded = false;
+                for (MavenProject p : new ArrayList<>(prepareCompile)) expanded |= prepareCompile.addAll(required.getOrDefault(p, Collections.emptySet()));
+            } while (expanded);
+            // Packaging/transform Mojos consume dependency artifacts, not exploded
+            // class directories. Materialize their required reactor closure too.
+            packaged.addAll(prepareCompile);
             for (MavenProject p : ReactorProcessorDependencies.order(session.getProjects(), required)) {
+                ReactorArtifacts.bind(p, projects, packaged);
+                if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
                 if (System.getProperty("jolink.probe.nativeCompile") != null) {
                     NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog());
+                    if (packaged.contains(p)) production.execute(p, getLog());
                     continue;
                 }
                 new SourcePreparation(executionPlans, pluginManager, getLog()).execute(session, p, testsRequired.contains(p.getId()));
+                if (prepareCompile.contains(p)) NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog(), true);
+                if (packaged.contains(p)) production.execute(p, getLog());
                 new ExportBuildWorldMojo().exportProject(p, session, repositories, artifactResolver, repositorySession, executionPlans, pluginManager, output, configuration);
                 String key = Integer.toHexString(p.getBasedir().getCanonicalPath().hashCode());
                 try (java.io.Writer writer = java.nio.file.Files.newBufferedWriter(
@@ -123,7 +171,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                     new MavenXpp3Writer().write(writer, p.getModel());
                 }
             }
-        } catch (DependencyResolutionException | IOException error) {
+        } catch (Exception error) {
             throw new MojoExecutionException("Unable to resolve reactor Build World", error);
         }
     }

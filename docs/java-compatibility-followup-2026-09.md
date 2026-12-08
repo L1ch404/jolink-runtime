@@ -9,6 +9,52 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 第五批后续：Maven 测试插件依赖与前置产物
+
+本轮针对 Cosium 和 Maven Surefire 的实际阻塞，不按仓库名选择后端：
+
+- 测试插件依赖通过 Maven 解析完整闭包，Reactor 中需要的生产模块纳入执行顺序。
+  普通插件库不直接加入应用／测试 classpath；JUnit Engine 的运行依赖继续保留。
+  按实际 SPI 声明识别官方标准 Surefire Provider（包含重定位后的 shadefire），
+  使用对应测试框架；未知自定义 Provider 仍不能声明已经支持。
+- 有测试插件依赖时，冷 Probe 先导出执行配置，由已有的 `execution_groups` 选择器
+  决定实际 Surefire／Failsafe 环境，再准备其依赖。未选中的 Failsafe 生产模块不会
+  阻断 Surefire；切换环境会刷新模型。无此依赖的普通项目仍只查一次，持久化复用
+  不增加 Maven 调用，两次冷查询共用一个超时预算。
+- 需要后置生产步骤的上游主产物不再用 classes 目录替代。复用 Maven 的执行计划，
+  在依赖顺序上执行编译及 process-classes／prepare-package／package 阶段的生产步骤，
+  取实际 `MavenProject.artifact.file` 供消费者使用。Goal 声明的 fork 交给 Maven 自己执行，
+  不在 Python 重写生命周期。没有把所有项目统一改成全量 package/install/test。
+- JAR 产物复用已有 NativeCompileSession 的私有输出存储与增量输入扫描，应用与测试
+  保持隔离。生产步骤的显式文件输入会被跟踪；生成文件复用现有内容比较，因此 Shade
+  重写相同 dependency-reduced-pom.xml 不会让下一轮无变化测试重复准备。
+- `useSystemClassLoader=false` 不再直接拒绝。原生 Surefire 3.2.5 forked 对照实际使用
+  系统类加载器，joLink 保留现有独立 Runner；没有根据参数名字额外创建 URLClassLoader。
+  Maven 内执行测试、未知自定义 Provider、任意插件的隐藏 I/O 不属于本轮支持声明。
+
+新增 `test_maven_reactor_artifacts.py` 保留原生 Maven 对照，并通过真实 MCP 检查：
+Shade 重定位的类必须来自 JAR、普通插件库不可泄漏、未选中／选中 Failsafe 的生产依赖、
+额外打包输入的修改和删除、编译／生产失败恢复、Fast Test 不更新活跃应用、默认与强制
+restart 的实际 HTTP 响应、无变化与重开复用。应用与测试共用产物模型和编译实现。
+
+原报告固定提交下，Cosium 所选测试 4/4、Maven Surefire 所选测试 6/6，均已取得原生
+Maven 和 joLink 结果；没有把所选测试通过扩成两个仓库全量测试通过。两者是插件／库，
+应用启动与 restart 的行为验证使用上述同机制 HTTP 工程，不冒称原仓库启动了服务。
+
+Maven Probe 为 fasttest69，Test／启动缓存版本为 v25／v20；旧模型重新导出一次，
+不删除持久编译工作区。原项目均保持原提交和依赖版本，下载握手失败通过隔离的
+公开 Central 转发处理；原生对照用独立检出，不复制其 class/JAR 到 joLink 测试副本。
+两仓无变化复跑均零编译、无 bootstrap，本机所选测试总耗时约 0.5 秒，仅作本机观察。
+
+本轮普通回归 1,605 项通过。既有 MCP 回归初轮发现一个显式 Engine 优先级问题，
+修复后包含新产物用例、JUnit 配置的 17 组真实 MCP 验收全部通过；此前的多模块、
+准备复用场景也保留了结果。未把未执行的测试算为通过。
+最终 wheel 独立安装后重新执行 3 组产物／插件作用域／失败恢复的完整 MCP 流程通过；
+wheel、sdist 安装后的启动／HotSwap／restart／Fast Test smoke 均通过，compileall 和
+diff --check 通过。原项目和原生对照检出未留下受版本控制文件修改。
+自定义附属 classifier、私有源码替换与产物生产的组合、插件隐藏／远端输入等未完整覆盖，
+不从当前三个同机制工程推广为所有 Maven 生命周期组合都已支持。
+
 ## 12 月 6 日第二批：旧 Gradle API 与 Lombok 版本诊断
 
 上一批已提交为 `e072bf0`；这一批不改测试框架、不升级项目依赖、不新增旧 Lombok 兼容回退。
@@ -99,10 +145,9 @@ Gradle 6.0.1 的一项已确认旧缺口单列如下，不计为通过；不是�
 
 - Keyist / Lombok 1.18.12：实际 OSGi 加载不兼容；按用户决定不新增兼容，第二批补充
   实际 JAR 版本及明确拒绝，见上文。
-- Cosium：Surefire 插件依赖来自同 Reactor 的 google-java-format；需区分运行支持依赖
-  和应用依赖，并补上其实际生产者，不能一律合入应用 classpath。
-- Surefire：消费者需要前置模块 package 阶段的 Shade 产物，原生 compile 本身也不够；
-  需要前置 artifact 的生产步骤，不盲目对整个项目执行 package/install/tests。
+- Cosium：同 Reactor 的测试插件依赖已在后续批次接通，所选测试 4/4，见上文。
+- Surefire：前置 Shade 产物及继续暴露的标准 shadefire Provider 配置已接通，
+  所选测试 6/6，见上文。
 - BlindWatermark：Gradle 5.2.1 Probe 内部 API 已在第二批适配；OpenCV JNI 问题保留，
   两者不能混为同一个故障。
 - 补测确认 **Gradle 6.0.1 的 buildSrc 变化感知**仍有缺口：普通 Java 编辑可触发

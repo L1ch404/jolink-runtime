@@ -218,8 +218,6 @@ def runtime_options(execution, project):
         unsupported.add("pluginDependencies")
     if _text(config, "childDelegation", "false").lower() == "true":
         unsupported.add("childDelegation")
-    if _text(config, "useSystemClassLoader", "true").lower() == "false":
-        unsupported.add("useSystemClassLoader")
     provider_properties = _system_properties(config, "properties")
     unsupported.update("properties." + str(key) for key in provider_properties
                        if key not in {"configurationParameters", "listener"})
