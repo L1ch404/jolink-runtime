@@ -9,6 +9,51 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 8 日续跑（`f7e1196`）：四项等待取得明确结果
+
+本轮保持上一轮的项目固定提交，不修改 joLink 产品代码；继续处理之前未完成的
+freefair、java-ddd-example、native-build-tools、lion。使用独立原生／MCP 检出，
+共享下载缓存但不把原生 class/JAR 复制到 MCP 副本。受版本控制的项目文件未改动。
+
+先确认传输差异：同一个 Jakarta Transaction 2.0.1 POM，Central 直连在本机超时或
+异常 404，而 Google Central 镜像与阿里云 Central 镜像均返回 13,635 字节，SHA-1
+均为 `5ea0f7ca81255825d28b937eb08d718087a0daa9`。随后仅在隔离 Gradle 用户目录
+使用本机下载转发与公开镜像，保持坐标／版本不变；不修改用户全局仓库配置。
+这是测试环境准备，不是新增产品自动换源功能。
+
+| 原项目固定提交 | 本机原生对照 | 真实 MCP 结果 |
+|---|---|---|
+| freefair/gradle-plugins `bbefeb55` | CpioPluginTest 1/1 | 首次／无改动／重开均 1/1 |
+| java-ddd-example `3a58e329` | 主 classes 通过；CreateCourseCommandHandlerShould 1/1 | 首次／无改动／重开均 1/1；另见下方启动验证 |
+| native-build-tools `d332c36b`，common/utils 独立构建 | ClassPathEntryAnalyzerTest 3/3 | 首次／无改动／重开均 3/3；Runner JDK 17、21 都通过 |
+| lion `3e19958b` | 编译通过；原样测试在框架初始化失败 | 编译通过；同样缺少 EngineDiscoveryListener，未计为测试通过 |
+
+前三个项目均使用产品已支持的 **`gradle_native` 编译后端**，不能将这些结果记为
+JDT 编译通过。无改动和重开后的 `compiled_source_count=0`；重开的本地模型恢复仍可能
+显示十几毫秒的 `bootstrap_ms`，不等于重新执行全量构建。这里只验证复用，不把并行
+环境下的总耗时当性能基准，也不将所选测试结果扩成整个仓库全量测试通过。
+
+**DDD 启动已不再卡在构建准备：**先用非法应用名确认 JVM 执行到原 Starter.main，
+该次预期失败不计为成功。随后用原有 `backoffice_frontend server` 入口、独立端口、
+loopback 地址及 `--spring.main.lazy-initialization=true` 做健康检查：真实 MCP 返回
+ready，`GET /health-check` 为 HTTP 200、`application=backoffice_frontend,status=ok`；
+强制 restart 换 PID 后同接口仍为 200。数据库／RabbitMQ／Elasticsearch 地址限制为
+本机未使用端口，未触碰外部服务；这不代表默认 eager 启动或数据库业务链路通过。
+
+**lion 已定位为原项目的 JUnit 版本冲突：**`dependencyInsight` 显示 Launcher 1.6.2、
+Jupiter Engine 5.6.2，但 Platform Engine／Commons 被依赖管理规则选成 1.5.2，
+Jupiter API 为 5.5.2。原生和 joLink 都缺 `org.junit.platform.engine.EngineDiscoveryListener`。
+原生 `ignoreFailures=true` 使命令仍显示 BUILD SUCCESSFUL；XML 是测试执行器失败，
+不是 AlgTests 通过，也不是业务断言失败。joLink 正确返回 TEST_RUNNER_FAILED。
+额外对照只通过 `-Pjunit-jupiter.version=5.6.2`（MCP 使用对应的
+`ORG_GRADLE_PROJECT_junit-jupiter.version` 环境属性）统一组件版本，两边均 1/1，
+MCP 无改动复跑也 1/1。该测试原本只打印算法结果，没有业务断言；不放大其证明力度。
+此对照不计入原样通过，产品不自动升级依赖，也没有新增旧 Lombok 的 JDT 兼容。
+
+证据保存在本机 `jolink-timeouts-2026-12-08-followup`：原生日志／XML、JUnit 依赖解析、
+MCP 原始请求返回、重开结果，以及 DDD 启动／restart 的 HTTP 响应。
+本轮没有新增已确认的 joLink 产品缺陷；上述四项不再仅以“准备超时、原因未知”跟进。
+
 ## 12 月 8 日第五批后续：Gradle 准备阶段与构建入口
 
 从原报告的超时项继续实际排查，当前确认并修复三处公共路径问题：
@@ -44,7 +89,7 @@ composite／编译动作／额外输出的 15 组真实 MCP 回归通过。Gradl
 最终 wheel／sdist 的真实 MCP 启动、HotSwap、restart、Fast Test 安装 smoke 均通过，
 compileall 与 diff --check 通过。原项目检出未留下受版本控制源码修改。
 
-原项目的环境阻塞单独保留：freefair 冷准备下载大量构建插件依赖，真实 MCP 达到
+以下是本轮修复时的历史阻塞，已由上方 `f7e1196` 续跑取得后续结果：freefair 冷准备下载大量构建插件依赖，真实 MCP 达到
 900 秒预算；本机原生同选测也在构建插件依赖解析失败，尚未取得这一轮选测通过。
 java-ddd-example 的本机原生 classes 与 MCP 同样受依赖解析影响；lion 在设置插件
 `io.spring.dependency-management:1.0.9.RELEASE` 解析失败。native-build-tools 使用修正
@@ -203,8 +248,10 @@ Gradle 6.0.1 的一项已确认旧缺口单列如下，不计为通过；不是�
   第二批已修复此变化感知缺口，见上文。
 - CycloneDX 所选 Test 任务的额外 fixture／发布产物依赖，仍需按实际运行继续核对；
   本轮任务选择不等于完整执行它的全部 actions 和前置任务。
-- ArchForge 当前复现的跨项目锁错误已修复，所选测试 3/3；freefair/gradle-plugins、
-  java-ddd-example、lion、native-build-tools 的后续证据与未完成项见 12 月 8 日记录。
+- ArchForge 跨项目锁错误已修复，所选测试 3/3；freefair、java-ddd-example、
+  native-build-tools 的所选测试已通过冷暖／重开验证，DDD 另完成隔离配置下的 HTTP
+  启动／restart。lion 原样因 JUnit 版本冲突失败，原生同样失败，统一版本的对照通过；
+  具体范围见 12 月 8 日续跑记录，不再将这四项笼统归为未知超时。
 - git-commit-id 两边同样发生 Byte Buddy 附加失败，目前未证实 joLink 特有问题。
 
 ## 12 月 5 日：准备阶段复用与 restart 参数
