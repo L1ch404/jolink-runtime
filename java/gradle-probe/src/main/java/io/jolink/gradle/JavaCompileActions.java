@@ -36,7 +36,7 @@ final class JavaCompileActions {
     static boolean dependsOn(Task task, Task dependency, Set<Task> seen) {
         if (task == dependency) return true;
         if (!seen.add(task)) return false;
-        for (Task parent : task.getTaskDependencies().getDependencies(task))
+        for (Task parent : CompositeProjects.taskDependencies(task))
             if (dependsOn(parent, dependency, seen)) return true;
         return false;
     }
@@ -70,8 +70,8 @@ final class JavaCompileActions {
             // A grammar edit or removed output must prepare resources again.
             DeclaredOutputs.Inputs preparation = new DeclaredOutputs.Inputs();
             for (Task producer : producers) {
-                preparation.read(producer.getInputs().getFiles());
-                preparation.read(producer.getOutputs().getFiles());
+                preparation.add(CompositeProjects.taskInputs(producer));
+                preparation.add(CompositeProjects.taskFiles(producer, true));
             }
             Map<String,Object> facts = new LinkedHashMap<>();
             preparation.exportTo(facts);

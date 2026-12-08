@@ -9,6 +9,50 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 8 日第五批后续：Gradle 准备阶段与构建入口
+
+从原报告的超时项继续实际排查，当前确认并修复三处公共路径问题：
+
+- **跨项目任务查询缺少所属 Project 的模型锁**：ArchForge 固定提交 `f9b21a0d`
+  在 Probe 递归追踪 JavaCompile 输入生产者时，查询上游任务的依赖，抛出
+  `Current thread does not hold the state lock for project`。现在通过已有
+  `CompositeProjects.read` 在所属 Project 内读取依赖／输入／输出，并将集合和文件树
+  patterns 物化后再递归；保留空文件树和过滤，不改成遍历全工作区。
+- **启动额外枚举无关任务输出**：旧 `runtimeExecution` 字段为过时的单模块模型扫描
+  所有 task.outputs，当前产品的 modules 路径不消费它。删除该额外扫描，沿用已有
+  SourceSet／依赖／生产任务模型。最小例中的无关输出 Provider 主动抛错，原生测试
+  与 Fast Test 可通过、修复前应用启动失败；修复后两条链路均通过。
+- **混淆 Wrapper 目录与 settings 目录**：独立 included build 可以有自己的 settings，
+  同时借用父目录 Wrapper。原入口却跳到父构建。现在共享入口先区分构建根和 Wrapper，
+  测试／启动／原生编译均使用正确 cwd，记录真正的 Wrapper 配置输入。
+  子目录新建 settings 也会使旧模型失效。不是按 native-build-tools 的目录名做特例。
+
+ArchForge 原提交、原依赖、Gradle 9.5.1／JDK 25：原生 URLUtilsTest 3/3，真实 MCP
+首次与无改动复跑均 3/3，暖跑无编译／bootstrap。该仓为多模块服务，未在本机配置其
+外部中间件；启动和 restart 的行为验收使用同机制 HTTP 工程，不能算原服务完整启动。
+原报告只有等待结果，没有当时线程栈；不声称历史超时已被逐项证明就是此锁问题。
+
+新增 `test_gradle_task_queries.py` 同时覆盖跨项目解析、无关惰性输出、父 Wrapper 与
+独立 settings，以及该入口下的原生编译动作；每例保留原生对照、冷暖 Fast Test、HTTP
+启动、源码修改、测试与活跃应用隔离、默认／强制 restart、MCP 重开复用。
+Gradle Probe 更新为 modules22，不增加新工具参数，也不增加每轮全量校验。
+
+验证结果：可移植测试 **1,610 项通过**；Gradle 9.5.1 的新增 4 组及既有
+composite／编译动作／额外输出的 15 组真实 MCP 回归通过。Gradle 6.0.1 源码运行的
+三组通过，最终 wheel 独立安装后四组全部通过（包含原生编译入口）；旧版首轮夹具
+因 JavaVersion 使用 String 而在原生 Gradle 中失败，改为枚举后重跑，未计为产品失败。
+最终 wheel／sdist 的真实 MCP 启动、HotSwap、restart、Fast Test 安装 smoke 均通过，
+compileall 与 diff --check 通过。原项目检出未留下受版本控制源码修改。
+
+原项目的环境阻塞单独保留：freefair 冷准备下载大量构建插件依赖，真实 MCP 达到
+900 秒预算；本机原生同选测也在构建插件依赖解析失败，尚未取得这一轮选测通过。
+java-ddd-example 的本机原生 classes 与 MCP 同样受依赖解析影响；lion 在设置插件
+`io.spring.dependency-management:1.0.9.RELEASE` 解析失败。native-build-tools 使用修正
+的独立 utils 入口后，继续在 Kotlin 构建插件下载超时。没有把这些记成 JDT 编译失败，
+也没有把未完成对照记成已支持。使用的临时本机下载转发只转换传输，不换坐标／版本；
+线程栈、原始 MCP 返回、失败日志均保留在本机 `jolink-timeouts-2026-12-08`。
+后续下载复跑仍有相同坐标的传输错误；DDD 的额外原生命令重试主动中止，未记为通过。
+
 ## 第五批后续：Maven 测试插件依赖与前置产物
 
 本轮针对 Cosium 和 Maven Surefire 的实际阻塞，不按仓库名选择后端：
@@ -159,8 +203,8 @@ Gradle 6.0.1 的一项已确认旧缺口单列如下，不计为通过；不是�
   第二批已修复此变化感知缺口，见上文。
 - CycloneDX 所选 Test 任务的额外 fixture／发布产物依赖，仍需按实际运行继续核对；
   本轮任务选择不等于完整执行它的全部 actions 和前置任务。
-- freefair/gradle-plugins、ArchForge、java-ddd-example 启动的等待尚未定位；lion、
-  native-build-tools 的原生对照也未完成，不能直接归为环境或产品缺陷。
+- ArchForge 当前复现的跨项目锁错误已修复，所选测试 3/3；freefair/gradle-plugins、
+  java-ddd-example、lion、native-build-tools 的后续证据与未完成项见 12 月 8 日记录。
 - git-commit-id 两边同样发生 Byte Buddy 附加失败，目前未证实 joLink 特有问题。
 
 ## 12 月 5 日：准备阶段复用与 restart 参数

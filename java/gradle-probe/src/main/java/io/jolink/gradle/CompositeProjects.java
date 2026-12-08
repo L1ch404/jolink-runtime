@@ -14,6 +14,9 @@ import org.gradle.internal.build.IncludedBuildState;
 import org.gradle.internal.build.BuildStateRegistry;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import java.io.File;
 
 /** Resolve project identity through Gradle's build tree, never project path alone. */
 final class CompositeProjects {
@@ -53,6 +56,26 @@ final class CompositeProjects {
         // component identity, including the owning build.
         return ((ProjectInternal) consumer).getServices().get(ProjectStateRegistry.class)
                 .stateFor(id).getMutableModel();
+    }
+
+    static Set<Task> taskDependencies(Task task) {
+        return read(task.getProject(), () -> new LinkedHashSet<>(task.getTaskDependencies().getDependencies(task)));
+    }
+
+    static Set<File> taskOutputs(Task task) {
+        return read(task.getProject(), () -> new LinkedHashSet<>(task.getOutputs().getFiles().getFiles()));
+    }
+
+    static DeclaredOutputs.Inputs taskInputs(Task task) {
+        return taskFiles(task, false);
+    }
+
+    static DeclaredOutputs.Inputs taskFiles(Task task, boolean outputs) {
+        return read(task.getProject(), () -> {
+            DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
+            inputs.read(outputs ? task.getOutputs().getFiles() : task.getInputs().getFiles());
+            return inputs;
+        });
     }
 
     static List<Project> includedProjects(Project root) {

@@ -1,5 +1,14 @@
 # Gradle 多模块：启动、reload 和 Fast Test
 
+项目入口使用最近的 `settings.gradle` / `settings.gradle.kts` 确认构建根目录；
+Wrapper 另外向上查找。独立构建可以借用父目录的 Wrapper，不会因此加载父构建的
+settings。普通子模块仍使用所属构建的 settings。这一入口解析由 Fast Test、
+应用启动及原生编译共同使用，实际 Wrapper 的脚本、properties 和 JAR 纳入配置缓存。
+
+Probe 沿目标的真实任务依赖读取生产者，并在任务所属 Project 的模型锁内读取依赖与
+文件集合；不遍历无关任务的所有输出 Provider。这样既保留跨模块／included build
+的生产关系，也不为一个普通启动触发无关文档、发布或其他工具链任务的惰性输出查询。
+
 Gradle 6.9.4 使用 `org.gradle.jvmargs` 启动一次性 daemon 时，初始化脚本优先从
 `StartParameter` 读取本轮 Probe 的参数。无需用户删除 JVM 参数或手工指定 JAR。
 此场景在 JDK 11 的多模块 Fast Test、应用启动、restart 及重开缓存上有真实 MCP 回归。

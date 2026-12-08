@@ -41,7 +41,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules20";
+    private static final String VERSION = "0.1.0-modules22";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -327,8 +327,6 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             root.put("runtimeLaunch", launch);
             ((Map<String, Object>) root.get("main")).put("runtimeClasspath", launch.get("classpath"));
         }
-        root.put("runtimeExecution", runtimeExecution(
-                project, main, compileJava));
         return root;
     }
 
@@ -410,49 +408,6 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             writePrivate(outputPath(), json(result));
             throw failure;
         }
-    }
-
-    private Map<String, Object> runtimeExecution(
-            Project project,
-            SourceSet main,
-            JavaCompile compileJava) throws IOException {
-        Map<String, Object> result = new LinkedHashMap<>();
-        Task classes = project.getTasks().getByName(main.getClassesTaskName());
-        Task processResources = project.getTasks().getByName(
-                main.getProcessResourcesTaskName());
-        List<String> executed = new ArrayList<>();
-        for (Task task : project.getGradle().getTaskGraph().getAllTasks()) {
-            if (task.getProject().equals(project)) {
-                executed.add(task.getPath());
-            }
-        }
-        Collections.sort(executed);
-        result.put("executedTaskPaths", executed);
-        result.put("compileJavaTaskPath", compileJava.getPath());
-        result.put("processResourcesTaskPath", processResources.getPath());
-        result.put("classesTaskPath", classes.getPath());
-        result.put("exportTaskPath", project.getRootProject().getTasks()
-                .getByName(exportTaskName).getPath());
-        result.put("compileJavaActionCount", compileJava.getActions().size());
-        result.put("processResourcesActionCount",
-                processResources.getActions().size());
-        result.put("classesActionCount", classes.getActions().size());
-        Path classOutput = JavaTaskCompatibility.destination(compileJava).toPath().toAbsolutePath().normalize();
-        List<String> overlapping = new ArrayList<>();
-        for (Task task : project.getTasks()) {
-            for (File output : task.getOutputs().getFiles().getFiles()) {
-                Path candidate = output.toPath().toAbsolutePath().normalize();
-                if (candidate.equals(classOutput)
-                        || candidate.startsWith(classOutput)
-                        || classOutput.startsWith(candidate)) {
-                    overlapping.add(task.getPath());
-                    break;
-                }
-            }
-        }
-        Collections.sort(overlapping);
-        result.put("classOutputOverlappingTaskPaths", overlapping);
-        return result;
     }
 
     private static Set<File> languageRoots(SourceSet source) {

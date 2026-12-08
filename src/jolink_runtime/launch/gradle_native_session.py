@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
-from .gradle_probe import ProductGradleProbe
+from .gradle_probe import ProductGradleProbe, gradle_wrapper
 
 
 class GradleNativeSession(NativeCompileSession):
@@ -52,7 +52,7 @@ class GradleNativeSession(NativeCompileSession):
         return result
 
     def _command(self, inputs):
-        wrapper = self.directory / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        wrapper = gradle_wrapper(self.directory)
         # Keep the same Gradle initialization as preparation: otherwise Gradle
         # invalidates user doFirst/doLast action implementations between calls.
         # Request only the compiler tasks, not the model export task.

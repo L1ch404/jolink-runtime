@@ -40,6 +40,7 @@ from .gradle_probe import (
     gradle_configuration_inputs,
     wrapper_version,
     gradle_build_root,
+    gradle_wrapper,
 )
 from .gradle_runtime_build_world import (
     GradleRuntimeBuildWorldError,
@@ -617,7 +618,7 @@ class ProjectLaunchPipeline:
         )
         probe = ProductGradleProbe.load()
         version = wrapper_version(project)
-        wrapper = project / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        wrapper = gradle_wrapper(project)
         if not wrapper.is_file():
             raise LaunchPipelineFailure(
                 "GRADLE_WRAPPER_UNAVAILABLE",
@@ -635,8 +636,7 @@ class ProjectLaunchPipeline:
             )
         offline = any(value in {"-o", "--offline"} for value in gradle_args)
         configuration = ProbeConfiguration.capture(request.project_path, "gradle", (
-            *gradle_configuration_inputs(project),
-            *(request.project_path / name for name in ("build.gradle", "build.gradle.kts", "gradle.properties")),
+            *gradle_configuration_inputs(request.project_path),
             *self._launch_cache.configuration_inputs(request.project_path, imported.intent.launch_name),
         ))
         prepared_probe = probe.prepare(

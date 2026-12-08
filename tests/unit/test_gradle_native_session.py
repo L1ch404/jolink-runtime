@@ -7,6 +7,26 @@ from jolink_runtime.launch.gradle_native_session import GradleNativeSession
 from jolink_runtime.launch.jdt_compile_session import JdtCompileError
 
 
+def test_native_command_uses_ancestor_wrapper_without_changing_build_root(tmp_path):
+    wrapper = tmp_path / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    wrapper.touch()
+    project = tmp_path / "independent"
+    project.mkdir()
+    (project / "settings.gradle").touch()
+    model = {"module_root": str(project), "source_roots": [], "test_source_roots": [],
+             "output_directory": str(project / "classes"), "test_output_directory": str(project / "test"),
+             "native_compile": {"build_root": str(project), "tasks": [":classes"],
+                                "outputs": [str(project / "classes")], "resource_inputs": []}}
+    compiler = GradleNativeSession(tmp_path / "private", (model,), project, tmp_path / "jdk")
+    try:
+        argv = compiler._command(())
+        assert str(wrapper) in argv
+        assert compiler.directory == project
+        assert argv[-1] == ":classes"
+    finally:
+        compiler.close()
+
+
 def test_versioned_descriptor_is_not_a_classpath_root_or_redefinable_class(tmp_path):
     from jolink_runtime.launch.gradle_module_world import _runtime_output
     from jolink_runtime.launch.jpms_runtime import module_runtime

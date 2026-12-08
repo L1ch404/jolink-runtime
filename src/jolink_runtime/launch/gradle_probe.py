@@ -202,7 +202,7 @@ class ProductGradleProbe:
 
 
 def wrapper_version(project: Path) -> str:
-    properties = project / "gradle/wrapper/gradle-wrapper.properties"
+    properties = gradle_wrapper(project).parent / "gradle/wrapper/gradle-wrapper.properties"
     try:
         text = properties.read_text(encoding="utf-8")
     except OSError as error:
@@ -219,12 +219,25 @@ def wrapper_version(project: Path) -> str:
     return match.group(1)
 
 
-def gradle_build_root(project: Path) -> Path | None:
-    """A subproject uses its owning build's Wrapper and settings."""
+def gradle_wrapper(project: Path) -> Path:
+    """The Wrapper selects a distribution, not the build/settings directory."""
+    name = "gradlew.bat" if os.name == "nt" else "gradlew"
     for root in (project, *project.parents):
-        if any((root / name).is_file() for name in ("gradlew", "gradlew.bat")):
+        if (root / name).is_file():
+            return root / name
+    return project / name
+
+
+def gradle_build_root(project: Path) -> Path | None:
+    wrapper = gradle_wrapper(project)
+    if not wrapper.is_file():
+        return None
+    for root in (project, *project.parents):
+        if any((root / name).is_file() for name in ("settings.gradle", "settings.gradle.kts")):
             return root
-    return None
+    if any((project / name).is_file() for name in ("build.gradle", "build.gradle.kts")):
+        return project
+    return wrapper.parent
 
 
 def environment_input_stamps(names) -> dict[str, str]:
@@ -233,7 +246,8 @@ def environment_input_stamps(names) -> dict[str, str]:
 
 
 def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:
-    root = project.expanduser().resolve(strict=True)
+    entry = project.expanduser().resolve(strict=True)
+    root = gradle_build_root(entry) or entry
     gradle_home = (
         Path(os.environ.get("GRADLE_USER_HOME", str(Path.home() / ".gradle")))
         .expanduser()
@@ -253,6 +267,13 @@ def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:
         gradle_home / "init.gradle.kts",
         Path(__file__).parent / "gradle-build-world-probe-lock.json",
     ]
+    # Include the borrowed Wrapper too; its version/JAR can change independently
+    # of this build's settings. Missing local wrappers track a later replacement.
+    candidates.extend(directory / relative for directory in (root, gradle_wrapper(root).parent)
+                      for relative in ("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties",
+                                       "gradle/wrapper/gradle-wrapper.jar"))
+    candidates.extend(entry / name for name in ("build.gradle", "build.gradle.kts", "gradle.properties",
+                                                "settings.gradle", "settings.gradle.kts"))
     candidates.extend(path for path in root.glob("*.gradle") if path.is_file())
     candidates.extend(path for path in root.glob("*.gradle.kts") if path.is_file())
     candidates.extend(path for path in gradle_directory_files(root / "gradle")

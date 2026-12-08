@@ -58,6 +58,7 @@ from .gradle_probe import (
     GradleProbeError,
     ProductGradleProbe,
     gradle_build_root,
+    gradle_wrapper,
     gradle_configuration_environment_names,
     gradle_configuration_inputs,
 )
@@ -842,7 +843,7 @@ class FastTestManager:
             preferences, project, log, attempt
         )
         probe = ProductGradleProbe.load()
-        wrapper = project / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        wrapper = gradle_wrapper(project)
         if not wrapper.is_file():
             raise FastTestManagerError(
                 "GRADLE_WRAPPER_UNAVAILABLE",
@@ -857,8 +858,7 @@ class FastTestManager:
             )
         offline = any(value in {"-o", "--offline"} for value in gradle_args)
         configuration = ProbeConfiguration.capture(attempt.project_path, "gradle", (
-            *gradle_configuration_inputs(project),
-            *(attempt.project_path / name for name in ("build.gradle", "build.gradle.kts", "gradle.properties")),
+            *gradle_configuration_inputs(attempt.project_path),
             *self._cache.configuration_inputs(attempt.project_path, "gradle"),
         ))
         prepared = probe.prepare(bootstrap)

@@ -36,7 +36,7 @@ final class DeclaredOutputs {
         // Older Gradle also includes unrelated lifecycle dependencies here.
         // Only cut off producers which really own a standard classes output.
         for (Task task : source.getOutput().getClassesDirs().getBuildDependencies().getDependencies(null)) {
-            if (!Collections.disjoint(paths(task.getOutputs().getFiles().getFiles()), classDirs))
+            if (!Collections.disjoint(paths(CompositeProjects.taskOutputs(task)), classDirs))
                 standard.add(task);
         }
         standard.add(project.getTasks().getByName(source.getCompileJavaTaskName()));
@@ -53,7 +53,7 @@ final class DeclaredOutputs {
         Set<String> unowned = new LinkedHashSet<>(extra);
         for (Task task : related) {
             if (task == classes) continue;
-            Set<String> destinations = paths(task.getOutputs().getFiles().getFiles());
+            Set<String> destinations = paths(CompositeProjects.taskOutputs(task));
             boolean matches = false;
             for (String dir : extra) {
                 Path root = new File(dir).toPath();
@@ -71,8 +71,8 @@ final class DeclaredOutputs {
         Inputs inputs = new Inputs();
         Set<String> generated = new LinkedHashSet<>();
         for (Task task : producers) {
-            generated.addAll(paths(task.getOutputs().getFiles().getFiles()));
-            inputs.read(task.getInputs().getFiles());
+            generated.addAll(paths(CompositeProjects.taskOutputs(task)));
+            inputs.add(CompositeProjects.taskInputs(task));
         }
         model.put("extraOutputDirs", extra);
         model.put("extraOutputTasks", tasks);
@@ -89,13 +89,14 @@ final class DeclaredOutputs {
 
     private static void collect(Task task, Set<Task> standard, Set<Task> seen) {
         if (standard.contains(task) || !seen.add(task)) return;
-        for (Task dep : task.getTaskDependencies().getDependencies(task)) collect(dep, standard, seen);
+        for (Task dep : CompositeProjects.taskDependencies(task)) collect(dep, standard, seen);
     }
 
     /** Keep file-tree roots and patterns even if no file currently matches. */
     static final class Inputs {
         final Set<String> files = new LinkedHashSet<>();
         final Set<Map<String, Object>> trees = new LinkedHashSet<>();
+        void add(Inputs other) { files.addAll(other.files); trees.addAll(other.trees); }
         void read(FileCollection collection) {
             FileCollectionInputs.read(collection, this);
         }
@@ -109,27 +110,25 @@ final class DeclaredOutputs {
             Set<Path> roots = new LinkedHashSet<>();
             for (String file : files) roots.add(new File(file).toPath());
             for (Map<String, Object> tree : trees) roots.add(new File((String) tree.get("directory")).toPath());
-            Deque<Task> pending = new ArrayDeque<>(consumer.getTaskDependencies().getDependencies(consumer));
+            Deque<Task> pending = new ArrayDeque<>(CompositeProjects.taskDependencies(consumer));
             Set<Task> searched = new HashSet<>();
             while (!pending.isEmpty()) {
                 Task task = pending.removeFirst();
                 if (seen.contains(task) || !searched.add(task)) continue;
-                Set<String> outputs = paths(task.getOutputs().getFiles().getFiles());
+                Set<String> outputs = paths(CompositeProjects.taskOutputs(task));
                 boolean feedsInput = outputs.stream().map(p -> new File(p).toPath())
                         .anyMatch(out -> roots.stream().anyMatch(in -> in.startsWith(out) || out.startsWith(in)));
                 if (!feedsInput) {
                     // Lifecycle/aggregate tasks may sit between the compiler and
                     // the producer. They need not declare their own file outputs.
-                    pending.addAll(task.getTaskDependencies().getDependencies(task));
+                    pending.addAll(CompositeProjects.taskDependencies(task));
                     continue;
                 }
                 seen.add(task);
                 generated.addAll(outputs);
-                Inputs upstream = new Inputs();
-                upstream.read(task.getInputs().getFiles());
+                Inputs upstream = CompositeProjects.taskInputs(task);
                 upstream.followProducers(task, seen, generated);
-                files.addAll(upstream.files);
-                trees.addAll(upstream.trees);
+                add(upstream);
             }
         }
         private String canonical(File f) {
@@ -142,8 +141,8 @@ final class DeclaredOutputs {
         void tree(File dir, PatternSet patterns) {
             Map<String, Object> input = new LinkedHashMap<>();
             input.put("directory", canonical(dir));
-            input.put("includes", patterns.getIncludes());
-            input.put("excludes", patterns.getExcludes());
+            input.put("includes", new LinkedHashSet<>(patterns.getIncludes()));
+            input.put("excludes", new LinkedHashSet<>(patterns.getExcludes()));
             if (!patterns.isCaseSensitive()) input.put("caseSensitive", false);
             trees.add(input);
         }
