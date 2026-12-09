@@ -882,7 +882,7 @@ def test_maven_bootstrap_timeout_is_structured_and_uses_long_budget(
         require_not_cancelled=lambda: None,
     )
     manager = FastTestManager()
-    now = time.monotonic()
+    now = 1000.0
     clock = [now]
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     observed_timeouts = []
