@@ -31,9 +31,13 @@ from jolink_runtime.launch.jdt_modules import ModuleCompileSession
 
 
 def measure(
-    project: Path, java_home: Path, candidate: JdtCandidate | None = None
+    project: Path, java_home: Path, candidate: JdtCandidate | None = None,
+    diagnostic_java_home: Path | None = None,
 ) -> dict:
-    cached = FastTestCache().load(project.resolve(), "maven")
+    cache = FastTestCache()
+    snapshot = cache._directory(project.resolve(), "maven") / "build-world.json"
+    preferences = json.loads(snapshot.read_text())["build_preferences"] if snapshot.is_file() else None
+    cached = cache.load(project.resolve(), "maven", build_preferences=preferences)
     if cached is None:
         raise RuntimeError("Run one successful Fast Test for this project first.")
     world, _ = cached
@@ -146,19 +150,20 @@ def measure(
             snapshot(compiler, "after_gc")
             time.sleep(1)
             snapshot(compiler, "after_gc_1s")
+            # RSS and METRICS/GC work on a JRE. jcmd is an optional external
+            # diagnostic tool, not a requirement on the Worker runtime.
+            jcmd = (diagnostic_java_home or java_home) / "bin" / ("jcmd.exe" if os.name == "nt" else "jcmd")
             thread_dump = subprocess.run(
                 [
-                    str(
-                        java_home / "bin" / ("jcmd.exe" if os.name == "nt" else "jcmd")
-                    ),
+                    str(jcmd),
                     str(compiler._client.process.pid),
                     "Thread.print",
                 ],
                 capture_output=True,
                 text=True,
                 timeout=15,
-            )
-            dump = thread_dump.stdout
+            ) if jcmd.is_file() else None
+            dump = thread_dump.stdout if thread_dump is not None else ""
             indexing_threads = [
                 part[:4000]
                 for part in dump.split("\n\n")
@@ -206,8 +211,9 @@ def measure(
                 "explicit_gc_ms": gc_ms,
                 "gc_requested": gc_result["status"],
                 "second_gc_ms": second_gc_ms,
-                "thread_dump_returncode": thread_dump.returncode,
-                "indexing_threads": indexing_threads,
+                "thread_dump_available": thread_dump is not None,
+                **({"thread_dump_returncode": thread_dump.returncode,
+                    "indexing_threads": indexing_threads} if thread_dump is not None else {}),
                 "incremental_after_gc_ms": incremental.elapsed_ms,
                 "incremental_after_gc_kind": incremental.actual_build_kind,
                 "incremental_after_gc_sources": incremental.compiled_source_count,
@@ -224,6 +230,10 @@ if __name__ == "__main__":
     parser.add_argument("project", type=Path)
     parser.add_argument("--java-home", type=Path, action="append", required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument(
+        "--diagnostic-java-home", type=Path,
+        help="Optional full JDK providing jcmd when the measured Worker uses a JRE.",
+    )
     parser.add_argument(
         "--candidate-ref",
         help="Developer comparison: use an already-installed Worker lock from this git ref.",
@@ -249,7 +259,7 @@ if __name__ == "__main__":
         )
         candidate = JdtCandidate._load_root(lock, root, verify=False)
     for home in args.java_home:
-        result = measure(args.project, home, candidate)
+        result = measure(args.project, home, candidate, args.diagnostic_java_home)
         reports.append(result)
         args.report.write_text(json.dumps(reports, indent=2), encoding="utf-8")
         print(json.dumps(result), flush=True)
