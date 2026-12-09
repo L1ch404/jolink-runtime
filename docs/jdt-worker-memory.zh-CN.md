@@ -1,5 +1,13 @@
 # JDT Worker FULL 后内存：初步定位
 
+## 同版本 JDK/JRE 新对照（2026-12-08 至 12-09）
+
+Temurin 21.0.12.1+1 的 JRE 已完成主要编译/运行矩阵和 18 次顺序 RSS 对照。
+安装体积明显变小，但 RSS 没有相同比例的下降；MyBatis 的 FULL 后中位数约为
+JDK 358.5 MiB、JRE 362.2 MiB。完整范围、特殊处理器反例、GC 前后数据与平台限制见
+[JRE Worker 对照报告](jdt-worker-jre-evaluation.zh-CN.md)。下文旧 JDK 8/11/17 数据
+保留历史背景，不与这次同版本 JDK/JRE 数据混算。
+
 ## 当前判断
 
 公司观察到某个 Java 进程约 1.5 GB，仅凭任务管理器截图不能确认它就是 Worker，
