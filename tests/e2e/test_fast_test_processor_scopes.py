@@ -204,7 +204,7 @@ dependencies {{ testImplementation files('{junit.as_posix()}', '{hamcrest.as_pos
  {main_dependency}
  testAnnotationProcessor files('{artifacts["test"].as_posix()}')
 }}
-tasks.withType(JavaCompile).configureEach {{ options.encoding='UTF-8'; doFirst {{ throw new GradleException('native compile must not run') }} }}
+tasks.withType(JavaCompile).configureEach {{ options.encoding='UTF-8' }}
 test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
 """)
 
@@ -253,6 +253,9 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                     if cycle:
                         assert result["compiled_source_count"] == 0, result
                         continue
+                    # Custom compiler actions are a native-build scenario, not
+                    # a way to guard this JDT processor-isolation fixture.
+                    assert result["compiled_source_count"] > 0, result
                     for source in (main, test):
                         original = source.read_text()
                         source.write_text(

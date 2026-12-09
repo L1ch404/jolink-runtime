@@ -125,13 +125,9 @@ def test_mcp_runs_classes_in_configured_order(tmp_path, framework, order):
 @pytest.mark.parametrize(("main_level", "test_level"), [(8, 11), (8, 17), (11, 21)])
 def test_main_test_compiler_scopes_incremental_and_reopen(tmp_path, build_system, main_level, test_level):
     env = environment(tmp_path, java11=True)
-    if test_level == 21:
-        from jolink_runtime.launch.worker_runtime import managed_worker_java_home
-        home = str(managed_worker_java_home())
-    else:
-        home = os.environ.get(f"JOLINK_FAST_TEST_JAVA{test_level}_HOME")
-        if not home:
-            pytest.skip(f"set JOLINK_FAST_TEST_JAVA{test_level}_HOME")
+    home = os.environ.get(f"JOLINK_TEST_JAVA{test_level}_HOME") or os.environ.get(f"JOLINK_FAST_TEST_JAVA{test_level}_HOME")
+    if not home:
+        pytest.skip(f"set JOLINK_TEST_JAVA{test_level}_HOME to a project JDK")
     env.update(JAVA_HOME=home, PATH=str(Path(home) / "bin") + os.pathsep + os.environ.get("PATH", ""))
     project = tmp_path / "scoped"
     main = project / "src/main/java/example/Main.java"
@@ -198,7 +194,7 @@ dependencies {{ testImplementation files('{junit.as_posix()}', '{hamcrest.as_pos
 compileJava.options.release={main_level}
 compileTestJava.options.release={test_level}
 compileTestJava.options.compilerArgs.add('-parameters')
-tasks.withType(JavaCompile).configureEach {{ options.encoding='UTF-8'; doFirst {{ throw new GradleException('business compile must not run') }} }}
+tasks.withType(JavaCompile).configureEach {{ options.encoding='UTF-8' }}
 test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
 """)
 
@@ -215,6 +211,9 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                     if cycle:
                         assert result["compiled_source_count"] == 0, result
                         continue
+                    # This fixture exercises JDT's main/test scope separation.
+                    # A custom JavaCompile action intentionally selects native compilation.
+                    assert result["compiled_source_count"] > 0, result
                     main.write_text(main_original.replace("return 1", "return 2"))
                     result = await check()
                     assert (
@@ -239,5 +238,6 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                     test.write_text(original_test)
                     assert (await check())["passed"]
         assert not (project / "target").exists()
+        assert not any(project.glob("build/classes/**/*.class"))
 
     anyio.run(scenario)

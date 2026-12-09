@@ -88,7 +88,6 @@ processTestResources {
    filter { line -> def p=new Properties(); file('filters.properties').withInputStream {p.load(it)}; line.replace('@label@',p.getProperty('label')) }
  }
 }
-tasks.withType(JavaCompile).configureEach { doFirst { throw new GradleException('native compile must not run') } }
 test.doFirst { throw new GradleException('native test must not run') }
 """)
     test = app / "src/test/java/example/ReadyTest.java"

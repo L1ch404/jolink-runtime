@@ -74,7 +74,6 @@ def fixture(tmp_path, system, multi, configured_java):
                 if configured_java
                 else ""
             )
-            + "tasks.withType(JavaCompile).configureEach {doFirst {throw new GradleException('native compile must not run')}}\n"
             + "test.doFirst {throw new GradleException('native test must not run')}\n"
         )
     oracle = root / "expected.json-lines"
