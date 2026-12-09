@@ -433,7 +433,9 @@ def test_old_launch_cache_without_snapshot_requires_probe_not_deleting_cache(mod
                                            ("launch", "jolink.project-launch-cache.v18"),
                                            ("test", "jolink.fast-test-world.v22"),
                                            ("launch", "jolink.project-launch-cache.v19"),
-                                           ("test", "jolink.fast-test-world.v23")])
+                                           ("test", "jolink.fast-test-world.v23"),
+                                           ("launch", "jolink.project-launch-cache.v20"),
+                                           ("test", "jolink.fast-test-world.v25")])
 def test_pre_guard_cache_requires_probe_but_its_known_inputs_remain_useful(model, kind, old_schema):
     model.save(kind)
     path = (model.launch._file(model.root, model.intent.launch_name) if kind == "launch"

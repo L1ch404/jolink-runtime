@@ -4,6 +4,7 @@ from jolink_runtime.launch.idea_environment import IdeaEnvironmentImporter
 from jolink_runtime.launch.jdt_compile_session import select_target_system_home
 from jolink_runtime.launch.fast_test_manager import FastTestManager, FastTestManagerError
 from jolink_runtime.launch.idea_environment import IdeaBuildPreferences
+from jolink_runtime.launch.toolchain import JavaToolchainResolver
 from types import SimpleNamespace
 import pytest
 
@@ -13,6 +14,33 @@ def platform(home, version=24):
     (home / "lib/jrt-fs.jar").write_bytes(b"jrt")
     (home / "release").write_text(f'JAVA_VERSION="{version}"\n')
     return home
+
+
+@pytest.mark.parametrize("source", ["missing", "registered", "preferred", "environment"])
+def test_target_platform_does_not_consult_managed_worker(tmp_path, monkeypatch, source):
+    from jolink_runtime.launch import worker_runtime
+    from jolink_runtime.launch.jdt_compile_session import JdtCompileError
+
+    worker = platform(tmp_path / "private-worker", 21)
+    target = platform(tmp_path / "project-sdk", 21)
+    build = platform(tmp_path / "build-sdk", 25)
+    consulted = []
+    monkeypatch.setattr(worker_runtime, "managed_worker_java_home", lambda: consulted.append(True) or worker)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: ())
+    monkeypatch.setattr(IdeaEnvironmentImporter, "registered_jdk_homes",
+                        lambda _: (target,) if source == "registered" else ())
+    monkeypatch.setattr(JavaToolchainResolver, "candidates", lambda self, **kwargs: ())
+    monkeypatch.setenv("JAVA_HOME", str(target if source == "environment" else build))
+    monkeypatch.setenv("JOLINK_WORKER_JAVA_HOME", str(worker))
+    preferred = (target,) if source == "preferred" else (build,)
+    if source == "missing":
+        with pytest.raises(JdtCompileError) as error:
+            select_target_system_home(preferred, 21)
+        assert error.value.error_code == "JDT_TARGET_PLATFORM_UNAVAILABLE"
+    else:
+        assert select_target_system_home(preferred, 21) == target
+    assert consulted == [], "Target discovery must not select or install the Worker's runtime"
 
 
 def test_target_discovers_registered_idea_home_without_changing_preference(tmp_path, monkeypatch):

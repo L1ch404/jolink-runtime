@@ -867,7 +867,7 @@ def discover_target_system_entries(
 def select_target_system_home(
     preferred: Iterable[Path], target_level: int
 ) -> Path:
-    """Find an installed JDK matching the bytecode target, not the Runtime JDK."""
+    """Find a project target platform independently of the private Worker runtime."""
 
     if int(target_level) not in SUPPORTED_JAVA_LEVELS:
         raise JdtCompileError(
@@ -886,10 +886,6 @@ def select_target_system_home(
         "*/Contents/Home"
     ))
     candidates.extend(Path("/usr/lib/jvm").glob("*"))
-    if int(target_level) == 21:
-        from .worker_runtime import managed_worker_java_home
-
-        candidates.append(managed_worker_java_home())
     for environment in ("ProgramFiles", "ProgramFiles(x86)"):
         base = os.environ.get(environment)
         if base:
