@@ -44,10 +44,24 @@ def test_runtime_source_index_covers_exact_product_assets():
         for notice in component["notices"]:
             assert (ROOT / notice).is_file()
     assert index["jdk"]["version"] == jdk["version"]
+    assert index["jdk"]["image_type"] == jdk["image_type"]
     assert {p["platform"]: p["binary_sha256"] for p in index["jdk"]["platforms"]} == {
         platform: item["sha256"] for platform, item in jdk["distributions"].items()}
     assert index["jdk"]["source_archive"] in sources
     assert index["jdk"]["build_source_archive"] in sources
+
+
+def test_offline_kit_does_not_mislabel_overridden_old_jdk_as_managed_jre(tmp_path, monkeypatch):
+    home = tmp_path / ".cache/jolink-runtime/runtimes/old-jdk/platform/jdk"
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("JOLINK_WORKER_JAVA_HOME", str(home))
+    candidate = SimpleNamespace(select_worker_java=lambda: SimpleNamespace(home=home, major=21))
+    monkeypatch.setattr(prepare.JdtCandidate, "load_product", lambda: candidate)
+    output = tmp_path / "bundle.tar.gz"
+    monkeypatch.setattr("sys.argv", ["prepare_jdt_worker.py", "--offline-bundle", str(output)])
+    with pytest.raises(SystemExit, match="Unset JOLINK_WORKER_JAVA_HOME"):
+        prepare.main()
+    assert not output.exists()
 
 
 def test_nested_licenses_and_original_attribution_are_present():

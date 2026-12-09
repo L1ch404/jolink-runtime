@@ -7,7 +7,7 @@
 - JDT Core：3.46.0.v20260520-1003。
 - Compiler Batch：3.46.0.v20260528-0407；APT、Resources、Equinox均来自同一4.40 release。
 - Worker由现代javac以`--release 17`构建，class major61；不再要求JDK8构建Worker。
-- 默认Worker运行时：Eclipse Temurin **21.0.12.1+1**，固定版本、平台资产和官方SHA256。
+- 默认Worker运行时：Eclipse Temurin **JRE 21.0.12.1+1**（2026-12-09 从同版本 JDK 切换），固定版本、平台资产和官方SHA256。
 - Probe和Test Runner自身仍保持Java8字节码，项目的Maven/Gradle及应用/测试JVM不强制改成21。
 - 语言级别映射8～26，现代系统库使用目标JDK的jrt-fs.jar；Java8继续使用其原系统库。
   已实测8、11、17、21；25/26、preview及完整JPMS不因此自动宣布支持。
@@ -17,12 +17,17 @@
 Worker运行时；它仍然供项目构建使用。只为Worker子进程设置JAVA_HOME/PATH，
 不修改用户全局环境、IDE设置或项目POM。
 
-私有JDK在`~/.cache/jolink-runtime/runtimes/temurin-21.0.12.1+1/<平台>/`安装一次，
-各workspace共用。安装时校验压缩包；以后直接复用，不反复哈希JDK，也不额外启动
-Java进程去重复探测官方已安装运行时。企业批准的64-bit JDK17+可用
+私有JRE在`~/.cache/jolink-runtime/runtimes/temurin-jre-21.0.12.1+1/<平台>/`安装一次，
+各workspace共用。安装时校验压缩包；以后直接复用，不反复哈希运行时，也不额外启动
+Java进程去重复探测官方已安装运行时。企业批准的兼容64-bit运行环境可用
 `JOLINK_WORKER_JAVA_HOME`覆盖，覆盖路径沿用既有版本识别。
 
-这里的“私有/内置”是由joLink管理的运行时依赖，不是把六个平台的JDK塞进通用wheel。
+旧 `temurin-21.0.12.1+1` JDK 目录不会被自动删除或作为新 JRE 缓存复用；显式指定旧
+JDK 的覆盖配置仍有效。首次切换 Worker 路径可能重新建立一次编译工作区，之后正常
+复用。JRE 只负责运行 Worker，不代替项目的构建/目标 JDK。处理器依赖系统 javac 的
+能力差异先记录，不新增提前拦截或自动回退；见 [JRE 实测报告](jdt-worker-jre-evaluation.zh-CN.md)。
+
+这里的“私有/内置”是由joLink管理的运行时依赖，不是把六个平台的JRE塞进通用wheel。
 首次联网安装选择当前平台的包；固定元数据覆盖Windows、macOS、Linux的x64/arm64，
 Linux为普通glibc发行包。本轮真实执行平台为macOS arm64，不将平台清单当成全部实测。
 
@@ -49,7 +54,7 @@ awaitingJobsCount直接返回0。没有重新开启搜索索引。
 
 ## 在线准备与离线资源包
 
-首次下载JDK和Eclipse依赖默认使用官方源。`JOLINK_DOWNLOAD_MIRROR=cn`选择
+首次下载JRE和Eclipse依赖默认使用官方源。`JOLINK_DOWNLOAD_MIRROR=cn`选择
 清华→joLink自建镜像→官方的顺序，连接或传输失败才换下一个源；也可指定自定义
 镜像URL，设置为`official`则只使用官方源。不自动识别地区；当前本机清华访问仍被拦。
 安装后的缓存复用、版本和SHA不变，

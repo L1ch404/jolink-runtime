@@ -15,10 +15,10 @@ distribution and the [joLink repository](https://github.com/L1ch404/jolink-runti
 The repository's Runtime lineage records the MIT-licensed Hermes origin at
 commit `cc726310c7d9d7981ef3f0bf9e2d27513d0c9515`.
 
-The downloaded Eclipse bundle files and Temurin JDK remain unmodified upstream
+The downloaded Eclipse bundle files and Temurin JRE remain unmodified upstream
 distributions. The Worker substitutes one patched JDT class at load time as
 described below. Their original `about.html`, `NOTICE`,
-`LICENSE` and JDK `legal/` content is retained. Additional copies of applicable
+`LICENSE` and Java runtime `legal/` content is retained. Additional copies of applicable
 notices and license texts accompany this package in [licenses/](licenses/README.md).
 
 | Component | Applicable terms and notices |
@@ -29,7 +29,7 @@ notices and license texts accompany this package in [licenses/](licenses/README.
 | libffi used by JNA's native dispatch libraries | Its separate [MIT-style license and copyright](licenses/jna/libffi-LICENSE) remain applicable. |
 | Java Mirror API included in Eclipse APT | The original Sun Microsystems BSD-style [mirror-api-license.txt](licenses/eclipse/org.eclipse.jdt.apt.core/mirror-api-license.txt) remains applicable. |
 | Apache/OSGi material within Eclipse bundles | See the original `about.html` and `about_files/` notices for the individual bundle; EPL is not a replacement for these terms. |
-| Eclipse Temurin 21.0.12.1+1 / OpenJDK | [GPLv2 with the Classpath Exception](licenses/openjdk/LICENSE), [additional licensing information](licenses/openjdk/ADDITIONAL_LICENSE_INFO), [Assembly Exception](licenses/openjdk/ASSEMBLY_EXCEPTION), and the other original JDK `legal/` notices |
+| Eclipse Temurin JRE 21.0.12.1+1 / OpenJDK | [GPLv2 with the Classpath Exception](licenses/openjdk/LICENSE), [additional licensing information](licenses/openjdk/ADDITIONAL_LICENSE_INFO), [Assembly Exception](licenses/openjdk/ASSEMBLY_EXCEPTION), and the other original runtime `legal/` notices |
 | Temurin build scripts supplied with the corresponding source bundle | [Apache-2.0](licenses/temurin-build/LICENSE) |
 
 ### JDT state-persistence compatibility patch

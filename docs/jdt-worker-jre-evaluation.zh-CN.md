@@ -1,13 +1,14 @@
 # 同版本 Temurin JRE 作为 Worker：兼容性、安装体积与 RSS 对照
 
 实验时间：2026-12-08 至 12-09。产品基线 `429201d`，macOS ARM64、16 GiB 内存。
-**本轮没有切换产品默认运行时，没有修改 JDT、Worker JAR、Maven/Gradle Probe 或运行编排。**
+**前期对照实验没有切换产品默认运行时，也没有修改 JDT、Worker JAR、Maven/Gradle Probe 或运行编排。**
 使用已有 `JOLINK_WORKER_JAVA_HOME` 指定被测运行时。应用、构建工具与 Test Runner 的 JDK
 分别保持原配置；不能把本文理解成“用户开发 Java 不再需要项目 JDK”。
 
 后续修复（2026-12-09）：下文发现的“目标平台自动选 Worker 目录”已移除。
 实验数据和反例保留修复前事实；处理器调用系统 javac 的 JRE 差异仍未改变。
-默认交付仍是 JDK，没有在本次修复中改成 JRE。
+该解耦修复当时未改变默认运行时。随后按用户决定，2026-12-09 至 12-10 的交付改动已切换为
+同版本 Temurin JRE；编译器、业务 JDK 和特殊处理器策略不变，见第 9 节。
 
 ## 结论
 
@@ -21,9 +22,9 @@
   目标平台时缺少 JDK 模块的差异。不能靠一般用例通过抹掉这两项差异。
 - **RSS 没有显示出稳定、显著的下降。** 一些阶段略低，MyBatis 基本相同；安装体积
   的缩减不会按同样比例反映到内存。JRE 不是解决 Worker 大内存占用的主要手段。
-- 目标平台的隐式 Worker 候选已在后续修复中删除；默认切换前仍需决定特殊处理器的处理方式，
-  并补 Windows/Linux 运行验证。现有完整 JDK 覆盖入口应保留；本轮不加版本黑名单、
-  预扫描或自动回退。
+- 目标平台的隐式 Worker 候选已在后续修复中删除；默认交付已切换为 JRE，保留完整
+  JDK 覆盖入口。特殊处理器差异按用户决定先记录，不加版本黑名单、预扫描或自动回退；
+  Windows/Linux 运行验证仍待补充。
 
 ## 1. 运行时身份和隔离
 
@@ -248,8 +249,8 @@ Windows 任务管理器的专用工作集。
 - 现有 [RSS 诊断脚本](../scripts/diagnose_jdt_worker_memory.py) 已支持
   `--diagnostic-java-home`，不再要求被测 Worker 自带 jcmd。没有该工具时仍完成 RSS/GC/
   增量检查，并明确标记线程栈未采集，不把空列表冒充“没有后台线程”。
-- 默认下载配置仍为 JDK。正式切换需要同步发行文件名/SHA、JRE 解压目录与缓存命名空间、离线包及镜像；
-  国内镜像当前的 JDK 路径不能直接当 JRE 路径使用。本轮没有改服务器或默认下载器。
+- 后续默认交付已切换为 JRE，发行清单、解压目录、缓存命名空间及离线包记录已同步。
+  国内镜像当前的 JDK 路径不能直接当 JRE 路径使用；镜像二进制部署仍需独立确认。
 - 这里只实际运行了 macOS ARM64。Docker daemon 未启动，没有宣称 Linux 或 Windows
   实测通过；长期常驻/泄漏也不在这次短时 A/B 测量的结论里。
 
@@ -271,3 +272,51 @@ export JOLINK_TEST_JAVA21_HOME=/absolute/path/to/full-jdk-21/Contents/Home
 本机证据目录：`~/IdeaProjects/jolink-jre-2026-12-08/`。保留官方资产元数据与校验、
 运行命令、全部原始失败、JUnit XML、MCP 请求返回、Worker executable 采样、18 份 RSS
 原始报告、汇总 JSON、隔离工程及测量脚本。未将大体积原始数据或原项目源码放入仓库。
+
+## 9. 默认 JRE 交付与下一轮验证（2026-12-09 至 12-10）
+
+默认下载同版本官方 JRE，不重新打包或自行裁剪。六个平台的 SHA、image_type、归档
+根目录由固定清单描述；安装到 `~/.cache/jolink-runtime/runtimes/temurin-jre-21.0.12.1+1/<平台>/`。
+旧 JDK 目录不自动删除、不覆盖，也不拿它冒充新的 JRE 缓存。已有企业运行时覆盖仍有效。
+因此新安装用户减少下载/磁盘体积，已有用户升级时旧 JDK 可能暂时并存。
+
+普通请求不增加检查。首次安装校验官方包，之后直接复用。对应源码仍是同版本完整
+OpenJDK 源码和 Temurin 构建脚本，不在普通启动/测试时下载；离线资源包继续附对应源码包。
+离线打包时须取消 `JOLINK_WORKER_JAVA_HOME`，避免把覆盖配置指向的旧 JDK 打成默认 JRE 包。
+
+给 Dot 的下一轮要点：
+
+1. 使用包含默认 JRE 改动的源码提交，重启 MCP；确认没有 `JOLINK_WORKER_JAVA_HOME`
+   覆盖，否则测到的仍是指定的旧运行时。项目 `java_home/build_java_home` 不改。
+2. 不必删除整个缓存。新 JRE 缺失时应准备 `OpenJDK21U-jre_...`，阶段为
+   `download_java_runtime/install_java_runtime`；Eclipse 已有依赖应复用。
+3. Windows x64 完成后应位于
+   `%USERPROFILE%\.cache\jolink-runtime\runtimes\temurin-jre-21.0.12.1+1\Windows-x86_64\jdk-21.0.12.1+1-jre`。
+   检查实际 Worker 的 java.exe 路径，不只看版本号。
+4. 用真实项目跑 Fast Test、启动、源码修改后的 restart/HotSwap，以及强制 restart。
+   首次切换 Worker 路径允许工作区重建一次；无改动复跑与重开 MCP 后应恢复复用，且不重复下载。
+5. 若失败，保留请求/返回及 mcp.log，区分下载问题、编译诊断、测试失败和应用就绪。
+   不把已有 JDK 回退的结果算作 JRE 通过，也不要为了变绿改项目依赖。
+
+本机已验证 Mac JRE 默认冷安装、进度期间请求继续执行、测试/HTTP启动、缓存重开和
+旧JDK共存；Windows x64 官方ZIP已完整核对SHA、解压根和java.exe，无javac.exe。
+Windows进程执行与公司项目实测仍留给下一轮。自建镜像JRE路径目前404，源回退可用，
+但未声明镜像已经同步；本轮没有修改服务器文件。
+
+交付切换后的验证（与上文前期 A/B 矩阵分开统计）：
+
+- 普通单元/契约回归 **1,623 passed**；运行时安装、下载源顺序与许可定向 **54 passed**
+  已包含在这个数目内。另修正了一处模拟时钟浮点精度导致的测试不稳定，未修改产品超时逻辑。
+- 真实 MCP 下载/准备回归 **6 passed**：含私有 JRE 冷安装与显式覆盖，分别执行测试、
+  HTTP 启动、准备中请求、取消/关闭、重开无下载，旧 JDK 目录保留。
+- 不设置 Worker 覆盖路径的产品/Worker 回归 **21 passed**：Spring 测试、应用编译更新和
+  restart、Maven/Gradle 多模块、Groovy/Kotlin 构建脚本、显式 Lombok/APT、Java 8/11
+  单模块/多模块工作区无改动重开，以及 GC 开/关。采样到的 Worker executable 全部指向
+  `runtimes/temurin-jre-...`，没有用旧 JDK 冒充默认 JRE。
+- wheel/sdist 构建成功；独立环境安装 wheel 后，真实 MCP 完成启动、HotSwap、restart、
+  修改前后 Fast Test、状态/调试与清理 smoke；依赖检查通过。
+- 实际生成离线运行包与对应源码包，核对新 JRE 路径、许可证、完整 OpenJDK/Temurin
+  源码及 Worker 修改源码；运行包只有 `java`，没有混入旧 JDK 或 `javac`。
+
+本次交付证据在本机 `~/IdeaProjects/jolink-jre-delivery-2026-12-09/`，保留原始日志、
+JUnit XML、进程路径采样、构建产物、六平台官方元数据及 Mac/Windows 原始 JRE 包。

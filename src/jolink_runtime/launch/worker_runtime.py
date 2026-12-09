@@ -1,4 +1,4 @@
-"""One private, version-pinned JDK shared by this user's product Workers."""
+"""One private, version-pinned Java runtime shared by this user's product Workers."""
 
 from __future__ import annotations
 
@@ -42,15 +42,15 @@ def managed_worker_java_home() -> Path:
     distribution = lock["distributions"].get(key)
     if distribution is None:
         raise WorkerRuntimeError(
-            f"No bundled Worker JDK for {key}; set JOLINK_WORKER_JAVA_HOME."
+            f"No bundled Worker Java runtime for {key}; set JOLINK_WORKER_JAVA_HOME."
         )
     root = (
         Path.home()
         / ".cache/jolink-runtime/runtimes"
-        / ("temurin-" + lock["version"])
+        / ("temurin-" + lock["image_type"] + "-" + lock["version"])
         / key
     )
-    relative = Path("jdk-" + lock["version"])
+    relative = Path(lock["archive_root"])
     if system == "Darwin":
         relative /= "Contents/Home"
     home = root / relative
@@ -67,7 +67,7 @@ def managed_worker_java_home() -> Path:
             check_cancelled()
             archive = staging / distribution["filename"]
             report_progress(
-                phase="download_jdk",
+                phase="download_java_runtime",
                 completed_files=0,
                 total_files=1,
                 current_artifact=archive.name,
@@ -82,12 +82,12 @@ def managed_worker_java_home() -> Path:
             actual_sha = download_file(
                 lock["release_url"] + "/" + archive.name,
                 archive,
-                mirror_path=f"jdk/temurin-{lock['version']}/{archive.name}",
+                mirror_path=f"{lock['image_type']}/temurin-{lock['version']}/{archive.name}",
             )
             if actual_sha != distribution["sha256"]:
-                raise WorkerRuntimeError("Worker JDK archive checksum mismatch.")
+                raise WorkerRuntimeError("Worker Java runtime archive checksum mismatch.")
             check_cancelled()
-            report_progress(phase="install_jdk", completed_files=1)
+            report_progress(phase="install_java_runtime", completed_files=1)
             unpacked = staging / "runtime"
             create_directory(unpacked)
             if archive.suffix == ".zip":
@@ -98,7 +98,7 @@ def managed_worker_java_home() -> Path:
                     bundle.extractall(unpacked, filter="data")
             if not (unpacked / relative / executable).is_file():
                 raise WorkerRuntimeError(
-                    "Worker JDK archive contains no Java executable."
+                    "Worker Java runtime archive contains no Java executable."
                 )
             check_cancelled()
             try:
@@ -111,8 +111,8 @@ def managed_worker_java_home() -> Path:
             details = error_details(error)
             logger.exception("jdt.worker.runtime.install_failed details=%s", details)
             raise WorkerRuntimeError(
-                "Unable to install the private Worker JDK. Prepare the Worker offline bundle "
-                "or set JOLINK_WORKER_JAVA_HOME to an installed JDK."
+                "Unable to install the private Worker Java runtime. Prepare the Worker offline bundle "
+                "or set JOLINK_WORKER_JAVA_HOME to an installed compatible Java runtime."
             ) from error
         finally:
             shutil.rmtree(staging, ignore_errors=True)

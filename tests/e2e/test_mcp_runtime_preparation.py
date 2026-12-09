@@ -28,12 +28,12 @@ from jolink_runtime.launch.jdt_compile_session import JdtCandidate
 
 
 @contextmanager
-def paused_mirror(candidate, blocked_index, jdk_archive=None):
+def paused_mirror(candidate, blocked_index, runtime_archive=None):
     release = threading.Event()
     requests = Counter()
     artifacts = [a["filename"] for a in candidate.lock["artifacts"]]
-    if jdk_archive is not None:
-        artifacts.append(jdk_archive.name)
+    if runtime_archive is not None:
+        artifacts.append(runtime_archive.name)
     blocked = artifacts[blocked_index]
 
     class Handler(BaseHTTPRequestHandler):
@@ -44,8 +44,8 @@ def paused_mirror(candidate, blocked_index, jdk_archive=None):
                 return
             requests[name] += 1
             path = (
-                jdk_archive
-                if jdk_archive is not None and name == jdk_archive.name
+                runtime_archive
+                if runtime_archive is not None and name == runtime_archive.name
                 else candidate.root / "plugins" / name
             )
             self.send_response(200)
@@ -192,16 +192,16 @@ public static void main(String[] args) throws Exception {
 
 @pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize("action", ["test", "launch"])
-@pytest.mark.parametrize("private_jdk", [False, True])
-def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, private_jdk):
+@pytest.mark.parametrize("private_runtime", [False, True])
+def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, private_runtime):
     require_real_mcp_java_e2e()
     candidate = JdtCandidate.load_product()
     archive = None
-    if private_jdk:
-        supplied = os.environ.get("JOLINK_TEST_WORKER_JDK_ARCHIVE")
+    if private_runtime:
+        supplied = os.environ.get("JOLINK_TEST_WORKER_RUNTIME_ARCHIVE")
         if not supplied:
             pytest.skip(
-                "set JOLINK_TEST_WORKER_JDK_ARCHIVE to this host's pinned JDK archive"
+                "set JOLINK_TEST_WORKER_RUNTIME_ARCHIVE to this host's pinned runtime archive"
             )
         archive = Path(supplied)
     port = reserve_local_port() if action == "launch" else None
@@ -217,7 +217,7 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
             ready_port=port,
         )
 
-    blocked_index = len(candidate.lock["artifacts"]) if private_jdk else 0
+    blocked_index = len(candidate.lock["artifacts"]) if private_runtime else 0
     with paused_mirror(candidate, blocked_index, archive) as (
         mirror,
         release,
@@ -225,8 +225,12 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
         names,
     ):
         env = environment(tmp_path, candidate, mirror)
-        if private_jdk:
+        if private_runtime:
             env.pop("JOLINK_WORKER_JAVA_HOME", None)
+            # A previous complete JDK must not satisfy the new JRE cache key.
+            old = tmp_path / "home/.cache/jolink-runtime/runtimes/temurin-21.0.12.1+1/previous-jdk/bin/java"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"keep previous runtime")
 
         async def scenario():
             async with mcp(tmp_path, env, "request") as session:
@@ -234,9 +238,9 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                 progress = observed["runtime_preparation"]
                 assert progress["state"] == "preparing"
                 assert progress["phase"] == (
-                    "download_jdk" if private_jdk else "download_jdt"
+                    "download_java_runtime" if private_runtime else "download_jdt"
                 )
-                assert progress["total_files"] == (1 if private_jdk else len(names))
+                assert progress["total_files"] == (1 if private_runtime else len(names))
                 assert progress["downloaded_bytes"] < progress["total_bytes"]
                 with anyio.fail_after(8):
                     started = dict(
@@ -290,6 +294,13 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
             async with mcp(tmp_path, env, "cached") as session:
                 assert "runtime_preparation" not in await status(session)
             assert requests == before
+            if private_runtime:
+                assert old.read_bytes() == b"keep previous runtime"
+                installed = list((tmp_path / "home/.cache/jolink-runtime/runtimes").glob("temurin-jre-*/*/jdk-*-jre"))
+                assert len(installed) == 1
+                java_home = installed[0] / "Contents/Home" if sys.platform == "darwin" else installed[0]
+                assert (java_home / "bin" / ("java.exe" if os.name == "nt" else "java")).is_file()
+                assert not (java_home / "bin" / ("javac.exe" if os.name == "nt" else "javac")).exists()
 
         anyio.run(scenario)
 

@@ -432,15 +432,16 @@ unavailable session refreshes via the existing project launch path. Use
 `restart(hotswap=false)` when startup/framework state must be recreated.
 
 The product uses Eclipse 4.40 / JDT 3.46 with matching APT bundles. Its Worker
-targets Java 17 bytecode and defaults to a private, pinned Temurin 21 runtime,
+targets Java 17 bytecode and defaults to a private, pinned Temurin 21 JRE,
 installed once in the user cache. Maven/Gradle and application/test JVMs keep
 their project JDKs. `JOLINK_WORKER_JAVA_HOME` can select a corporate-provided
-64-bit JDK 17+ instead. Old Lombok 1.18.20 compatibility issues remain recorded,
+compatible 64-bit Java runtime instead, including a full JDK for processors that
+need JDK-only APIs. Old Lombok 1.18.20 compatibility issues remain recorded,
 not silently fixed by replacing project dependencies. See
-[JDT 3.46 and private Worker JDK](docs/jdt-346-upgrade.zh-CN.md) for offline setup
+[JDT 3.46 and private Worker runtime](docs/jdt-346-upgrade.zh-CN.md) for offline setup
 and actual compatibility results.
 
-First-time JDK/Eclipse downloads use their pinned official URLs by default.
+First-time JRE/Eclipse downloads use their pinned official URLs by default.
 Set `JOLINK_DOWNLOAD_MIRROR=cn` to try TUNA, then the joLink mirror at
 `https://7355608.net/jolink/assets`, then upstream on connection/transfer failure.
 A custom mirror base URL uses that mirror followed by upstream; `official`
@@ -687,7 +688,7 @@ JOLINK_RUN_MCP_JAVA_E2E=1 \
 ```
 
 The managed Temurin 21 Worker and Java 8 application lifecycle have standalone
-deep validators (Worker JDK and application/target JDK are different roles):
+deep validators (Worker runtime and application/target JDK are different roles):
 
 ```bash
 uv run python scripts/validate_jdt_worker_matrix.py \
@@ -720,7 +721,7 @@ The canonical CI environment for the heavier suite is:
 ```text
 Linux
 Python 3.11
-Application/target JDK 8/11/17/21; managed Worker JDK 21
+Application/target JDK 8/11/17/21; managed Worker JRE 21
 ```
 
 ## Contracts

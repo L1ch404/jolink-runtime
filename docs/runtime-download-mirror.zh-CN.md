@@ -2,7 +2,7 @@
 
 ## 使用方式
 
-stdio MCP启动后即在后台准备缺少的JDK和Eclipse依赖；缓存完整时直接复用。
+stdio MCP启动后即在后台准备缺少的Worker JRE和Eclipse依赖；缓存完整时直接复用。
 默认使用各自的官方源，国内用户显式选择国内模式。
 
 | `JOLINK_DOWNLOAD_MIRROR` | 下载顺序 |
@@ -11,8 +11,8 @@ stdio MCP启动后即在后台准备缺少的JDK和Eclipse依赖；缓存完整�
 | `cn` | 清华→joLink自建镜像→官方源 |
 | 自定义镜像根URL | 自定义镜像→官方源 |
 
-joLink自建镜像地址为`https://7355608.net/jolink/assets`。国内模式针对JDK使用
-清华的`Adoptium/<major>/jdk/<arch>/<os>/<原文件名>`目录，对Eclipse使用
+joLink自建镜像地址为`https://7355608.net/jolink/assets`。国内模式针对默认JRE使用
+清华的`Adoptium/<major>/jre/<arch>/<os>/<原文件名>`目录，旧JDK文件仍支持对应的`jdk`目录。对Eclipse使用
 `https://mirrors.tuna.tsinghua.edu.cn/eclipse/`加原官方站点完整路径；这里可能有连续
 两层`eclipse`，不是笔误。固定版本与文件名不变，不改成镜像站上的其他版本。
 
@@ -30,7 +30,7 @@ $env:JOLINK_DOWNLOAD_MIRROR = 'cn'
 
 应将设置传给joLink进程；已经运行的MCP进程需要正常重启才能接收新环境变量。
 改为`official`即可强制使用官方源，自定义URL需遵守下方目录布局。
-`JOLINK_WORKER_JAVA_HOME`仍可以指定企业JDK，跳过JDK下载，但不替代Eclipse依赖。
+`JOLINK_WORKER_JAVA_HOME`仍可以指定企业提供的兼容运行环境或完整JDK，跳过私有JRE下载，但不替代Eclipse依赖。
 
 ## 后台准备、进度和失败恢复
 
@@ -47,7 +47,8 @@ $env:JOLINK_DOWNLOAD_MIRROR = 'cn'
 
 Windows新建运行时目录使用继承权限，避免将POSIX的`0700`语义直接套到Windows。
 POSIX仍使用`0700`。这不会递归修改已有目录ACL，也不会自动修复历史上已经不可访问的目录。
-已有Worker JDK覆盖配置与原有SHA校验均保留；不改业务JDK、源码或编译缓存标识。
+已有Worker运行时覆盖配置与原有SHA校验均保留；不改业务JDK或源码。
+从旧默认JDK切换到JRE时Worker路径变化，工作区按既有身份规则重建一次；换下载源本身不触发重建。
 
 ### 2026-09-14公司故障的已知事实
 
@@ -74,8 +75,10 @@ assets/
 ├── licenses/
 │   └── runtime-sources.json 与原始许可/声明
 ├── jdk/temurin-21.0.12.1+1/
-│   ├── 各平台官方JDK原始ZIP或tar.gz
+│   ├── 保留的各平台官方JDK原始ZIP或tar.gz
 │   └── 官方JDK源码归档
+├── jre/temurin-21.0.12.1+1/
+│   └── 各平台官方JRE原始ZIP或tar.gz
 └── eclipse/updates/4.40/R-4.40-202606010713/plugins/
     └── 产品清单所需的原始Eclipse bundles及对应source bundles
 ```
@@ -84,7 +87,7 @@ assets/
 源码包只用于获取源码和离线交付，不在普通launch/test/restart时下载。
 该目录结构是发布布局，是否已上线以镜像manifest及HTTPS回读为准。
 
-JDK预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA仍来自
+JRE预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA仍来自
 `jdt-product-candidate.json`。运行时不从镜像下载新的锁文件来替换可信预期值。
 镜像地址也不写入编译缓存标识，因此换源本身不会使JDT workspace失效。
 
@@ -93,7 +96,7 @@ JDK预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA�
 
 ## 更新镜像
 
-1. 依据产品的两份固定版本清单取得官方原始文件，不重新打包JDK。
+1. 依据产品的两份固定版本清单取得官方原始文件，不重新打包Java运行时。
 2. 核对SHA256，保留所对应的源码及许可证资料。
 3. 上传到固定版本目录；不要替换已有版本为不同内容，不删除旧版本。
 4. 在服务器再次校验，随后从HTTPS入口回读文件验证。
@@ -101,7 +104,11 @@ JDK预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA�
 
 许可更新只增加源码归档及静态说明，保留已有manifest条目，不覆盖版本化二进制。
 公开离线资源包时，同时提供`prepare_jdt_worker.py`生成的匹配源码包。
-包内保留原JDK legal和JAR notice，并额外包含joLink MIT及集中第三方说明。
+包内保留原运行时 legal和JAR notice，并额外包含joLink MIT及集中第三方说明。
+
+2026-12-09切换到默认JRE时，自建镜像的JRE二进制路径检查仍为404，尚未同步上线；
+清华和自建镜像失败时仍按既有链回退官方源。不能把下载路径支持当成镜像文件已经部署。发布/验证时需
+区分代码、镜像静态文件和本地已安装缓存；不要覆盖或删除此前的JDK文件。
 
 现有安装脚本下载区`/jolink/`与依赖区`/jolink/assets/`分开；后者不随前者的
 `current`版本链接切换。运维SSH连接信息不放进此文档或Python包。

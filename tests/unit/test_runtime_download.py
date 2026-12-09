@@ -173,7 +173,7 @@ def test_eclipse_mirror_keeps_full_repository_path(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("tuna_status", "jolink_status"), [(200, 200), (403, 200), (404, 503)]
 )
-@pytest.mark.parametrize("kind", ["jdk", "eclipse"])
+@pytest.mark.parametrize("kind", ["jdk", "jre", "eclipse"])
 def test_real_http_cn_source_order(
     tmp_path, monkeypatch, caplog, tuna_status, jolink_status, kind
 ):
@@ -184,10 +184,10 @@ def test_real_http_cn_source_order(
         monkeypatch.setenv("JOLINK_DOWNLOAD_MIRROR", "cn")
         monkeypatch.setattr(runtime_download, "TUNA_MIRROR", base + "/tuna")
         monkeypatch.setattr(runtime_download, "JOLINK_MIRROR", base + "/jolink")
-        if kind == "jdk":
-            name = "OpenJDK21U-jdk_x64_windows_hotspot_21.0.12.1_1.zip"
-            relative = "jdk/temurin-21.0.12.1+1/" + name
-            tuna = "/tuna/Adoptium/21/jdk/x64/windows/" + name
+        if kind in {"jdk", "jre"}:
+            name = f"OpenJDK21U-{kind}_x64_windows_hotspot_21.0.12.1_1.zip"
+            relative = f"{kind}/temurin-21.0.12.1+1/" + name
+            tuna = f"/tuna/Adoptium/21/{kind}/x64/windows/" + name
         else:
             relative = "eclipse/updates/4.40/R-4.40-202606010713/plugins/core.jar"
             tuna = "/tuna/eclipse/" + relative
@@ -219,7 +219,7 @@ def test_real_http_cn_source_order(
         ("Windows-arm64", "aarch64", "windows"),
     ],
 )
-def test_cn_jdk_paths_keep_pinned_filename(monkeypatch, platform, arch, system):
+def test_cn_runtime_paths_keep_pinned_filename(monkeypatch, platform, arch, system):
     lock = json.loads(
         (
             Path(__file__).resolve().parents[2]
@@ -228,13 +228,13 @@ def test_cn_jdk_paths_keep_pinned_filename(monkeypatch, platform, arch, system):
     )
     name = lock["distributions"][platform]["filename"]
     official = lock["release_url"] + "/" + name
-    relative = f"jdk/temurin-{lock['version']}/{name}"
+    relative = f"{lock['image_type']}/temurin-{lock['version']}/{name}"
     monkeypatch.setenv("JOLINK_DOWNLOAD_MIRROR", "cn")
     sources = runtime_download._download_sources(official, relative)
     assert sources == [
         (
             "tuna",
-            f"{runtime_download.TUNA_MIRROR}/Adoptium/{lock['version'].split('.')[0]}/jdk/{arch}/{system}/{name}",
+            f"{runtime_download.TUNA_MIRROR}/Adoptium/{lock['version'].split('.')[0]}/{lock['image_type']}/{arch}/{system}/{name}",
         ),
         ("jolink", runtime_download.JOLINK_MIRROR + "/" + relative),
         ("official", official),

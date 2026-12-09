@@ -225,7 +225,7 @@ uvx jolink-runtime@latest
 `@latest` 在进程启动时解析最新发布包，不替换运行中的进程，也不更新单独安装的
 Skill／规则。下列默认值写入 MCP 条目，不修改系统全局环境：
 
-- `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JDK/Eclipse 下载源；境外用户使用
+- `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JRE/Eclipse 下载源；境外用户使用
   `official`。不影响 PyPI/Python 或 GitHub 下载。
 - `JOLINK_JDT_GC_AFTER_BUILD=1`：编译后请求一次编译器 GC，无改动复用不请求；
   不对应用／测试 JVM 做 GC。
@@ -629,7 +629,7 @@ SKILL.md 文件不代表客户端已注册该 Skill。
   检查同名项目覆盖、插件管理的入口，保留其他设置。
 - **升级后仍看到旧工具／Skill：** 通过客户端重启 joLink 服务，再新建对话。
   `@latest` 仅在该进程启动时更新包，不会更新单独复制的 Skill／规则；后二者更新原文件即可。
-- **国内下载卡住：** 区分 PyPI/Python、Worker JDK/Eclipse、GitHub 指令文件三类下载。
+- **国内下载卡住：** 区分 PyPI/Python、Worker JRE/Eclipse、GitHub 指令文件三类下载。
   `JOLINK_DOWNLOAD_MIRROR=cn` 只影响 Worker 下载。针对实际失败的域名使用用户认可的
   代理／索引，或使用用户提供的 Skill／规则文件；不关闭 TLS，不尝试来历不明的镜像。
 - **当前版本没有用户全局入口：** 完成可支持的部分，列出缺少的组件和界面操作，

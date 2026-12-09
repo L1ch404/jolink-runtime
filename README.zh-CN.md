@@ -224,14 +224,15 @@ Agent 使用 `java_debugger` 在“中风险”分支设置断点，再次触发
 
 - 目标应用、Maven/Gradle、测试 JVM 继续使用项目的 JDK。
 - 编译 Worker 使用单独的运行环境，当前为 Eclipse 4.40 / JDT 3.46，默认私有
-  Temurin 21；可用 `JOLINK_WORKER_JAVA_HOME` 指向兼容的 64 位 JDK 17+。
+  Temurin 21 JRE；可用 `JOLINK_WORKER_JAVA_HOME` 指向兼容的 64 位运行环境。
+  处理器需要 JDK 专属能力时，可通过同一设置使用完整 JDK；项目构建仍需要项目 JDK。
 - 当前编译引擎覆盖 Java 8 至 26 的 source/target 级别，产品回归已实测
   Java 8、11、17、21，不将其他组合一概算作已验证。
 - 已有 Probe 模型、JDT workspace 和构建状态可持久复用。被跟踪的 POM、父 POM、
   多模块配置或 Gradle 配置变化会刷新模型；外部脚本/隐藏输入等已知缺口仍见跟进文档。
 - 完整打包、发布及正式 CI 验证继续使用项目原生 Maven/Gradle 工作流。
 
-首次缺少 Worker JDK/Eclipse 资产时会下载，后续复用。默认官方源；JDT 发布版可设置
+首次缺少 Worker JRE/Eclipse 资产时会下载，后续复用。默认官方源；JDT 发布版可设置
 `JOLINK_DOWNLOAD_MIRROR=cn` 使用已有镜像链，也可选择批准的自定义镜像。镜像不等于
 保证可达，校验机制不变。这个设置不负责 uv/Python/PyPI 或 Skill 的下载。
 

@@ -1,4 +1,4 @@
-"""Shared transport for pinned JDK and Eclipse artifacts."""
+"""Shared transport for pinned Java runtime and Eclipse artifacts."""
 
 from __future__ import annotations
 
@@ -36,14 +36,14 @@ def _download_sources(
         sources = []
         # The source kit has no architecture/OS directory on the JDK mirror.
         # It is requested only by the offline packaging command.
-        if path.startswith("jdk/temurin-") and "-sources_" not in path:
-            _, version, filename = path.split("/", 2)
+        if path.startswith(("jdk/temurin-", "jre/temurin-")) and "-sources_" not in path:
+            image_type, version, filename = path.split("/", 2)
             major = version.removeprefix("temurin-").split(".", 1)[0]
             arch, system = filename.split("_")[1:3]
             sources.append(
                 (
                     "tuna",
-                    f"{TUNA_MIRROR}/Adoptium/{major}/jdk/{arch}/{system}/{filename}",
+                    f"{TUNA_MIRROR}/Adoptium/{major}/{image_type}/{arch}/{system}/{filename}",
                 )
             )
         elif path.startswith("eclipse/"):

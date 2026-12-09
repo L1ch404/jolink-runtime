@@ -351,9 +351,9 @@ Concurrent MCP server installers revalidate an already-published winner after
 an atomic-rename race. Worker `Xms`/`Xmx` are either mapped from safe Maven
 compiler process-memory arguments or use bounded product defaults.
 
-The product uses Eclipse 4.40 / JDT 3.46 and a managed Temurin 21 Worker JDK,
+The product uses Eclipse 4.40 / JDT 3.46 and a managed Temurin 21 Worker JRE,
 independent of the project's build, target and application JDK. An explicit
-`JOLINK_WORKER_JAVA_HOME` selects an existing compatible Worker JDK instead of
+`JOLINK_WORKER_JAVA_HOME` selects an existing compatible Worker Java runtime (including a full JDK) instead of
 downloading the managed one. The joLink Worker bundle itself has Java 17 bytecode;
 this does not imply that the complete Eclipse dependency closure supports every
 Java 17 installation. Maven/Gradle Probe and Test Runner artifacts retain Java 8

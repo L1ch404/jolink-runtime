@@ -19,8 +19,11 @@ from jolink_runtime.launch.worker_runtime import (
     ("system", "machine", "key"),
     [
         ("Darwin", "arm64", "Darwin-arm64"),
+        ("Darwin", "x86_64", "Darwin-x86_64"),
         ("Linux", "aarch64", "Linux-arm64"),
+        ("Linux", "x86_64", "Linux-x86_64"),
         ("Windows", "AMD64", "Windows-x86_64"),
+        ("Windows", "ARM64", "Windows-arm64"),
     ],
 )
 def test_runtime_install_once_and_offline_reuse(
@@ -31,8 +34,12 @@ def test_runtime_install_once_and_offline_reuse(
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(worker_runtime.platform, "system", lambda: system)
     monkeypatch.setattr(worker_runtime.platform, "machine", lambda: machine)
-    relative = "jdk-21.0.12.1+1/" + ("Contents/Home/" if system == "Darwin" else "")
+    relative = "jdk-21.0.12.1+1-jre/" + ("Contents/Home/" if system == "Darwin" else "")
     executable = "java.exe" if system == "Windows" else "java"
+    old_java = (tmp_path / ".cache/jolink-runtime/runtimes/temurin-21.0.12.1+1" / key
+                / relative.replace("-jre/", "/") / "bin" / executable)
+    old_java.parent.mkdir(parents=True)
+    old_java.write_bytes(b"previous JDK: do not reuse or delete")
     payload = io.BytesIO()
     files = {
         relative + "bin/" + executable: b"java",
@@ -52,10 +59,12 @@ def test_runtime_install_once_and_offline_reuse(
     data = payload.getvalue()
     lock = {
         "version": "21.0.12.1+1",
+        "image_type": "jre",
+        "archive_root": "jdk-21.0.12.1+1-jre",
         "release_url": "https://example.invalid",
         "distributions": {
             key: {
-                "filename": "jdk.zip" if system == "Windows" else "jdk.tar.gz",
+                "filename": "jre.zip" if system == "Windows" else "jre.tar.gz",
                 "sha256": hashlib.sha256(data).hexdigest(),
             }
         },
@@ -80,6 +89,8 @@ def test_runtime_install_once_and_offline_reuse(
     home = managed_worker_java_home()
     assert (home / "bin" / executable).read_bytes() == b"java"
     assert (home / "legal/LICENSE").is_file()
+    assert home.is_relative_to(tmp_path / ".cache/jolink-runtime/runtimes/temurin-jre-21.0.12.1+1" / key)
+    assert old_java.read_bytes() == b"previous JDK: do not reuse or delete"
 
     def no_network(*args, **kwargs):
         raise AssertionError("reused runtime downloaded again")
@@ -94,7 +105,7 @@ def test_runtime_install_once_and_offline_reuse(
 
 def test_product_uses_managed_runtime_without_reprobing(tmp_path, monkeypatch):
     monkeypatch.delenv("JOLINK_WORKER_JAVA_HOME", raising=False)
-    home = tmp_path / "managed-jdk"
+    home = tmp_path / "managed-jre"
     monkeypatch.setattr(worker_runtime, "managed_worker_java_home", lambda: home)
 
     def no_probe(*args):

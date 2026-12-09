@@ -6,6 +6,7 @@ import hashlib
 import io
 import importlib.metadata
 import json
+import os
 import tarfile
 import zipfile
 from pathlib import Path
@@ -98,7 +99,7 @@ def main():
     sources_bundle = None
     if args.offline_bundle:
         args.offline_bundle.parent.mkdir(parents=True, exist_ok=True)
-        if not runtime.home.is_relative_to(cache / "runtimes"):
+        if os.environ.get("JOLINK_WORKER_JAVA_HOME") or not runtime.home.is_relative_to(cache / "runtimes"):
             raise SystemExit(
                 "Unset JOLINK_WORKER_JAVA_HOME to package the official private runtime."
             )
