@@ -150,6 +150,12 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
+2026-12-10：Maven Probe 从当前 Surefire/Failsafe 版本的参数描述读取项目／用户属性绑定。
+因此只在 POM properties 中声明 `argLine`、`groups/excludedGroups` 或其他已有运行参数，
+也会进入实际 Runner；不再要求另写一份插件 configuration。显式插件／execution 配置
+仍按 Maven 合并顺序生效。该配置不传给应用 JVM，不为 Mockito、Byte Buddy 或项目名称加特例。
+准备输入刷新后若编译配置不变，复用当前 Worker；详情见[准备与复用](maven-source-preparation.zh-CN.md)。
+
 Maven层的parallel/threadCount/fork/retry等不再阻断显式测试。每个配置组使用一个临时
 Runner，未复现的策略返回`not_applied_test_settings`；这不代表并发/重试行为已经验证。
 不关闭测试框架自身的配置或注解行为，例如JUnit5配置参数仍可启用框架并行。

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import MavenNativeSession
 from .gradle_probe import environment_input_stamps
+
+logger = logging.getLogger(__name__)
 
 
 def module_compiler_options(model):
@@ -116,25 +119,43 @@ def capture_compilation_configuration(*, target_java_home, modules=(), target_mo
     return {"options": options, "binary_inputs": binary_inputs}
 
 
-def open_compile_session(configuration, *, store, project_root, module_root,
-                         candidate, worker_java, resource_modules=(), build_java_home=None):
-    """Bind the saved compiler arguments to the selected Worker and workspace."""
+def compile_session_identity(configuration, *, candidate, worker_java, build_java_home=None):
+    """The same saved constructor inputs identify live and persisted compilers."""
     if configuration.get("gradle_native") or configuration.get("maven_native"):
-        identity = {**configuration, "build_java_home": str(build_java_home)}
-        workspace = store.claim(project_root=project_root, module_root=module_root, identity=identity)
-        factory = MavenNativeSession if configuration.get("maven_native") else GradleNativeSession
-        return workspace, factory(workspace.root, configuration["modules"], module_root, build_java_home)
+        return {**configuration, "build_java_home": str(build_java_home)}
     options = dict(configuration["options"])
     options["extra_jvm_arguments"] = [
         *options["extra_jvm_arguments"],
         *lombok_worker_jvm_arguments(worker_java.major, lombok_enabled=bool(options["java_agents"])),
     ]
-    workspace = store.claim(
-        project_root=project_root, module_root=module_root,
-        identity={"worker": candidate.root.name, "worker_java_home": str(worker_java.home),
-                  "options": options, "binary_inputs": configuration["binary_inputs"]},
-    )
-    arguments = dict(options)
+    return {"worker": candidate.root.name, "worker_java_home": str(worker_java.home),
+            "options": options, "binary_inputs": configuration["binary_inputs"]}
+
+
+def reuse_compile_session(workspace, compiler, configuration, *, candidate, worker_java,
+                          resource_modules=(), build_java_home=None):
+    """Preparation may change resources without changing the JavaBuilder project."""
+    if workspace is None or compiler is None or not compiler.ready or isinstance(compiler, NativeCompileSession):
+        return False
+    if workspace.identity != compile_session_identity(configuration, candidate=candidate,
+            worker_java=worker_java, build_java_home=build_java_home):
+        return False
+    if isinstance(compiler, ModuleCompileSession):
+        compiler.refresh_runtime_inputs(resource_modules)
+    logger.info("jdt.workspace.live_reused workspace=%r", str(workspace.root))
+    return True
+
+
+def open_compile_session(configuration, *, store, project_root, module_root,
+                         candidate, worker_java, resource_modules=(), build_java_home=None):
+    """Bind the saved compiler arguments to the selected Worker and workspace."""
+    identity = compile_session_identity(configuration, candidate=candidate,
+                                       worker_java=worker_java, build_java_home=build_java_home)
+    workspace = store.claim(project_root=project_root, module_root=module_root, identity=identity)
+    if configuration.get("gradle_native") or configuration.get("maven_native"):
+        factory = MavenNativeSession if configuration.get("maven_native") else GradleNativeSession
+        return workspace, factory(workspace.root, configuration["modules"], module_root, build_java_home)
+    arguments = dict(identity["options"])
     for key in ("source_roots", "classpath_entries", "test_source_roots", "test_classpath_entries", "processor_entries"):
         arguments[key] = tuple(Path(p) for p in arguments[key])
     factory = PersistentJdtCompileSession

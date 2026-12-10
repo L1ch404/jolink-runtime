@@ -173,6 +173,17 @@ class LaunchContext:
         return result
 
 
+class PreparationContext(LaunchContext):
+    """Use current build supervision without rewriting a running JVM's launch state."""
+
+    def transition(self, _value):
+        self.check_cancelled()
+
+    set_intent = transition
+    set_build_plan = transition
+    set_jvm_launch_plan = transition
+
+
 class LaunchController:
     """Own one attempt/worker for one Runtime slot."""
 
@@ -487,6 +498,13 @@ class LaunchController:
             token = record.token
         snapshot["build"] = self.supervisor.snapshot(token)
         return snapshot
+
+    def preparation_context(self, attempt_id: str) -> PreparationContext:
+        with self._lock:
+            record = self._current
+            if record is None or record.attempt.attempt_id != attempt_id:
+                raise LaunchCancelled("Project launch generation is stale.")
+            return PreparationContext(self, record)
 
     def discard_terminal(self) -> bool:
         """Drop a fully settled terminal attempt before a direct launch."""

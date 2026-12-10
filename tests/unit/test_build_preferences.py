@@ -122,7 +122,7 @@ def test_live_test_model_cannot_borrow_new_disk_preferences(model, monkeypatch):
     replacement = SimpleNamespace()
     monkeypatch.setattr(manager, "_start_build_world", lambda **kw: seen.append(kw["world"].build_preferences) or replacement)
     assert manager._ensure_project(attempt) is replacement
-    assert closed == [True] and seen == [new]
+    assert closed == [] and seen == [new]  # The refreshed compiler model decides reuse.
     assert live.configuration_snapshot["build_preferences"] == old
 
 

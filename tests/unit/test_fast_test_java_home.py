@@ -143,7 +143,7 @@ def test_runner_jdk_changes_reuse_live_and_disk_models(model, monkeypatch):
         lambda attempt: calls.append(attempt) or replacement,
     )
     assert manager._ensure_project(attempt) is replacement
-    assert calls == [attempt] and closed == [True]
+    assert calls == [attempt] and closed == []  # Do not close before resolving the new compiler model.
 
 
 @pytest.mark.parametrize("system", ["maven", "gradle"])

@@ -131,6 +131,16 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         for alias, original in (runtime_output_aliases or {}).items():
             self._outputs[str(Path(alias))] = self._outputs[str(Path(original))]
 
+    def refresh_runtime_inputs(self, modules):
+        self._runtime_resources = module_resources(modules)
+        # Keep only the compiler's real outputs before installing current aliases.
+        originals = {str(Path(p[key])) for p in self.projects
+                     for key in ("output_directory", "test_output_directory") if key in p}
+        self._outputs = {name: path for name, path in self._outputs.items() if name in originals}
+        for module in modules:
+            for alias in module.get("artifact_aliases", ()):
+                self._outputs[str(Path(alias))] = self._outputs[str(Path(module["output_directory"]))]
+
     def _materialize_sources(self):
         for source, baseline, destination, encoding in self._source_locations():
             self._materialize_source_group(

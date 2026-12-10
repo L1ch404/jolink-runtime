@@ -513,16 +513,18 @@ def test_reload_restart_check_uses_running_model_not_new_cache(model, build_syst
     runtime._project_update_plans["active"] = prepared
     runtime._project_sessions["active"] = session
     runtime._launch_controller = SimpleNamespace(
-        snapshot=lambda: {"attempt_id": "active"}
+        snapshot=lambda: {"attempt_id": "active", "generation": 1}
     )
     refreshed = []
     runtime._last_project_request = object()
-    def refresh(action, request):
+    def refresh(_runtime, action, **kwargs):
         from jolink_runtime.core.models import RuntimeResult
-        refreshed.append(request)
-        return RuntimeResult(ok=True, data={"status": "project_launch_restarted"})
-    runtime.restart_project = refresh
-    # Restart refreshes the model; the old HotSwap-only path cannot bless it.
+        assert kwargs["restart"] is True
+        assert JdtLaunchService.configuration_rejection(kwargs["prepared"]) is not None
+        refreshed.append(kwargs["prepared"].jdt_build_world_plan)
+        return RuntimeResult(ok=True, data={"status": "restart_started"})
+    runtime._jdt_reload_service.start = refresh
+    # The background restart must refresh the running model before selecting a compiler.
     restarted = runtime.restart_current_project(RuntimeAction(action="restart"))
     reloaded = JdtReloadService(None).start(
         runtime,
@@ -532,8 +534,8 @@ def test_reload_restart_check_uses_running_model_not_new_cache(model, build_syst
         prepared=prepared,
         project_session=session,
     )
-    assert refreshed == [runtime._last_project_request]
-    assert restarted.ok and restarted.data["apply_method"] == "restart"
+    assert refreshed == [original]
+    assert restarted.ok and restarted.data["status"] == "restart_started"
     assert reloaded.data["error_code"] == "BUILD_CONFIGURATION_CHANGED"
 
 

@@ -14,7 +14,6 @@ from .contracts import LaunchErrorCode, LaunchPhase, RuntimeProcessState
 from .project_launcher import ProjectLaunchRequest
 from .controller import LaunchCancelled, LaunchContext, LaunchControlError, LaunchPipelineFailure
 from .jdt_compile_session import JdtCompileError
-from .jdt_launch_service import JdtLaunchService
 from .project_session import JavaProjectSession, ProjectSessionError
 from .startup_timing import StartupTimings
 from .toolchain import java_executable_path
@@ -47,10 +46,9 @@ def start_project_restart(runtime, action):
     request = restart_request(runtime._last_project_request, action)
     if prepared is not None and request is not runtime._last_project_request:
         prepared = replace(prepared, request=request)
-    # A stopped/unavailable session or changed build model uses the existing
-    # launch path, including its Probe cache refresh and persistent workspace.
-    if (prepared is None or session is None or not session.refresh_compile_ready()
-            or JdtLaunchService.configuration_rejection(prepared) is not None):
+    # A stopped/unavailable session uses launch. A live session resolves changes
+    # before deciding whether its compiler actually needs replacing.
+    if prepared is None or session is None or not session.refresh_compile_ready():
         result = runtime.restart_project(action, request)
         result.data["apply_method"] = "restart"
         return result
@@ -68,6 +66,36 @@ def application_jdk_changed(prepared):
     selected = java_executable_path(home).resolve(strict=False)
     current = Path(prepared.jvm_plan.java_executable).resolve(strict=False)
     return os.path.normcase(str(selected)) != os.path.normcase(str(current))
+
+
+def await_project_restart(runtime, initial, attempt, *, reason, timing, started):
+    """Observe either a compiled restart or a refreshed Build World through readiness."""
+    from .application_wait import application_waiter
+
+    payload = {"ok": initial.ok, **initial.data}
+    if initial.error:
+        payload["error"] = initial.error
+    # Keep the original reload observable when a refreshed model creates a new
+    # project session. This is the same launch id already returned by the controller.
+    if payload.get("attempt_id"):
+        attempt.result_data["attempt_id"] = payload["attempt_id"]
+    waiter = application_waiter(runtime, "launch", payload)
+    if waiter is not None:
+        while waiter.pending():
+            time.sleep(0.05)
+        payload = waiter.result()
+    applied = bool(payload.get("ok") and payload.get("launch_phase") in {"runtime_active", "completed"})
+    attempt.applied = applied
+    attempt.startup_ms = round((time.monotonic() - started) * 1000, 1)
+    payload.pop("active_operation", None)
+    payload.pop("last_reload", None)
+    error = str(payload.pop("error", ""))
+    ok = bool(payload.pop("ok", False))
+    return RuntimeResult(ok=ok, error=error, data={
+        **payload, **timing, "status": "restarted" if applied and payload.get("launch_phase") != "completed" else payload.get("status", "failed"),
+        "applied": applied, "apply_method": "restart", "restart_reason": reason,
+        "persistence": "jdt_workspace", "restart_loses_update": False,
+    })
 
 
 def restart_compiled(runtime, action, *, attempt_id, prepared, session):

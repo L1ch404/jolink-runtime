@@ -9,6 +9,46 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 10 日：Maven 测试参数绑定、准备刷新与活 Worker 复用
+
+在 joLink `b104e1e`、MyBatis 3.5.19 `ee0d4f4831ffdd311b0183c202f4ad6492a3f404`
+上，以原始 POM 和独立原生／MCP 检出确认两项问题。均不是默认 Worker 改用 JRE 新增的回归：
+
+- Surefire 的项目属性 `argLine` 没有进入 Probe 模型，实际 Runner 缺少项目声明的
+  Byte Buddy agent 和堆参数。额外夹具还确认同类 `excludedGroups` 属性丢失，会运行
+  本应排除的测试。修复从所选插件版本的 Mojo 参数表达式读取属性绑定，保留已有
+  插件／execution 优先级及迟绑定；不按 Mockito、Byte Buddy 或仓库名称处理。
+- whitespace 的 `src` 输入使 Java 修改触发准备快照变化，原实现先关闭 Worker，再
+  重新 Probe。实际是恢复工作区后 INCREMENTAL 编译一个文件，并非每次 FULL。
+  现改为先得到新模型，再按启动／Fast Test 共用的编译身份判断复用；模型没变时保留
+  活 Worker、更新资源映射并编译增量，模型真的变了才重建。
+
+应用 restart 的模型刷新在后台执行，准备／编译失败不更新旧应用；真正需要完整
+重启时仍使用既有启动链路，并保持原 `reload_id` 在新 launch session 中可观察。
+日志 `jdt.workspace.live_reused` 明确区分活进程复用与磁盘工作区恢复。
+
+已完成的定向证据：
+
+- Surefire 3.5.2／Failsafe 3.2.5，项目属性／插件配置／execution 覆盖的 6 组真实 MCP
+  流程：agent 实际 premain、带空格路径、额外 classpath、JUnit tag 排除、重开缓存，
+  并交叉验证应用启动、HotSwap 和强制 restart，测试 agent 不进入应用 JVM。
+- 普通 Ant 生成步骤：源码编辑、真实生成输入变化、准备失败、编译失败／恢复，
+  Fast Test 与启动／restart 两个 Worker 保持原 PID；测试不会提前修改运行中应用。
+- properties-maven-plugin 改变真实编译选项：必须替换编译器并重启 JVM；用
+  `timeout=0` 验证状态查询仍能跟踪并返回完整重启结果。
+- MyBatis 原始 POM，4 项选测：初次、无改动、连续 3 次方法体编辑、编译错误及恢复，
+  全程保持同一个默认 JRE Worker；每次修改只编译 1 个文件，并核对 class 中的新标记。
+  Mac 的 Runner 约 1 秒，未复现原 Linux 报告的 10 秒动态 attach 等待，不外推该耗时。
+
+仍有准备成本：whitespace 自带 m2e 映射明确要求增量执行，Java 变化时仍会重新 Probe，
+而不是不执行插件。逐 goal 增量调度、Maven 保活不在本轮；不能把 `bootstrap_ms`
+出现等同于 Worker 重启。相关流程见[源码准备](maven-source-preparation.zh-CN.md)。
+
+本机收尾：1,638 项普通回归通过；46 个不同的真实 MCP 用例通过（其中两项 ANTLR
+首次因 JDK 11 变量未设置而跳过，设置后补跑通过）。包含 Maven／Gradle、上下游模块、
+生成器、运行配置、启动／HotSwap／restart、无改动及重开。wheel/sdist 构建和独立
+安装 wheel 的真实 MCP 冒烟通过。验证平台为 macOS ARM64，不替代 Linux/Windows 实测。
+
 ## 12 月 9 日：JRE Worker 下处理器自行调用 javac（先记录）
 
 同版本 JDK/JRE 的合成 APT 对照已确认：处理器若主动使用系统 JavaCompiler，完整

@@ -2037,7 +2037,7 @@ class JavaRuntime(Runtime):
                         attempt_id,
                         type(error).__name__,
                     )
-        return snapshot
+        return self._jdt_reload_service.observe_restart(snapshot)
 
     def status(self, action: RuntimeAction) -> RuntimeResult:
         fast_test = (

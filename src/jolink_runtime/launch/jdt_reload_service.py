@@ -47,6 +47,23 @@ class JdtReloadService:
 
         return ApplicationWait(pending=pending, result=result)
 
+    def observe_restart(self, snapshot):
+        """Carry the existing operation across a full project's session replacement."""
+        if self._restart_attempt is None:
+            return snapshot
+        session, attempt = self._restart_attempt
+        with session._lock:
+            if attempt.result_data.get("attempt_id") != snapshot.get("attempt_id"):
+                return snapshot
+            status = session.public_status()
+        for field in ("active_operation", "last_reload"):
+            if status[field] is not None and snapshot.get(field) is None:
+                snapshot[field] = status[field]
+                if field == "active_operation":
+                    # Closing the replaced session is not cancellation of the new launch.
+                    snapshot[field]["cancel_requested"] = snapshot.get("cancel_requested", False)
+        return snapshot
+
     def start(
         self, runtime: Any, action: RuntimeAction, *, attempt_id: str,
         generation: int, prepared: Any, project_session: JavaProjectSession,
@@ -97,7 +114,19 @@ class JdtReloadService:
 
     def apply(self, runtime, compiler, prepared, session, attempt, sources,
               *, restart=False, action=None, attempt_id=None):
+        runtime_changed = False
         if restart:
+            refreshed, runtime_changed = JdtLaunchService().refresh_model(runtime, prepared, session, attempt_id)
+            if refreshed is None:
+                from .project_restart import await_project_restart
+
+                session.transition_reload(ReloadStage.RESTARTING)
+                attempt.apply_method = "restart"
+                started = time.monotonic()
+                initial = runtime.restart_project(action, prepared.request)
+                return await_project_restart(runtime, initial, attempt,
+                    reason="BUILD_WORLD_CHANGED", timing={}, started=started)
+            prepared = refreshed
             sources = compiler.workspace_source_changes()
             attempt.source_files = sources
         root = prepared.jdt_build_world_plan.project_root.resolve(strict=False)
@@ -150,39 +179,19 @@ class JdtReloadService:
                     reason_code=reason, message="Restart the application to apply this change.",
                     details=timing,
                 )
-            from .application_wait import application_waiter
-            from .project_restart import restart_compiled
+            from .project_restart import restart_compiled, await_project_restart
 
             session.transition_reload(ReloadStage.RESTARTING)
             attempt.apply_method = "restart"
             started = time.monotonic()
             initial = restart_compiled(
                 runtime, action, attempt_id=attempt_id, prepared=prepared, session=session)
-            payload = {"ok": initial.ok, **initial.data}
-            if initial.error:
-                payload["error"] = initial.error
-            waiter = application_waiter(runtime, "launch", payload)
-            if waiter is not None:
-                while waiter.pending():
-                    time.sleep(0.05)
-                payload = waiter.result()
-            applied = bool(payload.get("ok") and payload.get("launch_phase") in {"runtime_active", "completed"})
-            attempt.applied = applied
-            attempt.startup_ms = round((time.monotonic() - started) * 1000, 1)
-            # The launch observation precedes completion of this same operation.
-            # Do not return its still-pending nested snapshot as the final result.
-            payload.pop("active_operation", None)
-            payload.pop("last_reload", None)
-            error = str(payload.pop("error", ""))
-            ok = bool(payload.pop("ok", False))
-            return RuntimeResult(ok=ok, error=error, data={
-                **payload, **timing, "status": "restarted" if applied and payload.get("launch_phase") != "completed" else payload.get("status", "failed"),
-                "applied": applied, "apply_method": "restart", "restart_reason": reason,
-                "persistence": "jdt_workspace", "restart_loses_update": False,
-            })
+            return await_project_restart(runtime, initial, attempt, reason=reason, timing=timing, started=started)
 
         if restart:
             from .project_restart import application_jdk_changed
+            if runtime_changed:
+                return replace_process("RUNTIME_CONFIGURATION_CHANGED")
             if application_jdk_changed(prepared):
                 return replace_process("APPLICATION_JDK_CHANGED")
         if restart and (

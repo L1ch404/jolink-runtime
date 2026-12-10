@@ -50,6 +50,55 @@ def _successful_worker(context: LaunchContext) -> None:
     context.transition(LaunchPhase.RUNTIME_ACTIVE)
 
 
+def test_preparation_context_keeps_runtime_observation_and_uses_existing_supervision(tmp_path):
+    controller = LaunchController(runtime_releaser=lambda *_args, **_kwargs: True)
+    controller.start(_successful_worker)
+    active = _wait_for_phase(controller, LaunchPhase.RUNTIME_ACTIVE)
+    context = controller.preparation_context(active["attempt_id"])
+    context.transition(LaunchPhase.RESOLVING_BUILD)
+    context.set_intent(object())
+    context.set_build_plan(object())
+    context.set_jvm_launch_plan(object())
+    result = context.run_operation(BuildOperationSpec(
+        argv=(sys.executable,"-c","print('prepared')"), cwd=tmp_path,
+        output_capture=tmp_path/"prepare.log", timeout_seconds=10, operation_name="preparation"))
+    assert result.succeeded
+    assert (tmp_path/"prepare.log").read_text().strip()=="prepared"
+    assert controller.snapshot()["launch_phase"]=="runtime_active"
+    assert controller.snapshot()["process_state"]==active["process_state"]
+    controller.cancel_current(deadline=time.monotonic()+2)
+    with pytest.raises(LaunchCancelled): context.check_cancelled()
+    with pytest.raises(LaunchCancelled): controller.preparation_context("stale-attempt")
+
+
+def test_stop_cancels_preparation_after_the_original_launch_worker_finished(tmp_path):
+    controller = LaunchController(runtime_releaser=lambda *_args, **_kwargs: True)
+    controller.start(_successful_worker)
+    active = _wait_for_phase(controller, LaunchPhase.RUNTIME_ACTIVE)
+    context = controller.preparation_context(active["attempt_id"])
+    errors=[]
+    def prepare():
+        try:
+            context.run_operation(BuildOperationSpec(
+                argv=(sys.executable,"-u","-c","import time; print('preparing'); time.sleep(30)"),
+                cwd=tmp_path,output_capture=tmp_path/"prepare.log",timeout_seconds=40,operation_name="preparation"))
+        except LaunchCancelled as error: errors.append(error)
+    thread=threading.Thread(target=prepare)
+    thread.start()
+    deadline=time.monotonic()+5
+    while not controller.snapshot()["build"]["running"]:
+        assert time.monotonic()<deadline
+        time.sleep(.01)
+    stopped=controller.cancel_current(deadline=time.monotonic()+3)
+    thread.join(3)
+    assert not thread.is_alive() and errors
+    # The separate preparation thread may retire its operation just after the
+    # first cancellation snapshot, unlike the already-finished launch thread.
+    if not stopped["settled"]:
+        stopped=controller.cancel_current(deadline=time.monotonic()+3)
+    assert stopped["settled"] and controller.snapshot()["launch_phase"]=="stopped"
+
+
 @pytest.mark.parametrize("code", ["JDT_TARGET_PLATFORM_UNAVAILABLE", "MAVEN_COMPILER_EXECUTION_AMBIGUOUS"])
 def test_launch_keeps_structured_preparation_failure(code):
     from jolink_runtime.launch.jdt_compile_session import JdtCompileError

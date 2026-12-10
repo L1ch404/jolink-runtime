@@ -66,6 +66,7 @@ class BackgroundReloadCoordinator:
                         "RELOAD_BACKGROUND_FAILED",
                     ),
                     "applied": False,
+                    **dict(getattr(error, "context", {}) or {}),
                 }
                 if applied:
                     output_only = reload_attempt.apply_method == "class_output"

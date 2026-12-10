@@ -106,12 +106,13 @@ def test_live_old_model_does_not_reuse_new_disk_baseline(model, monkeypatch, cha
     observed = []
 
     def restore(**kwargs):
+        assert manager._project is live  # The refreshed compiler model owns the close/reuse decision.
         observed.append(kwargs["world"].test_jvm_arguments)
         return replacement
 
     monkeypatch.setattr(manager, "_start_build_world", restore)
     assert manager._ensure_project(attempt) is replacement
-    assert observed == [("-Dmodel=B",)] and closed == [True]
+    assert observed == [("-Dmodel=B",)] and closed == []
     assert live.runner_jvm_arguments == ("-Dmodel=A",)
 
 

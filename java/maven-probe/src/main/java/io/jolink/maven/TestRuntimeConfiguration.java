@@ -97,6 +97,10 @@ final class TestRuntimeConfiguration {
             Xpp3Dom raw = project.getGoalConfiguration(plugin.getGroupId(), plugin.getArtifactId(), id, goal);
             Xpp3Dom config = raw == null ? new Xpp3Dom("configuration") : new Xpp3Dom(raw);
             PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, new MojoExecution(plugin, goal, id));
+            // Ordinary application startup does not need to resolve/download test plugins.
+            MojoDescriptor descriptor = modular || !"runtime".equals(System.getProperty("jolink.probe.scope"))
+                    ? descriptor(project, session, plugin, goal, kind, plugins, plans) : null;
+            if (descriptor != null) bindProperties(config, descriptor, evaluator, project, session);
             resolve(config, evaluator);
             TestRuntimeConfiguration result = new TestRuntimeConfiguration();
             Object directory = evaluator.evaluate(value(config, "workingDirectory", "${basedir}"));
@@ -128,7 +132,7 @@ final class TestRuntimeConfiguration {
             ExportBuildWorldMojo.field(out, "configurationPrivate", config.toString(), true);
             Object modulePath = evaluator.evaluate(value(config, "useModulePath", "${surefire.useModulePath}"));
             boolean useModulePath = modulePath == null || Boolean.parseBoolean(modulePath.toString().trim());
-            if (modular) useModulePath = modulePathEnabled(project, session, plugin, goal, kind, config, evaluator, plugins, plans);
+            if (modular) useModulePath = modulePathEnabled(descriptor, config, evaluator);
             ExportBuildWorldMojo.booleanField(out, "useModulePath", useModulePath, true);
             Map<String, String> properties = new LinkedHashMap<>();
             String propertyFile = value(config, "systemPropertiesFile", null);
@@ -151,6 +155,10 @@ final class TestRuntimeConfiguration {
             PluginParameterExpressionEvaluator evaluator, List<String> files) throws Exception {
         Xpp3Dom patterns = child(config, name);
         if (patterns == null) { patterns = new Xpp3Dom(name); config.addChild(patterns); }
+        if (patterns.getChildCount() == 0 && patterns.getValue() != null) {
+            add(patterns, itemName, patterns.getValue());
+            patterns.setValue(null);
+        }
         String path = value(config, name + "File", null);
         if (path != null) {
             File file = evaluator.alignToBaseDirectory(new File(path));
@@ -162,8 +170,8 @@ final class TestRuntimeConfiguration {
         if (patterns.getChildCount() == 0) for (String pattern : defaults) add(patterns, itemName, pattern);
     }
 
-    private static boolean modulePathEnabled(MavenProject project, MavenSession session, Plugin plugin,
-            String goal, String kind, Xpp3Dom config, PluginParameterExpressionEvaluator evaluator,
+    private static MojoDescriptor descriptor(MavenProject project, MavenSession session, Plugin plugin,
+            String goal, String kind,
             BuildPluginManager plugins, LifecycleExecutionPlanCalculator plans) throws Exception {
         MojoDescriptor descriptor = null;
         if (plugin.getVersion() != null) {
@@ -179,6 +187,32 @@ final class TestRuntimeConfiguration {
             }
         }
         if (descriptor == null) throw new MojoExecutionException("Maven did not resolve the selected test plugin");
+        return descriptor;
+    }
+
+    /** Bind explicitly supplied properties through this plugin version's own expressions.
+     * Do not export every Mojo default/context field as caller configuration. */
+    private static void bindProperties(Xpp3Dom config, MojoDescriptor descriptor,
+            PluginParameterExpressionEvaluator evaluator, MavenProject project, MavenSession session) throws Exception {
+        for (org.codehaus.plexus.configuration.PlexusConfiguration parameter : descriptor.getMojoConfiguration().getChildren()) {
+            if (config.getChild(parameter.getName()) != null || parameter.getValue() == null) continue;
+            Matcher names = Pattern.compile("\\$\\{([^}]+)\\}").matcher(parameter.getValue());
+            boolean configured = false;
+            while (names.find()) {
+                String name = names.group(1);
+                configured |= project.getProperties().containsKey(name)
+                        || session.getUserProperties().containsKey(name)
+                        || session.getSystemProperties().containsKey(name);
+            }
+            if (!configured) continue;
+            Object resolved = evaluator.evaluate(parameter.getValue());
+            if (resolved instanceof String || resolved instanceof Number || resolved instanceof Boolean || resolved instanceof File)
+                add(config, parameter.getName(), resolved.toString());
+        }
+    }
+
+    private static boolean modulePathEnabled(MojoDescriptor descriptor, Xpp3Dom config,
+            PluginParameterExpressionEvaluator evaluator) throws Exception {
         if (!descriptor.getParameterMap().containsKey("useModulePath")) return false;
         org.codehaus.plexus.configuration.PlexusConfiguration parameter = descriptor.getMojoConfiguration().getChild("useModulePath", false);
         Xpp3Dom explicit = config.getChild("useModulePath");

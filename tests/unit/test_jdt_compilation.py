@@ -152,6 +152,28 @@ def test_shared_acceptance_saves_the_source_index_before_workspace_identity():
     assert events == ["baseline", "source-index", "identity"]
 
 
+@pytest.mark.parametrize("changed", ["none", "source_level", "processor_options", "binary", "worker", "not_ready"])
+@pytest.mark.parametrize("tests", [False, True])
+def test_live_reuse_compares_the_same_identity_as_disk_without_scanning(plan, tmp_path, monkeypatch, changed, tests):
+    config = shared.test_compilation_configuration(world_for(plan)) if tests else shared.launch_compilation_configuration(plan)
+    candidate = SimpleNamespace(root=tmp_path/"candidate")
+    worker = SimpleNamespace(home=tmp_path/"java", major=21)
+    identity = shared.compile_session_identity(config,candidate=candidate,worker_java=worker)
+    lease = SimpleNamespace(identity=identity, root=tmp_path/"workspace")
+    compiler = SimpleNamespace(ready=changed!="not_ready")
+    fresh = json.loads(json.dumps(config))
+    if changed == "source_level": fresh["options"]["source_level"] = 17
+    if changed == "processor_options": fresh["options"]["processor_options"] = {"new":"value"}
+    if changed == "binary": fresh["binary_inputs"] = "new dependency content"
+    if changed == "worker": worker = SimpleNamespace(home=tmp_path/"other-java", major=21)
+    def unexpected(*args, **kwargs):
+        pytest.fail("comparing already captured compiler models must not scan or reopen a workspace")
+    monkeypatch.setattr(shared, "build_world_fingerprint", unexpected)
+    monkeypatch.setattr(shared, "discover_target_system_entries", unexpected)
+    assert shared.reuse_compile_session(lease,compiler,fresh,candidate=candidate,worker_java=worker) is (changed=="none")
+    assert lease.identity == identity
+
+
 @pytest.mark.parametrize("reuse,changed,ok", [(False, False, True), (False, False, False),
                                              (True, False, True), (True, False, False),
                                              (True, True, True), (True, True, False)])

@@ -663,7 +663,11 @@ class FastTestManager:
             )
         ):
             return project
-        self._drop_project()
+        # Refresh Probe while the old compiler is still available. Only the
+        # resulting compiler configuration decides whether it must be closed.
+        if project is not None and (project.project_root != attempt.project_path
+                or project.build_system != provider.kind or not project.compiler.ready):
+            self._drop_project()
         attempt.state = "bootstrapping"
         cached = self._cache.load(attempt.project_path, provider.kind, build_preferences=preferences)
         if cached is not None:
@@ -1390,6 +1394,21 @@ class FastTestManager:
                 (build_jdk.home, world.target_java_home),
                 check_request=attempt.require_not_cancelled,
             )
+        from .jdt_compilation import reuse_compile_session
+
+        previous = self._project
+        if previous is not None and reuse_compile_session(
+            previous.workspace_lease, previous.compiler, world.compilation_configuration,
+            candidate=candidate, worker_java=worker_java, resource_modules=world.modules,
+            build_java_home=build_jdk.home,
+        ):
+            self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
+            project = self._project_from_world(world=world, build_jdk=build_jdk,
+                compiler=previous.compiler, workspace=previous.workspace_lease,
+                configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend)
+            project.test_attempts = previous.test_attempts
+            return project
+        self._drop_project()
         workspace, compiler = open_compile_session(
             world.compilation_configuration,
             store=self._cache.workspace_store(world.project_root, world.build_system),
@@ -1472,6 +1491,11 @@ class FastTestManager:
         accept_compile_session(compiler, workspace)
         self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
         attempt.require_not_cancelled()
+        return self._project_from_world(world=world, build_jdk=build_jdk, compiler=compiler,
+            workspace=workspace, configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend)
+
+    @staticmethod
+    def _project_from_world(*, world, build_jdk, compiler, workspace, configuration_snapshot, compile_backend):
         return _FastTestProject(
             build_system=world.build_system,
             project_root=world.project_root,
@@ -1490,7 +1514,7 @@ class FastTestManager:
             framework_options=world.framework_options,
             compiler=compiler,
             runtime_classpath=(
-                *(compiler.runtime_classpath(world.resource_roots) if attempt.compile_backend in {"gradle_native", "maven_native"}
+                *(compiler.runtime_classpath(world.resource_roots) if compile_backend in {"gradle_native", "maven_native"}
                   else (path for path in world.resource_roots if path.is_dir())),
                 *(compiler.runtime_classpath(world.test_runtime_classpath) if world.modules else world.test_runtime_classpath),
             ),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from ..core.models import RuntimeResult
 from .configuration_inputs import build_configuration_stamps, plan_preparation_stamps
 from .controller import LaunchCancelled, LaunchPipelineFailure
 from .jdt_compile_session import JdtCompileError
-from .jdt_compilation import open_compile_session, initialize_compile_session, accept_compile_session
+from .jdt_compilation import open_compile_session, initialize_compile_session, accept_compile_session, reuse_compile_session
 from .project_session import JavaProjectSession
 from .runtime_preparation import prepared_runtime
 from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
@@ -25,6 +26,40 @@ logger = logging.getLogger(__name__)
 
 
 class JdtLaunchService:
+    @staticmethod
+    def runtime_plan(prepared, compiler, output):
+        old_roots = set(prepared.generation_input_roots)
+        classpath = []
+        inserted = False
+        for entry in prepared.jvm_plan.classpath:
+            if entry in old_roots:
+                if not inserted:
+                    classpath.extend((output, *prepared.resource_source_roots))
+                    inserted = True
+            else:
+                classpath.append(entry)
+        modules = prepared.jdt_build_world_plan.modules
+        if modules:
+            classpath = list(compiler.runtime_classpath(classpath))
+        authority = prepared.jvm_plan
+        runtime_module_path = None
+        if authority.module_launch:
+            runtime_module_path = (compiler.runtime_classpath(authority.module_path)
+                                   if modules else authority.module_path)
+            runtime_module_path = tuple(compiler.output_directory if p == prepared.module_output else p
+                                        for p in runtime_module_path)
+        modular = module_runtime(compiler, classpath, resources=prepared.resource_source_roots,
+            enabled=authority.module_launch is not False,
+            runtime_name=authority.module_name, runtime_module_path=runtime_module_path)
+        module_arguments, module_path = (), ()
+        if modular.name:
+            module_arguments, module_path = module_vm_arguments((), modular, compiler,
+                directory=prepared.jvm_plan.working_directory,
+                outputs={prepared.module_output: compiler.output_directory})
+        return replace(prepared.jvm_plan, classpath=modular.classpath,
+            module_name=modular.name, module_path=module_path, module_arguments=module_arguments,
+            runtime_module_packages=compiler.capture_runtime_module_packages() if modular.name else {})
+
     @staticmethod
     def configuration_rejection(prepared):
         plan = prepared.jdt_build_world_plan
@@ -62,11 +97,45 @@ class JdtLaunchService:
                 "build_world_changes_pending": True,
                 "applied": False,
                 "suggested_next_step": (
-                    "Use stop then launch to refresh the build configuration. "
-                    "The current JVM has not been stopped; reload/restart cannot apply this change."
+                    "Use java_application(action='restart') to refresh the Build World and apply this change. "
+                    "The current JVM has not been stopped."
                 ),
             },
         )
+
+    def refresh_model(self, runtime, prepared, session, attempt_id):
+        """Refresh Probe inputs; keep the live JavaBuilder when its inputs match."""
+        plan = prepared.jdt_build_world_plan
+        if plan is None or self.configuration_rejection(prepared) is None:
+            return prepared, False
+        context = runtime._launch_controller.preparation_context(attempt_id)
+        directory = runtime._project_pipeline.create_attempt_directory("prepare_" + uuid.uuid4().hex[:12])
+        session.retain_directory(directory)
+        fresh = runtime._project_pipeline.prepare(context, prepared.request, attempt_directory=directory)
+        context.check_cancelled()
+        # Model caching is separate from accepting a compiled source baseline.
+        runtime._project_pipeline.save_cache(fresh, prepared.request)
+        configuration = fresh.jdt_build_world_plan.compilation_configuration
+        if configuration.get("gradle_native") or configuration.get("maven_native"):
+            return None, False
+        candidate, selected = prepared_runtime((fresh.build_jdk.home,), check_request=context.check_cancelled)
+        compiler = session.compile_session
+        if not reuse_compile_session(session._jdt_workspace_lease, compiler,
+                configuration, candidate=candidate, worker_java=selected,
+                resource_modules=fresh.jdt_build_world_plan.modules, build_java_home=fresh.build_jdk.home):
+            return None, False
+        output = session.generations.current.output_directory
+        jvm_plan = self.runtime_plan(fresh, compiler, output)
+        entries = jvm_plan.module_path if jvm_plan.module_name else jvm_plan.classpath
+        refreshed = replace(prepared, jvm_plan=jvm_plan,
+            generation_classpath_index=entries.index(output),
+            jdt_build_world_plan=replace(fresh.jdt_build_world_plan,
+                worker_java_home=selected.home, worker_java_major=selected.major),
+            build_preferences_identity=fresh.build_preferences_identity, probe_cache_reused=fresh.probe_cache_reused)
+        with runtime._project_state_lock:
+            runtime._project_update_plans[attempt_id] = refreshed
+            runtime._project_warnings[attempt_id] = fresh.warnings
+        return refreshed, jvm_plan != prepared.jvm_plan
 
     def prepare(self, runtime, context, request, prepared):
         plan = prepared.jdt_build_world_plan
@@ -125,37 +194,7 @@ class JdtLaunchService:
                 logger.warning("Build World cache write failed; launch continues.")
 
             generation = session.generations.prepare_startup(compiler.output_directory)
-            old_roots = set(prepared.generation_input_roots)
-            classpath = []
-            inserted = False
-            for entry in prepared.jvm_plan.classpath:
-                if entry in old_roots:
-                    if not inserted:
-                        classpath.extend((generation.output_directory,
-                                          *prepared.resource_source_roots))
-                        inserted = True
-                else:
-                    classpath.append(entry)
-            if plan.modules:
-                classpath = list(compiler.runtime_classpath(classpath))
-            authority = prepared.jvm_plan
-            runtime_module_path = None
-            if authority.module_launch:
-                runtime_module_path = (compiler.runtime_classpath(authority.module_path)
-                                       if plan.modules else authority.module_path)
-                runtime_module_path = tuple(compiler.output_directory if p == prepared.module_output else p
-                                            for p in runtime_module_path)
-            modular = module_runtime(compiler, classpath, resources=prepared.resource_source_roots,
-                enabled=authority.module_launch is not False,
-                runtime_name=authority.module_name, runtime_module_path=runtime_module_path)
-            module_arguments, module_path = (), ()
-            if modular.name:
-                module_arguments, module_path = module_vm_arguments((), modular, compiler,
-                    directory=prepared.jvm_plan.working_directory,
-                    outputs={prepared.module_output: compiler.output_directory})
-            plan_for_jvm = replace(prepared.jvm_plan, classpath=modular.classpath,
-                module_name=modular.name, module_path=module_path, module_arguments=module_arguments,
-                runtime_module_packages=compiler.capture_runtime_module_packages() if modular.name else {})
+            plan_for_jvm = self.runtime_plan(prepared, compiler, generation.output_directory)
             plan_for_jvm, command = runtime._project_pipeline.materialize_command(
                 plan_for_jvm, jdwp_port=request.jdwp_port,
                 attempt_directory=prepared.attempt_directory,
@@ -165,7 +204,7 @@ class JdtLaunchService:
                 generation_seal_ms=0,
                 source_snapshot_ms=0,
             )
-            entries = plan_for_jvm.module_path if modular.name else plan_for_jvm.classpath
+            entries = plan_for_jvm.module_path if plan_for_jvm.module_name else plan_for_jvm.classpath
             return replace(prepared, jvm_plan=plan_for_jvm, command=command), session, entries.index(generation.output_directory)
         except Exception as error:
             with runtime._project_state_lock:

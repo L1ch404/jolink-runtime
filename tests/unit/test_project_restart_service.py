@@ -49,8 +49,7 @@ def test_restart_request_updates_jdk_and_explicit_ports(tmp_path):
 def test_both_restart_branches_receive_the_same_overrides(running, monkeypatch, fallback):
     runtime = running.runtime
     action = parse_runtime_action({"action":"restart", "app_args":["B"], "vm_args":["-Dvalue=B"]})
-    monkeypatch.setattr(project_restart.JdtLaunchService, "configuration_rejection",
-                        staticmethod(lambda _: RuntimeResult(ok=False) if fallback else None))
+    monkeypatch.setattr(running.session, "refresh_compile_ready", lambda: not fallback)
     normal = Mock(return_value=RuntimeResult(ok=True))
     reprepare = Mock(return_value=RuntimeResult(ok=True))
     monkeypatch.setattr(runtime._jdt_reload_service, "start", normal)
@@ -119,6 +118,31 @@ def finish(running, **args):
         assert time.monotonic() < deadline
         time.sleep(.005)
     return wait.result()
+
+
+def test_replaced_session_restart_remains_observable_only_for_its_launch(tmp_path):
+    import logging
+    from jolink_runtime.launch.jdt_reload_service import JdtReloadService
+    session=JavaProjectSession(root=tmp_path/"session",build_world_fingerprint="world")
+    attempt=session.begin_reload("",source_files=(),background=True)
+    attempt.operation="restart"
+    attempt.result_data={"attempt_id":"next-launch"}
+    session.request_reload_cancel("PROJECT_SESSION_CLOSED")
+    service=JdtReloadService(logging.getLogger(__name__))
+    service._restart_attempt=(session,attempt)
+    other={"attempt_id":"unrelated-launch"}
+    assert service.observe_restart(dict(other))==other
+    observed=service.observe_restart({"attempt_id":"next-launch","cancel_requested":False})
+    assert observed["active_operation"]["reload_id"]==attempt.attempt_id
+    assert observed["active_operation"]["cancel_requested"] is False
+    current={"attempt_id":"next-launch","active_operation":{"cancel_requested":True}}
+    assert service.observe_restart(current)["active_operation"]["cancel_requested"] is True
+    session.record_reload_result(attempt,{"ok":True,"attempt_id":"next-launch"})
+    session.finish_reload(applied=True,source_fingerprint_after="")
+    completed=service.observe_restart({"attempt_id":"next-launch"})
+    assert completed["last_reload"]["reload_id"]==attempt.attempt_id
+    assert completed["last_reload"]["stage"]=="succeeded"
+    assert "compile_ready" not in completed  # Never substitute the replaced compiler's state.
 
 
 def test_restart_defaults_to_hotswap_and_scans_whole_workspace(running):

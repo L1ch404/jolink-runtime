@@ -272,13 +272,10 @@ def runtime_options(execution, project):
             name == "runOrder" and order in {"alphabetical", "reversealphabetical"}
         )
     )
-    additional = tuple(
-        (project.module_root / (node.text or "").strip()).resolve()
-        for node in config.findall(
-            "additionalClasspathElements/additionalClasspathElement"
-        )
-        if node.text
-    )
+    elements = config.find("additionalClasspathElements")
+    paths = ([node.text or "" for node in elements] if elements is not None and len(elements)
+             else (elements.text or "").split(",") if elements is not None else [])
+    additional = tuple((project.module_root / value.strip()).resolve() for value in paths if value.strip())
     java = _text(config, "jvm")
     return {
         "java_executable": (project.module_root / java).resolve()
