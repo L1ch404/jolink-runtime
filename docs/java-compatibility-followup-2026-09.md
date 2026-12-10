@@ -9,6 +9,47 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 11 日：Javadoc 阻塞及同类附件误选路
+
+固定版本：highdsa `ec97827d95fcd118535050a5e96efb6735d11499`、cicada
+`b5a99af98ad85d0f9af715e997a46c7bfc1de9a9`。在 `5da6a9e` 复现报告中的 NPE；相关代码
+与报告使用的 `b104e1e` 相同。问题发生在 Maven Probe 阶段，不是 JRE/JDT 编译失败。
+
+根因与本轮处理：
+
+- 参数表达式存在但求值为 `null` 时漏读默认值，导致 Javadoc、Source 附件被当作
+  主产物处理，既可能失败，也可能让本可走 JDT 的项目转入原生。现使用共享求值函数，
+  同时覆盖生成器输入、资源输出、编译选项和映射参数，不只修改 classifier 一处。
+- Javadoc 2.9.1 的文档 classifier 是插件内部常量，补默认值还不够。旧版文档附件
+  通过现有 m2e 执行映射处理，保留显式 execute 覆盖；不是修改用户 POM 或升级其插件。
+- 直接执行必要 Mojo 时，项目的 `dependencyArtifacts` 未初始化。现复用 Maven 的
+  直接依赖工厂与依赖图转换，填充直接／解析后两套依赖视图、文件和依赖路径；
+  Reactor 产物重绑定也同步两者。不是设置空集合或只修 Javadoc 插件。
+
+真实 MCP 原项目验证（不加诊断时的 classifier 属性／忽略映射）：
+
+- highdsa：JDT 编译 101 个源码，原有 EncryptTest 5/5。
+- cicada：JDT 编译 46 个源码，原有 ClassScannerTest 1/1。
+- 所选模块是库，无安全的原生 main；另在隔离检出中临时加入仅监听 loopback 的 HTTP
+  入口及断言，调用原库的加密／类扫描 API。两项目均完成 Fast Test → 启动 → 方法体编辑
+  → Fast Test（应用仍是旧行为）→ HotSwap → 强制 restart → 重开无改动复用。
+  临时入口和断言随后移除，原源码及 POM 保持原样；不将其算作完整业务系统启动。
+
+最小回归覆盖 Javadoc 2.9.1/2.10.4/3.3.0、Source 2.2.1/3.3.1，main/test 附件、
+显式 execute 覆盖、未知坐标的辅助附件、自定义生成器的默认输入与输入变化，以及
+真实主包资源处理。必要的 Shade／插件依赖产物／资源打包也保留交叉回归。
+Maven 3.3.9 与 3.9.11 均验证；Worker 仍用默认 Temurin JRE。
+
+收尾结果：1,638 项普通回归通过；58 个不同的真实 MCP 用例通过，另有 1 个原有
+ordered-overwrite XFAIL。打包后的默认值求值 Java 用例通过，覆盖未设置、表达式返回
+null、显式值、空字符串、false、0、File 默认值及异常传播；Maven 3.3.9 下另外跑了
+9 项组合验证（含该 Java 用例），均通过。wheel/sdist 构建及独立安装 wheel 后的真实
+MCP 冒烟通过。测试平台为 macOS ARM64，不据此宣称 Windows/Linux 已复测。
+
+边界：本轮不能推断原报告 34 项原生路由全部应转入 JDT，也没有加入逐 goal 调度或
+完整服务依赖编排。已有“ordered-overwrite 相同内容仍重写资源时间戳”的 XFAIL 保留，
+未将其算作本次修复。流程见[源码准备](maven-source-preparation.zh-CN.md)。
+
 ## 12 月 10 日：Maven 测试参数绑定、准备刷新与活 Worker 复用
 
 在 joLink `b104e1e`、MyBatis 3.5.19 `ee0d4f4831ffdd311b0183c202f4ad6492a3f404`

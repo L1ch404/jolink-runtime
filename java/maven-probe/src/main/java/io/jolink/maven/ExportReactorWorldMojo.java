@@ -26,6 +26,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
     @Parameter(property="jolink.probe.testClasses") private String testClasses;
     @Parameter(property="jolink.probe.sourceFiles") private String sourceFiles;
     @Component private ProjectDependenciesResolver resolver;
+    @Component private org.apache.maven.artifact.factory.ArtifactFactory artifactFactory;
     @Component private RepositorySystem repositories;
     @Component private org.eclipse.aether.RepositorySystem artifactResolver;
     @Component private org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator executionPlans;
@@ -101,16 +102,17 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 if (!visited.add(p.getId()+":"+tests)) continue;
                 Set<MavenProject> upstream = required.computeIfAbsent(p, key -> new LinkedHashSet<>());
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, repositorySession);
-                request.setResolutionFilter((node, parents) -> node.getDependency() == null
-                        || tests || !"test".equals(node.getDependency().getScope()));
+                org.eclipse.aether.graph.DependencyFilter filter = (node, parents) -> node.getDependency() == null
+                        || tests || !"test".equals(node.getDependency().getScope());
+                request.setResolutionFilter(filter);
                 DependencyResolutionResult resolved = resolver.resolve(request);
                 Set<org.apache.maven.artifact.Artifact> artifacts = new LinkedHashSet<>();
+                if (resolved.getDependencyGraph() != null)
+                    RepositoryUtils.toArtifacts(artifacts, resolved.getDependencyGraph().getChildren(),
+                            Collections.singletonList(p.getArtifact().getId()), filter);
                 for (Dependency dependency : resolved.getDependencies()) {
                     if (!tests && "test".equals(dependency.getScope())) continue;
                     Artifact a = dependency.getArtifact();
-                    org.apache.maven.artifact.Artifact legacy = RepositoryUtils.toArtifact(a);
-                    legacy.setScope(dependency.getScope());
-                    artifacts.add(legacy);
                     MavenProject local = projects.get(a.getGroupId()+":"+a.getArtifactId()+":"+a.getVersion());
                     if (local != null && (a.getClassifier().isEmpty() || "tests".equals(a.getClassifier())) && !"pom".equals(local.getPackaging())) {
                         if ("tests".equals(a.getClassifier())) testsRequired.add(local.getId());
@@ -119,7 +121,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                         if (a.getClassifier().isEmpty() && production.transformed(local)) packaged.add(local);
                     }
                 }
-                p.setArtifacts(artifacts);
+                ProjectDependencyContext.populate(p, artifacts, artifactFactory);
                 if (tests) for (String name : Arrays.asList("maven-surefire-plugin", "maven-failsafe-plugin")) {
                     String kind = name.equals("maven-surefire-plugin") ? "surefire" : "failsafe";
                     if (selectedPlugins == null || !Arrays.asList(selectedPlugins.split(",")).contains(kind)) continue;

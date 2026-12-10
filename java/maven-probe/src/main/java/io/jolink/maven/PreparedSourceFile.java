@@ -25,9 +25,7 @@ final class PreparedSourceFile {
             return;
         }
         PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, mojo);
-        String raw = output == null ? null : output.getValue() != null
-                ? output.getValue() : output.getAttribute("default-value");
-        Object resolved = raw == null ? null : evaluator.evaluate(raw);
+        Object resolved = MojoParameters.value(output, evaluator);
         if (resolved == null) { plugins.executeMojo(session, mojo); return; }
         Path file = evaluator.alignToBaseDirectory(new File(resolved.toString())).toPath().toAbsolutePath().normalize();
         run(session, project, mojo, plugins, original, file, overrides);

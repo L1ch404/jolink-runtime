@@ -125,10 +125,8 @@ final class NativeCompilation {
 
     private static Path compilerOutput(MavenSession session, MavenProject project, MojoExecution e) throws Exception {
         Xpp3Dom parameter = e.getConfiguration().getChild("outputDirectory");
-        String raw = parameter == null ? null : parameter.getValue() != null
-                ? parameter.getValue() : parameter.getAttribute("default-value");
         PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, e);
-        Object value = raw == null ? null : evaluator.evaluate(raw);
+        Object value = MojoParameters.value(parameter, evaluator);
         File directory = value == null ? new File("compile".equals(e.getGoal())
                 ? project.getBuild().getOutputDirectory() : project.getBuild().getTestOutputDirectory())
                 : evaluator.alignToBaseDirectory(new File(value.toString()));

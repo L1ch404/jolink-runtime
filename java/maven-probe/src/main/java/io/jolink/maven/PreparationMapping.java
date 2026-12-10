@@ -92,9 +92,7 @@ final class PreparationMapping {
             boolean matches = true;
             if (parameters != null) for (Xpp3Dom parameter : parameters.getChildren()) {
                 Xpp3Dom actual = child(execution.getConfiguration(), parameter.getName());
-                String value = actual == null ? null : actual.getValue();
-                if (value == null && actual != null) value = actual.getAttribute("default-value");
-                Object resolved = value == null ? null : evaluator.evaluate(value);
+                Object resolved = MojoParameters.value(actual, evaluator);
                 if (!Objects.equals(parameter.getValue(), resolved == null ? null : resolved.toString())) matches = false;
             }
             if (!matches) continue;

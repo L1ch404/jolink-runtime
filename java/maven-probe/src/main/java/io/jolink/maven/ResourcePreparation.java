@@ -47,10 +47,8 @@ final class ResourcePreparation implements AutoCloseable {
         Xpp3Dom original = execution.getConfiguration();
         Xpp3Dom configured = new Xpp3Dom(original);
         Xpp3Dom output = configured.getChild("outputDirectory");
-        String expression = output.getValue();
-        if (expression == null) expression = output.getAttribute("default-value");
         PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
-        Object resolved = evaluator.evaluate(expression);
+        Object resolved = MojoParameters.value(output, evaluator);
         Path destination = evaluator.alignToBaseDirectory(resolved instanceof File ? (File) resolved
             : new File(String.valueOf(resolved))).getCanonicalFile().toPath();
         Path owner = destination;
@@ -128,9 +126,7 @@ final class ResourcePreparation implements AutoCloseable {
     }
 
     private static Object value(Xpp3Dom node, PluginParameterExpressionEvaluator evaluator) throws Exception {
-        if (node == null) return null;
-        String value = node.getValue() == null ? node.getAttribute("default-value") : node.getValue();
-        return value == null ? null : evaluator.evaluate(value);
+        return MojoParameters.value(node, evaluator);
     }
 
     private static List<String> patterns(Xpp3Dom node, PluginParameterExpressionEvaluator evaluator) throws Exception {

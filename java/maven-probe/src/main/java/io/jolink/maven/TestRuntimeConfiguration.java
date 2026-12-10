@@ -217,8 +217,7 @@ final class TestRuntimeConfiguration {
         org.codehaus.plexus.configuration.PlexusConfiguration parameter = descriptor.getMojoConfiguration().getChild("useModulePath", false);
         Xpp3Dom explicit = config.getChild("useModulePath");
         Object resolved = explicit == null ? null : evaluator.evaluate(explicit.getValue());
-        if (resolved == null && parameter.getValue() != null) resolved = evaluator.evaluate(parameter.getValue());
-        if (resolved == null) resolved = evaluator.evaluate(parameter.getAttribute("default-value"));
+        if (resolved == null) resolved = MojoParameters.value(parameter, evaluator);
         return resolved != null && Boolean.parseBoolean(resolved.toString().trim());
     }
 

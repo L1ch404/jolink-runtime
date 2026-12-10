@@ -90,12 +90,9 @@ final class CompilerExecutions {
                 Xpp3Dom node = execution.getConfiguration().getChild(parameter);
                 File generated = null;
                 if (node != null) {
-                    String expression = node.getValue() == null ? node.getAttribute("default-value") : node.getValue();
-                    if (expression != null) {
-                        Object value = evaluator.evaluate(expression);
-                        if (value != null) generated = evaluator.alignToBaseDirectory(
-                            value instanceof File ? (File) value : new File(value.toString())).getCanonicalFile();
-                    }
+                    Object value = MojoParameters.value(node, evaluator);
+                    if (value != null) generated = evaluator.alignToBaseDirectory(
+                        value instanceof File ? (File) value : new File(value.toString())).getCanonicalFile();
                 }
                 Scope scope = "compile".equals(goal) ? result.main : result.test;
                 String expected = "compile".equals(goal) ? project.getBuild().getOutputDirectory() : project.getBuild().getTestOutputDirectory();
@@ -152,8 +149,7 @@ final class CompilerExecutions {
                                   String name, String fallback) throws Exception {
         Xpp3Dom node = execution.getConfiguration().getChild(name);
         if (node == null) return fallback;
-        String expression = node.getValue() == null ? node.getAttribute("default-value") : node.getValue();
-        Object value = expression == null ? null : evaluator.evaluate(expression);
+        Object value = MojoParameters.value(node, evaluator);
         return value == null ? fallback : value.toString();
     }
 

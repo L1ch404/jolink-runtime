@@ -115,8 +115,7 @@ final class SourcePreparation {
                     // resource inputs and the individual outputs we produced.
                     Xpp3Dom output = execution.getConfiguration().getChild("outputDirectory");
                     Set<String> destinations = new LinkedHashSet<>();
-                    String value = output.getValue() == null ? output.getAttribute("default-value") : output.getValue();
-                    collectPath(value, true, new PluginParameterExpressionEvaluator(session, execution), project, destinations);
+                    collectValue(MojoParameters.value(output, evaluator), true, evaluator, project, destinations, false);
                     paths.removeAll(destinations);
                 }
                 Set<String> addedRoots = sourceRoots(project);
@@ -212,9 +211,7 @@ final class SourcePreparation {
                     collectPath(child.getAttribute(attribute), false, evaluator, project, paths, post);
             }
             if (child.getChildCount() > 0) { collectPaths(child, evaluator, project, paths, false, post); continue; }
-            String value = child.getValue();
-            if (value == null) value = child.getAttribute("default-value");
-            collectPath(value, "java.io.File".equals(child.getAttribute("implementation")), evaluator, project, paths, post);
+            collectValue(MojoParameters.value(child, evaluator), "java.io.File".equals(child.getAttribute("implementation")), evaluator, project, paths, post);
         }
     }
 
@@ -225,7 +222,11 @@ final class SourcePreparation {
     private static void collectPath(String value, boolean fileParameter, PluginParameterExpressionEvaluator evaluator,
             MavenProject project, Set<String> paths, boolean post) throws Exception {
         if (value == null) return;
-        Object evaluated = evaluator.evaluate(value);
+        collectValue(evaluator.evaluate(value), fileParameter, evaluator, project, paths, post);
+    }
+
+    private static void collectValue(Object evaluated, boolean fileParameter, PluginParameterExpressionEvaluator evaluator,
+            MavenProject project, Set<String> paths, boolean post) throws Exception {
         if (evaluated instanceof Collection<?>) {
             for (Object item : (Collection<?>) evaluated) {
                 if (item instanceof org.apache.maven.model.Resource) {

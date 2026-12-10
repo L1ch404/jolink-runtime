@@ -40,8 +40,7 @@ final class ReactorArtifacts {
                 plans.setupMojoExecution(session, project, e);
                 org.codehaus.plexus.util.xml.Xpp3Dom classifier = e.getConfiguration().getChild("classifier");
                 if (classifier != null) {
-                    String raw = classifier.getValue() != null ? classifier.getValue() : classifier.getAttribute("default-value");
-                    Object value = raw == null ? null : new PluginParameterExpressionEvaluator(session, e).evaluate(raw);
+                    Object value = MojoParameters.value(classifier, new PluginParameterExpressionEvaluator(session, e));
                     // The selected dependency is the main artifact, not optional
                     // source/javadoc/classified attachments of the same project.
                     if (value != null && !value.toString().isEmpty()) continue;
@@ -67,10 +66,16 @@ final class ReactorArtifacts {
     }
 
     static void bind(MavenProject project, Map<String,MavenProject> reactor, Set<MavenProject> packaged) {
-        for (org.apache.maven.artifact.Artifact artifact : project.getArtifacts()) {
-            MavenProject producer = reactor.get(artifact.getGroupId()+":"+artifact.getArtifactId()+":"+artifact.getVersion());
-            if (producer != null && packaged.contains(producer) && !artifact.hasClassifier()) artifact.setFile(file(producer));
-        }
+        // Direct dependencies are distinct Artifact instances in Maven. Keep
+        // their files aligned with the same produced reactor JARs too.
+        for (org.apache.maven.artifact.Artifact artifact : project.getArtifacts()) bind(artifact, reactor, packaged);
+        if (project.getDependencyArtifacts() != null)
+            for (org.apache.maven.artifact.Artifact artifact : project.getDependencyArtifacts()) bind(artifact, reactor, packaged);
+    }
+
+    private static void bind(org.apache.maven.artifact.Artifact artifact, Map<String,MavenProject> reactor, Set<MavenProject> packaged) {
+        MavenProject producer = reactor.get(artifact.getGroupId()+":"+artifact.getArtifactId()+":"+artifact.getVersion());
+        if (producer != null && packaged.contains(producer) && !artifact.hasClassifier()) artifact.setFile(file(producer));
     }
 
     void execute(MavenProject project, Log log) throws Exception {
