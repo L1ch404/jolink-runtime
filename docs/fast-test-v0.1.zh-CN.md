@@ -155,8 +155,15 @@ JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；
 2026-12-10：Maven Probe 从当前 Surefire/Failsafe 版本的参数描述读取项目／用户属性绑定。
 因此只在 POM properties 中声明 `argLine`、`groups/excludedGroups` 或其他已有运行参数，
 也会进入实际 Runner；不再要求另写一份插件 configuration。显式插件／execution 配置
-仍按 Maven 合并顺序生效。该配置不传给应用 JVM，不为 Mockito、Byte Buddy 或项目名称加特例。
+仍按 Maven 合并顺序生效。该配置不传给应用 JVM。
 准备输入刷新后若编译配置不变，复用当前 Worker；详情见[准备与复用](maven-source-preparation.zh-CN.md)。
+
+Maven 和 Gradle 的测试 Runner 共用 Mockito 预加载逻辑，避免在禁止动态挂载的环境中
+等待或初始化失败。启动每组测试前，优先沿用 JVM 参数或环境变量中已配置的 Mockito /
+Byte Buddy Agent。否则从该组测试 classpath 中选择带有 Mockito 启动入口的
+`mockito-core-*.jar`；早期 Mockito 5 没有该入口时，使用项目已解析的
+`byte-buddy-agent-*.jar`。没有匹配的 Agent 时保持原行为，不额外下载或修改项目配置。
+自动添加的 `-javaagent` 只用于这组测试，不影响应用启动、restart 或 JDT Worker。
 
 Maven层的parallel/threadCount/fork/retry等不再阻断显式测试。每个配置组使用一个临时
 Runner，未复现的策略返回`not_applied_test_settings`；这不代表并发/重试行为已经验证。

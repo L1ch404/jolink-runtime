@@ -1,10 +1,12 @@
 from pathlib import Path
 from types import SimpleNamespace
+import zipfile
 
 import pytest
 
 from jolink_runtime.launch.fast_test import FastTestError, FastTestResult
 from jolink_runtime.launch.test_execution import (
+    _mockito_agent,
     execution_groups,
     run_test_executions,
     runtime_options,
@@ -16,6 +18,46 @@ def test_jvm_tokens_keep_windows_paths_and_quoted_values():
     assert split_jvm_arguments(
         r'-Xss256k -Dpath=C:\work\fixture -Dlabel="中文 value" -Dempty=""'
     ) == ("-Xss256k", r"-Dpath=C:\work\fixture", "-Dlabel=中文 value", "-Dempty=")
+
+
+def _agent_jar(path, premain=None, version="5.8.0"):
+    headers = ["Manifest-Version: 1.0", "Bundle-Version: " + version]
+    with zipfile.ZipFile(path, "w") as jar:
+        if premain:
+            headers.append("Premain-Class: " + premain)
+            jar.writestr(premain.replace(".", "/") + ".class", b"")
+        jar.writestr("META-INF/MANIFEST.MF", "\r\n".join(headers) + "\r\n\r\n")
+    return path
+
+
+def test_mockito_preload_uses_only_supported_project_agents(tmp_path):
+    def agent(*paths):
+        return _mockito_agent(paths, (), {}, tmp_path)
+
+    buddy = _agent_jar(tmp_path / "byte-buddy-agent-1.jar", "net.bytebuddy.agent.Installer")
+    early = _agent_jar(tmp_path / "mockito-core-5.8.jar")
+    current = _agent_jar(tmp_path / "mockito-core-5.17.jar", "org.mockito.internal.PremainAttach", "5.17.0")
+    assert agent(buddy, current) == current
+    assert agent(early, buddy) == buddy
+    assert agent(early) is None
+    assert agent(buddy) is None
+    assert agent(_agent_jar(tmp_path / "mockito-core-4.jar", version="4.11.0"), buddy) is None
+    assert agent(_agent_jar(tmp_path / "mockito-core-other.jar", "other.Agent"), buddy) is None
+    assert agent(early, _agent_jar(tmp_path / "byte-buddy-agent-other.jar", "other.Agent")) is None
+    current.write_bytes(b"not a jar")
+    assert agent(current, buddy) is None
+
+
+@pytest.mark.parametrize("key", [None, "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"])
+@pytest.mark.parametrize("premain", ["org.mockito.internal.PremainAttach", "net.bytebuddy.agent.Installer"])
+def test_explicit_test_agent_takes_precedence_even_when_renamed(tmp_path, key, premain):
+    core = _agent_jar(tmp_path / "mockito-core-5.17.jar", "org.mockito.internal.PremainAttach", "5.17.0")
+    selected = _agent_jar(tmp_path / "custom agent.jar", premain)
+    flag = f"-javaagent:{selected.name}=options"
+    args, env = ((), {key: f'"{flag}"'}) if key else ((flag,), {})
+    assert _mockito_agent([core], args, env, tmp_path) is None
+    other = _agent_jar(tmp_path / "other.jar", "other.Coverage")
+    assert _mockito_agent([core], [f"-javaagent:{other}"], {}, tmp_path) == core
 
 
 def test_file_properties_override_legacy_properties(project):

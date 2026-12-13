@@ -5,6 +5,7 @@ import os
 import shlex
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
@@ -113,6 +114,52 @@ def split_jvm_arguments(value):
     parser.commenters = ""
     parser.escape = ""
     return tuple(parser)
+
+
+_MOCKITO_PREMAIN = "org.mockito.internal.PremainAttach"
+_BYTE_BUDDY_PREMAIN = "net.bytebuddy.agent.Installer"
+
+
+def _agent_manifest(path: Path) -> dict[str, str]:
+    try:
+        with zipfile.ZipFile(path) as jar:
+            text = jar.read("META-INF/MANIFEST.MF").decode("utf-8").replace("\r\n", "\n")
+            main = text.partition("\n\n")[0].replace("\n ", "")
+            headers = {}
+            for line in main.splitlines():
+                name, _, value = line.partition(":")
+                headers[name.lower()] = value.strip()
+            if premain := headers.get("premain-class"):
+                jar.getinfo(premain.replace(".", "/") + ".class")
+            return headers
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return {}
+
+
+def _mockito_agent(classpath, arguments, environment, directory) -> Path | None:
+    """Use the project's own inline mock maker without a dynamic attach per test JVM."""
+    core = next((p for p in classpath if p.name.startswith("mockito-core-") and p.suffix == ".jar"), None)
+    if not core:
+        return None
+    configured = list(arguments)
+    for key in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"):
+        value = environment.get(key, os.environ.get(key))
+        if value and "-javaagent:" in value:
+            configured.extend(split_jvm_arguments(value))
+    for arg in configured:
+        if arg.startswith("-javaagent:"):
+            path = Path(directory) / arg.removeprefix("-javaagent:").partition("=")[0]
+            if _agent_manifest(path).get("premain-class") in {_MOCKITO_PREMAIN, _BYTE_BUDDY_PREMAIN}:
+                return None
+
+    manifest = _agent_manifest(core)
+    if manifest.get("premain-class") == _MOCKITO_PREMAIN:
+        return core
+    # Early Mockito 5 already defaults to inline mocking but has no premain.
+    if manifest.get("bundle-version", "").startswith("5.") and "premain-class" not in manifest:
+        return next((p for p in classpath if p.name.startswith("byte-buddy-agent-") and p.suffix == ".jar"
+                     and _agent_manifest(p).get("premain-class") == _BYTE_BUDDY_PREMAIN), None)
+    return None
 
 
 def _system_properties(config, field):
@@ -322,7 +369,6 @@ def run_test_executions(runner, project, attempt, directory):
                      *project.runtime_classpath, *extra)
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
         arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
-        options["jvm_arguments"] = arguments
         automatic = (execution or {}).get("useModulePath", getattr(project, "test_use_module_path", False))
         explicit = any(arg.partition("=")[0] in {"--module-path", "-p", "--patch-module"} for arg in arguments)
         modular = module_runtime(project.compiler, classpath, tests=True,
@@ -332,9 +378,11 @@ def run_test_executions(runner, project, attempt, directory):
                 directory=options.get("working_directory", project.test_working_directory))
             if module_path:
                 arguments = (*arguments, "--module-path", os.pathsep.join(map(str, module_path)))
-            options["jvm_arguments"] = arguments
             options["module_path"] = module_path
             classpath = tuple(path for path in modular.classpath if path not in module_path)
+        agent = _mockito_agent(classpath, arguments, options.get("environment", project.runner_environment),
+                               options.get("working_directory", project.test_working_directory))
+        options["jvm_arguments"] = (*arguments, f"-javaagent:{agent}") if agent else arguments
         result = runner.run(
             **{
                 "java_executable": project.test_java_executable,
