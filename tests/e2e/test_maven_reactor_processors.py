@@ -1,4 +1,5 @@
 """Reactor-only APT dependencies work without prebuilt/installed producer JARs."""
+import json
 import os
 from pathlib import Path
 import socket
@@ -74,9 +75,10 @@ public class Generator extends AbstractProcessor {
     processor = write(root / "processor/src/main/java/custom/Generator.java", processor_source)
     main_source = """package example; public class App {
  public static int value(){return generated.Value.get();}
+ public static int reply(){return value();}
  public static void main(String[] args) throws Exception {
   try(java.net.ServerSocket s=new java.net.ServerSocket(Integer.parseInt(args[0]))) {
-   for(;;) try(java.net.Socket c=s.accept()){c.getOutputStream().write(String.valueOf(value()).getBytes("UTF-8"));}
+   for(;;) try(java.net.Socket c=s.accept()){c.getOutputStream().write(String.valueOf(reply()).getBytes("UTF-8"));}
   }
  }
 }"""
@@ -87,7 +89,7 @@ public class Generator extends AbstractProcessor {
    try {Class.forName(name); throw new AssertionError("test processor leaked: "+name);}
    catch(ClassNotFoundException expected) {}
   return 99;""")
-    write(root / "app/src/main/java/example/App.java", main_source)
+    app = write(root / "app/src/main/java/example/App.java", main_source)
     expected = write(root / "app/expected.txt", "11")
     test_source = """package example; public class GeneratedTest {
  @org.junit.Test public void generated() throws Exception {
@@ -102,6 +104,18 @@ public class Generator extends AbstractProcessor {
     if test_only:
         test_source = test_source.replace("App.value()", "generated.Value.get()").replace("App.class.getResourceAsStream", "GeneratedTest.class.getResourceAsStream")
     write(root / "app/src/test/java/example/GeneratedTest.java", test_source)
+
+    def processor_jars():
+        path = next((tmp_path / "cache/jolink-runtime/fast-test").glob("*/build-world.json"))
+        module, = json.loads(path.read_text())["world"]["modules"]
+        assert module["processor_entries"] == ([] if test_only else module["test_compiler"]["processor_entries"])
+        jars = [Path(p) for p in module["test_compiler"]["processor_entries"]]
+        assert [p.name for p in jars] == ["processor-1.jar", "helper-1.jar", "core-1.jar"]
+        assert all(p.is_file() and p.is_relative_to(tmp_path / "cache") for p in jars)
+        return jars
+
+    def outputs():
+        return {path: path.stat().st_mtime_ns for path in root.glob("*/target/*.jar")}
     args = {"project_path": str(root / "app"), "java_home": env["JAVA_HOME"], "build_java_home": env["JAVA_HOME"]}
     settings = os.environ.get("JOLINK_TEST_MAVEN_SETTINGS")
     if settings:
@@ -127,19 +141,42 @@ public class Generator extends AbstractProcessor {
                         launched = await call_workflow(session, "java_application", dict(args, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)], timeout=0), tmp_path / "calls.jsonl")
                         assert launched.get("startup_state") == "ready" and live() == ("99" if test_only else expected.read_text()), launched
+                        assert launched["fast_update"]["strategy"] == "jdt_incremental"
                         if test_only and not reopen:
                             assert not (root / "processor/target/classes/custom/Generator.class").exists()
                     try:
                         if launch_first:
                             await launch()
+                        initial_outputs = outputs()
                         result = await test()
-                        assert result.get("passed") and result.get("compile_backend") == "maven_native", result
+                        assert result.get("passed") and not result.get("compile_backend"), result
+                        jars = processor_jars()
+                        if launch_first and not test_only:
+                            assert initial_outputs == outputs()
                         if reopen:
                             assert result["compiled_source_count"] == 0, result
                         assert (await test())["compiled_source_count"] == 0
                         if not launch_first:
+                            initial_outputs = outputs()
                             await launch()
+                            assert initial_outputs == outputs()
+                        launch_plan = next((tmp_path / "cache/jolink-runtime/project-launch").glob("*/build-world.json"))
+                        entries = json.loads(launch_plan.read_text())["jdt_plan"]["processor_entries"]
+                        assert entries == ([] if test_only else list(map(str, jars)))
                         if not reopen:
+                            before_edit = outputs()
+                            # Ordinary edits must not invoke Maven, nor replace the running code through tests.
+                            # The accept loop stays on its original frame after HotSwap;
+                            # enter a fresh method for each request.
+                            changed = main_source.replace("return value();", "return value()+30;")
+                            for body, current in ((changed, "129" if test_only else "41"), (main_source, "99" if test_only else "11")):
+                                write(app, body)
+                                edited = await test()
+                                assert edited["compiled_source_count"] == 1 and "bootstrap_ms" not in edited, edited
+                                assert live() != current
+                                hot = await call_workflow(session, "java_application", {"action":"restart","timeout":30})
+                                assert hot.get("apply_method") == "hotswap" and live() == current, hot
+                            assert before_edit == outputs()
                             # No consumer source changes: processor implementation, helper and resources are inputs.
                             for path, old, new, answer in ((processor, "auxiliary.Helper.value()", "auxiliary.Helper.value()+1", "12"),
                                     (helper, "return 10+", "return 20+", "22"), (resource, "1", "2", "23")):
@@ -147,12 +184,19 @@ public class Generator extends AbstractProcessor {
                                 write(expected, answer)
                                 result = await test()
                                 assert result.get("passed"), result
+                                newer = processor_jars()
+                                assert newer[0] != jars[0] and newer[2] == jars[2]
+                                assert (newer[1] == jars[1]) == (path == processor)
+                                jars = newer
+                                before_restart = outputs()
                                 restarted = await call_workflow(session, "java_application", {"action":"restart", "hotswap":False,"timeout":0}, tmp_path / "calls.jsonl")
                                 assert restarted.get("startup_state") == "ready" and live() == ("99" if test_only else answer), restarted
+                                assert before_restart == outputs()
                             valid = processor.read_text()
                             write(processor, valid + "\ninvalid Java\n")
                             failed = await test()
                             assert failed.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", failed
+                            assert ":processor:" in failed["module"] and failed["diagnostics"]
                             rejected = await call_workflow(session, "java_application", {"action":"restart", "timeout":0}, tmp_path / "calls.jsonl")
                             if test_only:
                                 assert rejected.get("startup_state") == "ready" and live() == "99", rejected

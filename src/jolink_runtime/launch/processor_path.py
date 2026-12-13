@@ -7,8 +7,8 @@ from .maven import MavenBuildSystemAdapter
 
 
 def processor_path(processing: dict, *, local_outputs=()) -> tuple[Path, ...]:
-    # Reactor outputs are build products, not missing external dependencies.
-    # Their owning modules are compiled by the shared native Maven backend.
+    # Only outstanding reactor outputs may be absent. Prepared processor JARs
+    # are already materialized and behave like other resolved dependencies.
     local = {Path(value).resolve(strict=False) for value in local_outputs}
     return tuple(
         Path(str(value)).resolve(strict=Path(str(value)).resolve(strict=False) not in local)

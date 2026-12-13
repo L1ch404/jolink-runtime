@@ -65,13 +65,23 @@ class PreparedMavenProbe:
         from .jdt_workspace_store import jolink_cache_root
         return f"-Djolink.probe.artifactCache={jolink_cache_root() / 'maven-artifacts' / self.version}"
 
-    def check_source_rewrite(self, *, tests: bool) -> None:
+    def check_failure(self, *, tests: bool, log: Path) -> None:
         marker = self.output_directory / "source-rewrite.txt"
         if marker.is_file():
             raise MavenProbeError(
                 "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED" if tests else "MAVEN_COMPILER_ARGUMENT_UNSUPPORTED",
                 marker.read_text(encoding="utf-8"),
                 context={"source_rewrite": "Error Prone IN_PLACE"},
+            )
+        marker = self.output_directory / "upstream-compile-error.txt"
+        if marker.is_file():
+            from .build_log import redacted_build_log_tail
+            producer = marker.read_text(encoding="utf-8")
+            raise MavenProbeError(
+                "MAVEN_NATIVE_COMPILE_FAILED",
+                f"Maven could not compile upstream module {producer}.",
+                context={"compile_backend": "maven_native", "module": producer,
+                         "diagnostics": [{"message": "\n".join(redacted_build_log_tail(log))}]},
             )
 
 

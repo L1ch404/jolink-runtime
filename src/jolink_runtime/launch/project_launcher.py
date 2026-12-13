@@ -433,7 +433,7 @@ class ProjectLaunchPipeline:
                 cwd=workspace.build_root, environment=self._java.maven_environment(build_jdk),
                 timeout_seconds=900, output_capture=log, operation_name="maven_module_probe"))
             if not result.succeeded:
-                prepared.check_source_rewrite(tests=False)
+                prepared.check_failure(tests=False, log=log)
                 raise LaunchPipelineFailure("MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.",
                     retryable=True, suggested_next_step="Inspect build.log_tail.")
             modules = load_module_worlds(prepared.output_directory, module.directory, build_jdk, tests=False)

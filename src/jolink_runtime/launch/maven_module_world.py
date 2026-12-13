@@ -66,7 +66,10 @@ def load_module_worlds(
     ]
     local_outputs = {str(Path(s["outputDirectory"])) for s in snapshots}
     local_outputs.update(str(Path(s["testOutputDirectory"])) for s in snapshots)
-    local_outputs.update(s["producedArtifact"] for s in snapshots if s.get("producedArtifact"))
+    # Shared JARs already exist before JDT starts. Only unbuilt reactor outputs
+    # require a native compiler to supply the processor loading path.
+    local_outputs.update(s["producedArtifact"] for s in snapshots
+                         if s.get("producedArtifact") and not s.get("sharedArtifact"))
     modules = []
     for snapshot in snapshots:
         project = snapshot["project"]

@@ -23,7 +23,8 @@ final class ReactorArtifactCache {
     private final Set<String> inputs = new LinkedHashSet<>();
 
     ReactorArtifactCache(MavenProject project, ConfigurationSnapshot configuration, Path root,
-                         CompilerExecutions.Scope compiler, List<MojoExecution> stages)
+                         CompilerExecutions.Scope compiler, List<MojoExecution> stages,
+                         Set<MavenProject> processors)
             throws Exception {
         this.project = project;
         this.root = root;
@@ -48,6 +49,9 @@ final class ReactorArtifactCache {
         }
         for (String source : project.getCompileSourceRoots()) tree(Paths.get(source), true);
         for (String resources : paths(ResourcePreparation.MAIN)) tree(Paths.get(resources), false);
+        // A producer may itself use a processor absent from its ordinary classpath.
+        // The prepared JAR path includes that processor's entire input revision.
+        for (MavenProject processor : processors) add(ReactorArtifacts.file(processor).getCanonicalPath());
         for (org.apache.maven.artifact.Artifact dep : project.getArtifacts()) {
             if ("test".equals(dep.getScope()) || dep.getFile() == null) continue;
             File file = dep.getFile().getCanonicalFile();

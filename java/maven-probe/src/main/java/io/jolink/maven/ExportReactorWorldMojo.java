@@ -100,6 +100,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             Set<String> testsRequired = new HashSet<>();
             Map<MavenProject, Set<MavenProject>> required = new LinkedHashMap<>();
             Map<MavenProject, CompilerExecutions.Scope> compilersByProject = new HashMap<>();
+            Map<MavenProject, Set<MavenProject>> processorInputs = new HashMap<>();
             if ("test".equals(scope)) testsRequired.add(selected.getId());
             while (!pending.isEmpty()) {
                 MavenProject p = pending.removeFirst();
@@ -156,11 +157,15 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                         compilers, tests, projects.values(),
                         testsRequired, artifactResolver, repositorySession);
                 upstream.addAll(processors);
+                processorInputs.put(p, processors);
                 pending.addAll(processors);
             }
             // Maven's graph omits annotationProcessorPaths. Include those edges
             // while preserving its order for unrelated modules.
             Set<MavenProject> prepareCompile = new LinkedHashSet<>(packaged);
+            // Discover all processor edges against reactor outputs first. Only
+            // then switch the workspace reader to the packaged loading paths.
+            for (Set<MavenProject> processors : processorInputs.values()) prepareCompile.addAll(processors);
             boolean expanded;
             do { expanded = false;
                 for (MavenProject p : new ArrayList<>(prepareCompile)) expanded |= prepareCompile.addAll(required.getOrDefault(p, Collections.emptySet()));
@@ -185,7 +190,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 if (packaged.contains(p)) {
                     ReactorArtifactCache cache = share
                             ? new ReactorArtifactCache(p, configuration, new File(cacheRoot).toPath(),
-                                    compilersByProject.get(p), production.stages(p)) : null;
+                                    compilersByProject.get(p), production.stages(p), processorInputs.get(p)) : null;
                     if (cache == null || !cache.reuse(getLog())) {
                         NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog(), true);
                         production.execute(p, getLog());

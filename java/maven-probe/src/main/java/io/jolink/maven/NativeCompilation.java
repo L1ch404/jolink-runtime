@@ -101,6 +101,12 @@ final class NativeCompilation {
             }
             if (postOnly && !post.isEmpty()) throw new MojoExecutionException("Missing test post-processing goals: " + post);
         } catch (Exception ex) {
+            if (preparingArtifact) {
+                try {
+                    Files.write(directory.toPath().resolve("upstream-compile-error.txt"),
+                            project.getId().getBytes(StandardCharsets.UTF_8));
+                } catch (IOException failure) { ex.addSuppressed(failure); }
+            }
             throw new MojoExecutionException("Native compilation failed: " + ex.getMessage(), ex);
         } finally { session.setCurrentProject(previous); }
     }

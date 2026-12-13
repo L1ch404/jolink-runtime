@@ -1,0 +1,88 @@
+# joLink 兼容性跟进 · 2026 年 12 月
+
+更新：2026-12-13。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
+
+## 34 个曾走原生编译的项目
+
+本轮使用固定提交、本地独立副本、真实 stdio MCP。**本轮重跑 Maven 16 项；Gradle 18 项沿用同日 `1facbd0` 的实测。** 这 34 项原本都走原生编译，不是随机样本；以下仅指 Fast Test 选中的消费方，不代表全仓编译、全部测试或业务服务启动。
+
+| 构建系统 | JDT | 原生 | 项目选测通过 | 无改动复跑明确零编译 |
+|---|---:|---:|---:|---:|
+| Maven | 12 | 4 | 15/16 | 15/15 |
+| Gradle | 11 | 7 | 16/18 | 15/16 |
+| 合并观察 | 23 | 11 | 31/34 | 30/31 |
+
+34 项均完成编译。只有首次通过的项目才复跑；另一项是 sample-boot-jpa，实际 Java 任务为 `UP-TO-DATE`，但 joLink 仍调用了 Gradle。JDT 路径也可能先由 Maven/Gradle 生产依赖、生成源码、处理资源或执行后处理。
+
+### 本轮已验证：同 Reactor 注解处理器
+
+`Randgalt/record-builder@d9c81ac6`，构建和应用 JDK 17。Maven 解析选中范围的显式 `annotationProcessorPaths`，按依赖顺序把本地处理器及其上游交给[共享制品缓存](../java/maven-probe/src/main/java/io/jolink/maven/ReactorArtifactCache.java)。JDT 加载版本固定的处理器 JAR；不把处理器路径合并到应用 classpath。项目自己声明的普通依赖仍遵循 Maven 作用域。
+
+- 原版 `TestCollections` 5/5，冷 JDT 编译 118 个源码文件，复跑 0。另一个副本加临时测试和本地 HTTP 入口后 6/6；处理器搜索顺序为 processor JAR → JavaPoet → core JAR。未替换依赖版本。
+- 先启动或先选测，另一边初次建模时复用两个上游制品。只改下游方法，Fast Test 与 HotSwap 各编译 1 个文件，不调用 Maven。强制 restart、重开 MCP 后分别核对实际响应和复用。
+- 修改生成器产生的 `toString()`，Fast Test 先看到新内容，旧 JVM 不变，restart 后切换。只改 core 实现，再反向验证应用先更新、测试复用。处理器版本变化后，消费方可能需要 JDT FULL，不等于普通编辑也全编。
+- 上游处理器本身编译失败时，测试及 restart 返回 `MAVEN_NATIVE_COMPILE_FAILED` 和失败模块；旧服务仍可访问，修复后恢复。**另一种失败**：处理器已编过，但生成了非法 Java 时，实际观察到 `JDT_STARTUP_COMPILE_FAILED`，完整 restart 失败后旧服务已退出。不能承诺所有失败都会保留旧 JVM。
+- [处理器多模块用例](../tests/e2e/test_maven_reactor_processors.py)覆盖仅在测试生效的处理器、传递依赖、资源、生成类及错误恢复；[普通上游制品用例](../tests/e2e/test_maven_reactor_artifacts.py)覆盖 Shade、测试插件依赖和打包资源。尚未验证任意嵌套处理器链、运行时动态发现的输入或所有自定义 packaging。
+
+### 仍走原生编译的 11 项
+
+| 类别 | 项目与现状 | 下一步 |
+|---|---|---|
+| 旧目标平台（3） | perfect-ssm、ssm-demo 目标 Java 7，均 4/4；Mybatis-Spring 目标 Java 6，已编译，运行见下表 | 原生支持可用；不可简单放开 JDT 级别。需要对照语言、平台 API 和实际字节码版本。 |
+| U8 旧 Lombok / 生成代码（4） | uReplicator 1.16.16、lion 1.18.12 缺配置桥 API；charity_hub 1.18.30 调用旧 ECJ 接口；sample-boot-jpa 在 record 的 Builder 上出现编译差异 | 暂缓。保留实际 JAR 和错误证据；不按项目名适配或替换业务依赖。 |
+| 混编或额外构建行为（3） | CycloneDX 测试源码含 Groovy；FreeFair gradle-plugins 有未映射的版本源码生成，且测试含 Groovy；ArchForge 为 Java 25 预览参数和 Groovy 测试。三者原选测通过 | 先看 Java 与其他语言的真实依赖方向；仅当边界可分离时再拆编译任务。 |
+| ECJ 泛型差异（1） | Gestalt 测试 JDT 首轮失败，Gradle 35/35；此前主源码可走 JDT | 缩小失败用例，和 U2 并行对照，不假定根因相同。 |
+
+### 三个选测未通过的项目
+
+与上表有重叠。不能将环境或原项目问题算成 JDT 编译失败，也不把它们记作测试通过。
+
+| 项目 | 观察 | 后续验证 |
+|---|---|---|
+| Mybatis-Spring | 这轮仍在 Spring DataSource 初始化时连接 `localhost:3306` 被拒 | 使用获授权的隔离数据库和初始化数据，对照 Maven 与 Fast Test。 |
+| springboot-security-open-template | JDT 编译通过，启动测试上下文时没有 JDBC URL 或可用内嵌数据库 | 按项目要求提供测试环境，复跑原生和 joLink；不假定自动替换数据库。 |
+| lion | Launcher 1.6.2 配合 Platform Engine 1.5.2 缺 `EngineDiscoveryListener`。同日原生 Gradle 的 XML 也失败，`ignoreFailures=true` 让命令退出成功 | 保留依赖冲突诊断；此前独立统一版本后通过，不能算作原样成功。 |
+
+## 下一批建议
+
+1. **先查重复准备。** sample-boot-jpa、MyBatis 和 Maven 同路径资源覆盖都有实例。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
+2. **扩大抽样前补失效用例。** 本地脚本条件文件、生成器输入、可变的上游制品和多窗口同目录；对照无变更、只改辅助文件、删除、错误恢复、重开。不要为每个仓库增加专用开关。
+3. **复杂编译先做最小对照。** 混编优先找只有测试用其他语言的工程；独立 ECJ 能复现时保留最小样例。旧 Lombok 仍按此前决定暂缓。
+
+## 从 09 文档迁移：已复现、仍待处理
+
+| 编号或领域 | 问题及验收方向 |
+|---|---|
+| U2 · Guava 31.1 | 暂缓。javac 原选测 4,274 项通过，独立 ECJ 3.46 复现同样的 14 条诊断：递归/交叉上界、捕获通配符强转、方法推断、重载与条件表达式。保留[最小样例](../tests/fixtures/compiler_compatibility/)与[严格对照](../tests/e2e/test_guava_compiler_compatibility.py)，不能把预期失败算通过。 |
+| U5 · Checkstyle | 暂缓。泛型方法类型参数之后的注解归属在新版 ECJ 与原生 Eclipse Java Builder 上都出现 5 条错误。不同于已修的生成步骤和包目录映射。见 [JDT 升级记录](jdt-346-upgrade.zh-CN.md)。 |
+| U8 · Lombok | 除上表外，1.18.20 的部分 `@Builder(toBuilder=true)`、Keyist 使用的 1.18.12 也有历史不兼容证据。不代表所有注解都失败；继续报告实际版本和异常。 |
+| U6 · 准备成本 | MyBatis 的 whitespace 映射明确要求执行，Java 编辑仍会触发 Probe；Worker 可以复用。不能通过忽略必要目标提速。 |
+| 资源覆盖 | 多个 Maven goal 先写 A 再覆盖为 B，最终内容相同仍可能改变 mtime、重复 Probe。保留中间消费者的可见性，用[重叠输出用例](../tests/e2e/test_maven_resource_reuse.py)验证。 |
+| U17 · 处理器文件输入 | 单个绝对路径已跟踪。输出型 `-A` 被当输入会多编一次；相对路径、目录、路径列表、隐式读写尚未完整覆盖。验收增删、恢复、撤参和重开。 |
+| 旧 Gradle 原生缓存 | 5.2.1 上仅改参数 Provider 声明文件，原生 `compileTestJava` 可能仍为 UP-TO-DATE。需区分 joLink 没发现变化和 Gradle 自身跳过任务。 |
+| JRE Worker | 合成处理器自行调用系统 javac 时，JRE 与完整 JDK 行为不同。保留原异常，不把普通 NPE 都判为缺 JDK。未确认是常见项目问题，暂不自动回退。见 [JRE 评估](jdt-worker-jre-evaluation.zh-CN.md)。 |
+| 平台依赖 | BlindWatermark 在 ARM Mac 缺 `jniopenblas_nolapack`，原生 Gradle 和 joLink 都运行失败。旧版 Gradle 的 Probe 加载问题已解决，JNI 仍需匹配平台复测。 |
+
+### 调试、重启与待取证反馈
+
+- **求值上下文**：带类或方法类型变量 T/U 的帧仍可能无法解析，不能用擦除上界冒充原有赋值约束。还缺 `super`、内部类外部实例、部分嵌套类型简名。见[上下文对照](../tests/e2e/test_debugger_evaluate_contexts.py)和[泛型对照](../tests/e2e/test_jdt_snippet_generics.py)。
+- **JDT snippet**：私有方法的引用类型参数、无接收者的静态导入、lambda 省略 this、lambda 块内声明命名局部类、裸 null 仍有具体反例。没有结果时不再报成功，但表达式本身未修通。保留[编译器对照](../tests/e2e/test_jdt_snippet_compiler.py)。大量不同表达式生成的类随业务 ClassLoader 存活，需量化 Metaspace；执行超时不会取消目标方法。
+- **U9 后续**：已加载和未加载类已分开处理。HotSwap 不会替换正在执行的旧栈帧；要发起新请求、进入新方法验证。框架重新扫描、任意自定义加载器、命名模块增包不能一概当作普通热替换。真正失联或超过确认上限仍可能返回 `HOT_SWAP_OUTCOME_UNKNOWN`。
+- **待取证**：曾有未配置 readiness 的 restart 后，本机接口仍返回旧内容。提示已修，缺失当时 PID、端口归属和产物证据，根因未确定。复发时记录同一请求的 MCP/应用日志、时间线、PID、端口、就绪和实际响应。不要把 `unverified` 当成业务就绪。
+
+## 尚未完整覆盖的通用边界
+
+这些不等同于已复现的故障。优先用真实项目证明有影响，再决定是否扩展。
+
+- **Maven**：动态模块路径、非祖先聚合器、特殊 packaging、不同编译输入的多 execution、复杂正则和需要额外 fork 的生成链。区分必要生成、质量检查及会改源码的动作；protobuf / OpenAPI 等应按实际项目验证。
+- **测试后处理**：未知插件、复杂 Ant、归档与索引/描述符混用仍有原生路径。已支持的多模块后处理可能一起失效；需要按受影响输出验证新增、删除、失败重试及 Runner 可见性。Sisu 与 Plexus 已接入，Plexus 对 Javadoc 与声明的关联为词法判断。见[后处理回归](../tests/e2e/test_maven_test_metadata.py)。
+- **构建输入（U10/U12/U13）**：远端脚本、内存脚本、插件隐式 I/O、条件文件首次出现、构建中并发编辑不属于完整快照保证。Java 热扫描依赖 mtime/大小，刻意同时保持两者可能漏检。共享 JAR 尚无历史清理策略；缓存 JAR 丢失恢复后，JDT 可能因 classpath 变化重编目标模块。
+- **Gradle（U14）**：常见混编、已声明额外输出、常规 included build 已有实现；仍需覆盖复杂自定义任务/变体、Android、混编 JPMS、未声明副作用及 Test 任务额外的发布/fixture 依赖。见 [Gradle 多模块](gradle-modules.zh-CN.md)。
+- **测试运行**：自定义 Provider / ClassLoader、复杂 suite XML、迟绑定参数和 CLI 属性的完整传递、并行/重试/多 fork、完整 CI 矩阵和外部服务编排。已有开发调度提示，不承诺复刻原生执行顺序。
+- **JPMS / APT（U16/U18）**：独立测试模块、复杂自动模块与服务加载、多重或外部 patch、模块版本元数据、`processor-module-path`、归档隐式 Java 编译及任意文件管理器行为仍有限制。不能用已验证的 SOURCE_PATH 资源读取代替这些验证。
+- **分发与平台**：补新版 Windows/Linux、不同 JDK 与 Maven/Gradle/处理器组合的真实运行，关注历史 ACL、国内镜像 403 和低带宽。Worker 使用的 Java 版本不是目标应用或测试 JVM 的版本。
+- **后续能力**：跨 MCP 常驻 Worker、Test Runner 保活、受控 Spring DevTools 重启尚未实现；与现有磁盘恢复、HotSwap 分开评估。
+
+## 不再作为待办
+
+旧单模块 direct-javac 拦截、Java 17 编译、主/测试配置分离、Lombok 配置原始与生成路径、普通 APT 无位置错误漏报、已声明脚本与构建偏好变更、未加载类整轮强制重启、Error Prone 显式 IN_PLACE 保护均已有修复。旧记录中的“待查”或“未提交”不覆盖后续证据。

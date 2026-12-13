@@ -1030,7 +1030,7 @@ class FastTestManager:
                     "The Maven Fast Test Bootstrap exceeded the 16 MiB log limit.",
                 )
             if not operation.succeeded:
-                prepared_probe.check_source_rewrite(tests=True)
+                prepared_probe.check_failure(tests=True, log=log)
                 selection = prepared_probe.output_directory / "selection-error.txt"
                 if selection.is_file():
                     code, *candidates = selection.read_text(encoding="utf-8").splitlines()
