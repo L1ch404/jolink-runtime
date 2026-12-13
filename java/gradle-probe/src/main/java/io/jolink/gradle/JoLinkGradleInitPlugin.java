@@ -1,6 +1,7 @@
 package io.jolink.gradle;
 
 import java.io.File;
+import io.jolink.compiler.ErrorPronePatching;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -41,7 +42,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules24";
+    private static final String VERSION = "0.1.0-modules25";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -83,6 +84,11 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         gradle.beforeProject(new Action<Project>() {
             @Override
             public void execute(final Project project) {
+                // Register before project configuration: project doFirst actions run
+                // before this check, immediately before javac. This also covers Java
+                // compilation pulled into the Probe by a resource/generator dependency.
+                project.getTasks().withType(JavaCompile.class).configureEach(task ->
+                        task.doFirst(new JavaCompileActions.CheckPatching(outputPath().getParent())));
                 if (project.getParent() == null) registerExportTask(project);
                 project.getPluginManager().withPlugin(
                         "java",
@@ -469,6 +475,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         compileActions.describe(task, result);
+        if (ErrorPronePatching.inPlace((List<String>) result.get("compilerArgsPrivate")))
+            throw boundary("ERROR_PRONE_IN_PLACE", ErrorPronePatching.MESSAGE);
         result.put("taskPath", task.getPath());
         result.put("projectDirectory", canonical(task.getProject().getProjectDir()));
         result.put("sourceCompatibility", task.getSourceCompatibility());

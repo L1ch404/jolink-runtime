@@ -60,6 +60,15 @@ class PreparedMavenProbe:
     version: str
     repository_id: str
 
+    def check_source_rewrite(self, *, tests: bool) -> None:
+        marker = self.output_directory / "source-rewrite.txt"
+        if marker.is_file():
+            raise MavenProbeError(
+                "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED" if tests else "MAVEN_COMPILER_ARGUMENT_UNSUPPORTED",
+                marker.read_text(encoding="utf-8"),
+                context={"source_rewrite": "Error Prone IN_PLACE"},
+            )
+
 
 class ProductMavenProbe:
     """Verify and expose bundled Probe artifacts without editing user files."""

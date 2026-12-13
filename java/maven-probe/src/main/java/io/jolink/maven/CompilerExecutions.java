@@ -2,6 +2,7 @@ package io.jolink.maven;
 
 import java.io.File;
 import java.util.*;
+import io.jolink.compiler.ErrorPronePatching;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import org.apache.maven.execution.MavenSession;
@@ -31,6 +32,16 @@ final class CompilerExecutions {
 
         boolean nativeSourcePasses() {
             return ambiguous && standardOutputs && selections.size() == ids.size();
+        }
+
+        boolean patchesSources(boolean tests) {
+            for (Xpp3Dom config : configurations) {
+                if (ErrorPronePatching.inPlace(ExportBuildWorldMojo.compilerArguments(config))) return true;
+                Xpp3Dom extra = tests ? config.getChild("testCompilerArgument") : null;
+                if (extra != null && extra.getValue() != null
+                        && ErrorPronePatching.inPlace(Arrays.asList(MavenPlexus.split(extra.getValue())))) return true;
+            }
+            return false;
         }
 
         void add(String id, Xpp3Dom selected, File generatedDirectory, boolean strict) {

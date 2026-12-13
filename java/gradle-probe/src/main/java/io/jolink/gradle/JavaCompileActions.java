@@ -1,5 +1,6 @@
 package io.jolink.gradle;
 
+import io.jolink.compiler.ErrorPronePatching;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -24,6 +25,18 @@ import org.gradle.process.CommandLineArgumentProvider;
 
 /** Compare the configured task to the stock compiler of this Gradle distribution. */
 final class JavaCompileActions {
+    static final class CheckPatching implements Action<Task> {
+        private final java.nio.file.Path output;
+        CheckPatching(java.nio.file.Path output) { this.output = output; }
+
+        @Override public void execute(Task task) {
+            if (ErrorPronePatching.inPlace(((JavaCompile) task).getOptions().getAllCompilerArgs())) {
+                ErrorPronePatching.report(output);
+                throw new org.gradle.api.GradleException(ErrorPronePatching.MESSAGE);
+            }
+        }
+    }
+
     private List<Class<?>> stock;
 
     static Set<Task> sourceProducers(JavaCompile task) throws Exception {
@@ -67,7 +80,10 @@ final class JavaCompileActions {
         List<Action<? super Task>> configure = new ArrayList<>();
         for (int i = 0; i < prefix; i++) {
             Action<? super Task> action = actions.get(i);
-            switch (implementation(action)) {
+            String type = implementation(action);
+            if (type.equals(CheckPatching.class.getName())) continue;
+            model.put("compilerSetupActions", true);
+            switch (type) {
                 case "org.springframework.boot.gradle.plugin.JavaPluginAction$AdditionalMetadataLocationsConfigurer":
                     // Let the installed plugin determine processor presence,
                     // source-set locations and argument syntax for its version.
@@ -82,7 +98,6 @@ final class JavaCompileActions {
             }
         }
         List<String> original = task.getOptions().getCompilerArgs();
-        if (prefix > 0) model.put("compilerSetupActions", true);
         if (configure.isEmpty()) return new ArrayList<>(original);
         task.getOptions().setCompilerArgs(new ArrayList<>(original));
         try {

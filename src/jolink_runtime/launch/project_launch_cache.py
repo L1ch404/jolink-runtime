@@ -25,7 +25,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v27"
+    return "jolink.project-launch-cache.v28"
 
 
 def _path(value: Any) -> Path:

@@ -2,6 +2,7 @@ package io.jolink.maven;
 
 import java.io.File;
 import java.io.IOException;
+import io.jolink.compiler.ErrorPronePatching;
 import java.util.*;
 import org.apache.maven.RepositoryUtils;
 import org.apache.maven.execution.MavenSession;
@@ -141,8 +142,15 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                     }
                 }
                 p.getProperties().setProperty("jolink.probe.testSourcesRequired", Boolean.toString(tests));
+                // Check the entire selected closure before even the first upstream
+                // compiler runs. Packaging can invoke javac during Probe itself.
+                CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans);
+                if (!postOnly && (compilers.main.patchesSources(false) || (tests && compilers.test.patchesSources(true)))) {
+                    ErrorPronePatching.report(output.toPath());
+                    throw new MojoExecutionException(ErrorPronePatching.MESSAGE);
+                }
                 Set<MavenProject> processors = ReactorProcessorDependencies.collect(p,
-                        CompilerExecutions.resolve(session, p, executionPlans), tests, projects.values(),
+                        compilers, tests, projects.values(),
                         testsRequired, artifactResolver, repositorySession);
                 upstream.addAll(processors);
                 pending.addAll(processors);

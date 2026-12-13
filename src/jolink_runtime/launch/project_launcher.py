@@ -354,9 +354,9 @@ class ProjectLaunchPipeline:
                     error.error_code,
                     str(error),
                     retryable=False,
-                    suggested_next_step=(
-                        "Correct the Gradle Wrapper/Probe input and retry launch."
-                    ),
+                    suggested_next_step=("Disable in-place patching before retrying launch."
+                                         if error.context.get("source_rewrite") else
+                                         "Correct the Gradle Wrapper/Probe input and retry launch."),
                 ) from error
         standalone_module_warning: tuple[str, ...] = ()
         try:
@@ -432,6 +432,7 @@ class ProjectLaunchPipeline:
                 cwd=workspace.build_root, environment=self._java.maven_environment(build_jdk),
                 timeout_seconds=900, output_capture=log, operation_name="maven_module_probe"))
             if not result.succeeded:
+                prepared.check_source_rewrite(tests=False)
                 raise LaunchPipelineFailure("MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.",
                     retryable=True, suggested_next_step="Inspect build.log_tail.")
             modules = load_module_worlds(prepared.output_directory, module.directory, build_jdk, tests=False)
@@ -444,7 +445,9 @@ class ProjectLaunchPipeline:
         except MavenProbeError as error:
             raise LaunchPipelineFailure(
                 error.error_code, str(error), retryable=False, context=error.context,
-                suggested_next_step="Inspect the Maven build configuration or use the project's Maven launch.",
+                suggested_next_step=("Disable in-place patching before retrying launch."
+                                     if error.context.get("source_rewrite") else
+                                     "Inspect the Maven build configuration or use the project's Maven launch."),
             ) from error
         finally:
             prepared.settings_file.unlink(missing_ok=True)

@@ -1105,7 +1105,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         return options;
     }
 
-    private static List<String> compilerArguments(Xpp3Dom configuration) {
+    static List<String> compilerArguments(Xpp3Dom configuration) {
         List<String> options = new ArrayList<>();
         Xpp3Dom arguments = child(configuration, "compilerArgs");
         if (arguments != null) {

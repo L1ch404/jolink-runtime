@@ -291,6 +291,7 @@ class MavenNativeSession(NativeCompileSession):
         directory = self._attempt_directory
         probe = prepare_execution_probe(plan, directory)
         self._clean_reason = probe.output_directory / "source-removal-requires-clean.txt"
+        self.rewrite_marker = probe.output_directory / "source-rewrite.txt"
         manifest = ET.Element("modules")
         refresh = _deletion_refresh(self.modules, self.stamps, inputs, self._config_roots_changed)
         for m in self.modules:

@@ -172,6 +172,11 @@ class ProductGradleProbe:
                 "The Gradle Probe did not produce a valid private model.",
             ) from error
         if model.get("ok") is not True:
+            if model.get("errorCode") == "ERROR_PRONE_IN_PLACE":
+                raise GradleProbeError(
+                    "GRADLE_COMPILE_CONFIGURATION_UNMODELED", model["message"],
+                    context={"source_rewrite": "Error Prone IN_PLACE"},
+                )
             raise GradleProbeError(
                 str(model.get("errorCode", "GRADLE_BUILD_WORLD_UNSUPPORTED")),
                 str(model.get("message", "The Gradle Build World is unsupported.")),

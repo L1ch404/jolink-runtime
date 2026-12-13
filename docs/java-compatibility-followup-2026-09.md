@@ -34,12 +34,17 @@ maven-surefire（6/6）仍需要原生上游制品。各库在隔离副本中加
 [告警与真实编译错误](../tests/e2e/test_cohort_compiler_configuration.py)、
 [Maven 多个编译执行项](../tests/e2e/test_maven_active_compiler_executions.py)。
 
-**另待修复：Error Prone 的原地改写模式。** 普通检查和修复模式必须区分。
-在隔离的 [Fast Test 回归](../tests/e2e/test_skipped_compiler_checks.py) 中，
-`-XepPatchChecks:DeadException -XepPatchLocation:IN_PLACE` 会被识别成未映射参数，
-进而进入原生编译。插件实际删除了临时 App.java 中的无效表达式。
-这不是跳过告警的结果，也不能认为“没有交给 JDT”就不会改写源码。
-后续需要在调用原生编译前处理该模式，交叉验证启动、restart、Fast Test 的源码不变性。
+**已修复：Error Prone 的原地改写模式。** 之前 `-XepPatchLocation:IN_PLACE` 被当作
+未映射参数交给原生编译，插件实际删除了隔离工程中 App.java 的无效表达式。
+现在 Maven 和 Gradle 的 Probe 共用参数识别代码，在选中的编译任务上发现该选项时
+返回明确错误，要求先关闭原地改写。不自动编辑构建配置，也不在事后覆盖用户文件。
+Maven 在上游打包前检查本轮所需模块；Gradle 还在 JavaCompile 执行时检查
+项目动作和参数 Provider 追加的选项。普通 Error Prone 检查和真正的 APT 保持原有处理。
+
+[真实 MCP 回归](../tests/e2e/test_skipped_compiler_checks.py)：Fast Test、启动和 restart
+遇到改写配置时源码字节不变；运行中的服务仍能响应，关闭配置后可以恢复。
+只在测试编译中启用时，不拦截独立应用启动或更新。该处理针对解析到的 Error Prone
+编译参数，不是任意构建脚本、第三方插件和外部参数文件的写入沙箱。
 
 ## 12 月 13 日：Maven 测试后处理与 Plexus 描述符
 

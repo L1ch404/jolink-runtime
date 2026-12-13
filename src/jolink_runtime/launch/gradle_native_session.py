@@ -59,6 +59,8 @@ class GradleNativeSession(NativeCompileSession):
         # Request only the compiler tasks, not the model export task.
         probe = ProductGradleProbe.load()
         prepared = probe.prepare(self.root / "gradle-init", scope="test" if self.test_source_roots else "runtime")
+        self.rewrite_marker = prepared.output_file.with_name("source-rewrite.txt")
+        self.rewrite_marker.unlink(missing_ok=True)
         args = probe.command(wrapper=wrapper, prepared=prepared,
             offline=bool({"--offline", "-o"}.intersection(os.environ.get("GRADLE_ARGS", "").split())))
         return (*args[:-1], "-Djolink.gradle.nativeCompile=true", "--console=plain", *self.tasks)

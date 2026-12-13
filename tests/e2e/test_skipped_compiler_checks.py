@@ -12,6 +12,7 @@ from pathlib import Path
 import anyio
 import pytest
 from java_support import (
+    call_workflow,
     open_mcp_session,
     require_real_mcp_java_e2e,
     reserve_local_port,
@@ -307,38 +308,142 @@ tasks.withType(JavaCompile).configureEach {{
                     finally:
                         await call("java_application", action="stop")
                     if cycle:
-                        original = source.read_bytes()
-                        config.write_text(
-                            config.read_text().replace(
-                                "DeadException:WARN",
-                                "DeadException:WARN -XepPatchChecks:DeadException -XepPatchLocation:IN_PLACE",
-                            )
-                        )
-                        args = {
-                            "project_path": str(root),
-                            "tests": ["example.ReadyTest"],
-                        }
-                        if settings and system == "maven":
-                            args["maven_settings"] = settings
-                        refused = await call("java_fast_test", **args)
-                        with anyio.fail_after(120):
-                            while refused.get("status") in {
-                                "starting",
-                                "bootstrapping",
-                                "compiling",
-                                "running",
-                            }:
-                                await anyio.sleep(0.2)
-                                refused = await call(
-                                    "java_fast_test",
-                                    action="result",
-                                    test_run_id=refused["test_run_id"],
-                                )
-                        assert refused.get("error_code") == (
-                            "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED"
-                            if system == "maven"
-                            else "GRADLE_COMPILE_CONFIGURATION_UNMODELED"
-                        ), refused
-                        assert source.read_bytes() == original
+                        transcript = tmp_path / "patching.jsonl"
 
+                        async def application(action, **options):
+                            return await call_workflow(session, "java_application",
+                                                       dict(action=action, timeout=30, **options), transcript)
+
+                        launch = dict(args)
+                        launch.pop("action")
+                        clean = config.read_text()
+                        patching = clean.replace(
+                            "DeadException:WARN",
+                            "DeadException:WARN -XepPatchChecks:DeadException -XepPatchLocation:IN_PLACE",
+                        )
+                        assert clean != patching
+                        original = source.read_bytes()
+                        assert b'new IllegalStateException("unused")' in original
+                        try:
+                            started = await application("launch", **launch)
+                            assert started.get("startup_state") == "ready" and response(port) == "A", started
+                            config.write_text(patching)
+                            selection = {"project_path": str(root), "tests": ["example.ReadyTest"]}
+                            if settings and system == "maven":
+                                selection["maven_settings"] = settings
+                            attempt = await call_workflow(session, "java_fast_test", selection, transcript)
+                            assert "IN_PLACE" in attempt["error"] and "Disable" in attempt["suggested_next_step"], attempt
+                            refused = await call("java_fast_test", action="result", test_run_id=attempt["test_run_id"])
+                            assert refused.get("error_code") == (
+                                "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED" if system == "maven"
+                                else "GRADLE_COMPILE_CONFIGURATION_UNMODELED"
+                            ), refused
+                            assert "IN_PLACE" in refused["error"] and "runner_ms" not in refused
+                            assert source.read_bytes() == original
+                            blocked = await application("restart")
+                            assert not blocked["ok"] and not blocked["applied"], blocked
+                            assert "IN_PLACE" in str(blocked), blocked
+                            assert response(port) == "A" and source.read_bytes() == original
+                            await application("stop")
+                            blocked = await application("launch", **launch)
+                            assert not blocked["ok"] and not blocked.get("pid"), blocked
+                            assert "IN_PLACE" in str(blocked), blocked
+                            assert "Disable" in blocked["launch_error"]["suggested_next_step"], blocked
+                            assert source.read_bytes() == original
+                        finally:
+                            config.write_text(clean)
+                            await application("stop")
+                        assert (await run())["passed"]
+                        try:
+                            started = await application("launch", **launch)
+                            assert started.get("startup_state") == "ready" and response(port) == "A", started
+                            updated = await application("restart", hotswap=False)
+                            assert updated.get("ok") and response(port) == "A", updated
+                            assert source.read_bytes() == original
+                        finally:
+                            await application("stop")
+
+                        if system == "gradle":
+                            # The provider can change *after* the model has been cached.
+                            switch = root / "patch-enabled"
+                            config.write_text(clean + """
+tasks.withType(JavaCompile).configureEach {
+  doFirst {
+    if (file('patch-enabled').exists()) {
+      options.compilerArgumentProviders.clear()
+      options.compilerArgs.add('-Xplugin:ErrorProne -XepPatchChecks:DeadException -XepPatchLocation:IN_PLACE')
+    }
+  }
+}
+""")
+                            try:
+                                assert (await call_workflow(session, "java_fast_test", selection))["passed"]
+                                assert (await application("launch", **launch))["startup_state"] == "ready"
+                                switch.touch()
+                                edited = original.replace(b"CHECK_VALUE=74", b"CHECK_VALUE=75")
+                                source.write_bytes(edited)
+                                test = await call_workflow(session, "java_fast_test", selection)
+                                assert not test["ok"] and "IN_PLACE" in test["error"], test
+                                assert source.read_bytes() == edited
+                                blocked = await application("restart")
+                                assert not blocked["ok"] and "IN_PLACE" in blocked["error"], blocked
+                                assert source.read_bytes() == edited and response(port) == "A"
+                                switch.unlink()
+                                source.write_bytes(original)
+                                assert (await call_workflow(session, "java_fast_test", selection))["passed"]
+                                assert (await application("restart", hotswap=False))["ok"]
+                                assert response(port) == "A"
+                            finally:
+                                switch.unlink(missing_ok=True)
+                                source.write_bytes(original)
+                                config.write_text(clean)
+                                await application("stop")
+
+    anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+def test_patching_is_scoped_to_the_selected_compiler(tmp_path, system):
+    require_real_mcp_java_e2e()
+    java = os.environ.get("JOLINK_TEST_JAVA17_HOME")
+    if not java:
+        pytest.skip("set JOLINK_TEST_JAVA17_HOME")
+    root, _, config, source, port = project_fixture(tmp_path, system, False)
+    option = "-XepPatchLocation:IN_PLACE"
+    if system == "maven":
+        config.write_text(config.read_text().replace(
+            "<version>3.13.0</version>",
+            f"""<version>3.13.0</version><configuration><testCompilerArgument>
+            "-Xplugin:ErrorProne -XepPatchChecks:DeadException {option}"
+            </testCompilerArgument></configuration>"""))
+    else:
+        config.write_text(config.read_text() + f"""
+compileTestJava {{ options.compilerArgs.addAll(['-Xplugin:ErrorProne','-XepPatchChecks:DeadException','{option}']) }}
+""")
+    common = dict(project_path=str(root), java_home=java, build_java_home=java, timeout=30)
+    env = {**os.environ, "JAVA_HOME": java, "GRADLE_ARGS": "--offline", "MAVEN_ARGS": "--offline",
+           "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    if os.name == "nt":
+        env["LOCALAPPDATA"] = env["XDG_CACHE_HOME"]
+    before = {p: p.read_bytes() for p in (root / "src").rglob("*.java")}
+
+    async def scenario():
+        with temporary_stderr() as log:
+            async with open_mcp_session(log, environment=env) as session:
+                try:
+                    test = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                    assert not test["ok"] and "IN_PLACE" in test["error"], test
+                    launched = await call_workflow(session, "java_application", dict(common, action="launch",
+                        main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
+                    assert launched.get("startup_state") == "ready" and response(port) == "A", launched
+                    assert before == {p: p.read_bytes() for p in (root / "src").rglob("*.java")}
+                    source.write_text(source.read_text().replace("Character.toString((char)s.read())", '"B"'))
+                    edited = source.read_bytes()
+                    restarted = await call_workflow(session, "java_application", dict(action="restart", timeout=30))
+                    assert restarted["ok"] and response(port) == "B", restarted
+                    assert source.read_bytes() == edited
+                finally:
+                    source.write_bytes(before[source])
+                    await session.call_tool("java_application", {"action": "stop"})
     anyio.run(scenario)

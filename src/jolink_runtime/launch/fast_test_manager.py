@@ -240,7 +240,7 @@ class TestAttempt:
     def run_response(self) -> dict[str, Any]:
         """Return compiler diagnostics directly to the caller who ran the test."""
         if (self.result is not None and self.result.get("ok") is False
-                and "diagnostics" in self.result):
+                and ("diagnostics" in self.result or "source_rewrite" in self.result)):
             return self.snapshot()
         payload = self.summary()
         if checks := payload.get("skipped_compiler_checks"):
@@ -1029,6 +1029,7 @@ class FastTestManager:
                     "The Maven Fast Test Bootstrap exceeded the 16 MiB log limit.",
                 )
             if not operation.succeeded:
+                prepared_probe.check_source_rewrite(tests=True)
                 selection = prepared_probe.output_directory / "selection-error.txt"
                 if selection.is_file():
                     code, *candidates = selection.read_text(encoding="utf-8").splitlines()
@@ -2001,6 +2002,8 @@ class FastTestManager:
     @staticmethod
     def _error_next_step(error: BaseException) -> str:
         code = str(getattr(error, "error_code", ""))
+        if getattr(error, "context", {}).get("source_rewrite"):
+            return "Disable in-place patching in the selected build configuration before retrying."
         if isinstance(error, ProbeConfigurationChanged):
             return error.suggested_next_step
         if code == "UNDECLARED_SOURCE_CHANGES":

@@ -20,6 +20,7 @@ from .configuration_inputs import generated_java_roots, is_generated_java, prepa
 
 
 class NativeCompileSession:
+    rewrite_marker = None
     source_suffixes = LANGUAGE_SUFFIXES
     module_metadata = {}
 
@@ -155,10 +156,14 @@ class NativeCompileSession:
         if not result.succeeded:
             self.failed_inputs = before
             self.working_compile_state = "failed"
-            self.last_compile_diagnostics = ({"message": "\n".join(redacted_build_log_tail(log))},)
+            rewrite = self.rewrite_marker and self.rewrite_marker.is_file()
+            message = (self.rewrite_marker.read_text(encoding="utf-8") if rewrite
+                       else f"{self.strategy.split('_')[0].title()} compilation did not complete.")
+            self.last_compile_diagnostics = ({"message": message if rewrite else "\n".join(redacted_build_log_tail(log))},)
             self.last_compile_error_count = len(self.last_compile_diagnostics)
-            raise JdtCompileError(self.strategy.upper() + "_COMPILE_FAILED", f"{self.strategy.split('_')[0].title()} compilation did not complete.",
+            raise JdtCompileError(self.strategy.upper() + "_COMPILE_FAILED", message,
                                   context={"diagnostics": list(self.last_compile_diagnostics), "compile_backend": self.strategy,
+                                           **({"source_rewrite": "Error Prone IN_PLACE"} if rewrite else {}),
                                            "compile_log": str(log), "return_code": result.return_code})
         # Gradle owns its task caches. Test and Runtime read separate, stable
         # directories and only receive changed bytes after their own build.
