@@ -7,12 +7,11 @@ import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.GradleException;
 import org.gradle.api.artifacts.Configuration;
-import org.gradle.api.artifacts.FileCollectionDependency;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.ResolvedArtifactResult;
 import org.gradle.api.file.FileCollection;
+import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.SourceSet;
-import org.gradle.api.tasks.SourceSetOutput;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.compile.JavaCompile;
@@ -22,16 +21,18 @@ final class GradleModuleGraph {
     final Map<String, Project> projects = new LinkedHashMap<>();
     final Map<String, Map<String, String>> artifacts = new LinkedHashMap<>();
     final Map<Project, Set<SourceSet>> scopes = new LinkedHashMap<>();
-    final Set<SourceSet> variants = new LinkedHashSet<>();
+    final SourceSet entry;
+    final JavaExec launch;
     final Map<SourceSet, Jar> selectedJars = new LinkedHashMap<>();
     final Set<String> includedRoots = new LinkedHashSet<>();
 
-    GradleModuleGraph(Project target, SourceSet tests) throws IOException {
+    GradleModuleGraph(Project target, SourceSet entry, TestSelection tests) throws IOException {
+        this.entry = entry;
         List<Map.Entry<Project, SourceSet>> pending = new ArrayList<>();
         if (!CompositeProjects.buildPath(target).isEmpty()) includedRoots.add(target.getRootDir().getCanonicalPath());
-        SourceSetContainer initial = target.getExtensions().getByType(SourceSetContainer.class);
-        select(target, initial.getByName("main"), pending);
-        if (tests != null) select(target, tests, pending);
+        select(target, entry, pending);
+        launch = tests == null ? CompositeProjects.read(target, () -> ModuleConfiguration.launchTask(target, this)) : null;
+        if (tests != null) select(target, tests.sources, pending);
         for (int i = 0; i < pending.size(); i++) {
             Project project = pending.get(i).getKey();
             SourceSet source = pending.get(i).getValue();
@@ -39,7 +40,6 @@ final class GradleModuleGraph {
                 for (String name : Arrays.asList(source.getCompileClasspathConfigurationName(),
                         source.getRuntimeClasspathConfigurationName(), source.getAnnotationProcessorConfigurationName())) {
                     Configuration configuration = project.getConfigurations().getByName(name);
-                    selectSourceOutputs(configuration, target, tests, pending);
                     ProjectComponentIdentifier buildOwner = (ProjectComponentIdentifier) configuration.getIncoming()
                             .getResolutionResult().getRoot().getId();
                     for (ResolvedArtifactResult artifact : configuration.getIncoming().getArtifacts().getArtifacts()) {
@@ -64,13 +64,46 @@ final class GradleModuleGraph {
                             if (kind != null) { owner = candidate; break; }
                         }
                         if (kind == null) throw new GradleException("GRADLE_PROJECT_ARTIFACT_UNSUPPORTED: " + artifact.getId().getDisplayName());
-                        Map<String, String> facts = new LinkedHashMap<>();
-                        facts.put("projectDirectory", producer.getProjectDir().getCanonicalPath());
-                        facts.put("kind", kind);
-                        facts.put("sourceSet", owner.getName());
-                        artifacts.put(path, facts);
-                        if (owner != main) variants.add(owner);
+                        remember(producer, owner, artifact.getFile(), kind);
                         select(producer, owner, pending);
+                    }
+                }
+                Task compiler = project.getTasks().getByName(source.getCompileJavaTaskName());
+                if (compiler instanceof JavaCompile)
+                    selectSourceOutputs(((JavaCompile) compiler).getClasspath(), compiler, pending);
+                selectSourceOutputs(source.getRuntimeClasspath(), compiler, pending);
+                if (tests != null && source == tests.sources)
+                    selectSourceOutputs(tests.task.getClasspath(), tests.task, pending);
+                if (launch != null && source == entry)
+                    selectSourceOutputs(launch.getClasspath(), launch, pending);
+                return null;
+            });
+        }
+    }
+
+    // File collections (including compileClasspath += other.output) have no
+    // ProjectComponentIdentifier. Follow their declared producers, matching
+    // actual selected paths so an unrelated task does not pull in a SourceSet.
+    private void selectSourceOutputs(FileCollection files, Task consumer,
+                                    List<Map.Entry<Project, SourceSet>> pending) {
+        Set<File> selected = files.getFiles();
+        for (Task task : files.getBuildDependencies().getDependencies(consumer)) {
+            Project owner = task.getProject();
+            CompositeProjects.read(owner, () -> {
+                SourceSetContainer sets = owner.getExtensions().findByType(SourceSetContainer.class);
+                if (sets == null) return null;
+                for (SourceSet set : sets) {
+                    // Gradle 6 exposes only the lifecycle task for SourceSet.output.
+                    if (set.getClassesTaskName().equals(task.getName())
+                            || set.getCompileJavaTaskName().equals(task.getName())) {
+                        if (!Collections.disjoint(selected, set.getOutput().getClassesDirs().getFiles()))
+                            select(owner, set, pending);
+                    } else if (task instanceof Jar && set.getJarTaskName().equals(task.getName())) {
+                        File file = ((Jar) task).getArchiveFile().get().getAsFile();
+                        if (selected.contains(file)) {
+                            remember(owner, set, file, outputKind(owner, set, file));
+                            select(owner, set, pending);
+                        }
                     }
                 }
                 return null;
@@ -78,31 +111,12 @@ final class GradleModuleGraph {
         }
     }
 
-    // A direct sourceSets.*.output dependency has no ProjectComponentIdentifier.
-    // Use the declared producer; on a clean checkout its files need not exist.
-    private void selectSourceOutputs(Configuration configuration, Project target, SourceSet tests,
-                                     List<Map.Entry<Project, SourceSet>> pending) {
-        for (FileCollectionDependency dependency : configuration.getAllDependencies().withType(FileCollectionDependency.class)) {
-            FileCollection files = dependency.getFiles();
-            if (!(files instanceof SourceSetOutput)) continue;
-            for (Task producer : files.getBuildDependencies().getDependencies(null)) {
-                if (!(producer instanceof JavaCompile)) continue;
-                Project owner = producer.getProject();
-                CompositeProjects.read(owner, () -> {
-                    SourceSetContainer sets = owner.getExtensions().getByType(SourceSetContainer.class);
-                    for (SourceSet set : sets) {
-                        if (set.getOutput() != files) continue;
-                        if (set.getName().equals("test") && tests != null && owner != target) {
-                            select(owner, sets.getByName("main"), pending);
-                        } else if (!set.getName().equals("main") && set != tests) {
-                            variants.add(set);
-                        }
-                        select(owner, set, pending);
-                    }
-                    return null;
-                });
-            }
-        }
+    private void remember(Project producer, SourceSet source, File file, String kind) throws IOException {
+        Map<String, String> facts = new LinkedHashMap<>();
+        facts.put("projectDirectory", producer.getProjectDir().getCanonicalPath());
+        facts.put("kind", kind);
+        facts.put("sourceSet", source.getName());
+        artifacts.put(file.getCanonicalPath(), facts);
     }
 
     private void select(Project p, SourceSet s, List<Map.Entry<Project, SourceSet>> pending) {
@@ -121,20 +135,15 @@ final class GradleModuleGraph {
                 for (SourceSet source : entry.getValue()) {
                     String kind = outputKind(entry.getKey(), source, file);
                     if (kind == null) continue;
-                    Map<String, String> facts = new LinkedHashMap<>();
-                    facts.put("projectDirectory", entry.getKey().getProjectDir().getCanonicalPath());
-                    facts.put("kind", kind);
-                    facts.put("sourceSet", source.getName());
-                    artifacts.put(path, facts);
+                    remember(entry.getKey(), source, file, kind);
                 }
             }
         }
     }
 
     boolean containsMainOutput(Project project, FileCollection classpath) {
-        SourceSet main = project.getExtensions().getByType(SourceSetContainer.class).getByName("main");
         for (File file : classpath) {
-            String kind = outputKind(project, main, file);
+            String kind = outputKind(project, entry, file);
             if ("classes".equals(kind) || "jar".equals(kind)) return true;
         }
         return false;

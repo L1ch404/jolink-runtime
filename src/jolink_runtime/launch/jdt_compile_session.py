@@ -1384,7 +1384,7 @@ class PersistentJdtCompileSession:
     ) -> Path | None:
         matches: list[Path] = []
         for root, _baseline, destination, encoding in self._source_locations():
-            if source.is_relative_to(root) and self._source_included(source, root):
+            if source.is_relative_to(root) and self._source_included(source, root, destination):
                 relative = (
                     source_relative_path(content, source.name, encoding)
                     if content is not None else None
@@ -1523,7 +1523,7 @@ class PersistentJdtCompileSession:
             return {}
         return {self.private_project / ".apt_generated": self.generated_source_directory}
 
-    def _source_included(self, source: Path, root: Path) -> bool:
+    def _source_included(self, source: Path, root: Path, destination: Path | None = None) -> bool:
         return True
 
     def mark_published(self) -> None:
@@ -1739,7 +1739,7 @@ class PersistentJdtCompileSession:
         sources_by_key: dict[str, list[Path]] = {}
         for source_root, baseline_root in zip(source_roots, baseline_roots):
             for baseline_source in sorted(baseline_root.rglob("*.java")):
-                if not self._source_included(source_root / baseline_source.relative_to(baseline_root), source_root):
+                if not self._source_included(source_root / baseline_source.relative_to(baseline_root), source_root, destination_root):
                     continue
                 if baseline_source.is_symlink():
                     raise JdtCompileError(
@@ -1811,7 +1811,7 @@ class PersistentJdtCompileSession:
             source_roots, baseline_roots
         ):
             for baseline_source in sorted(baseline_root.rglob("*.java")):
-                if not self._source_included(source_root / baseline_source.relative_to(baseline_root), source_root):
+                if not self._source_included(source_root / baseline_source.relative_to(baseline_root), source_root, destination_root):
                     continue
                 if baseline_source.is_symlink():
                     raise JdtCompileError(

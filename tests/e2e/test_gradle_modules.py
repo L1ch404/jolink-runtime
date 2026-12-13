@@ -184,6 +184,14 @@ compileTestJava { exclude '**/IgnoredTest.java' }
     except OSError:
         alias = project
 
+    def native_outputs():
+        return {
+            p: p.stat().st_mtime_ns
+            for name in ("base", "core", "app", "runtime", "testkit", "unused")
+            for folder in ("classes", "libs")
+            for p in (project / name / "build" / folder).rglob("*") if p.is_file()
+        }
+
     async def scenario():
         for cycle in range(3):
             with temporary_stderr() as stderr:
@@ -255,6 +263,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                             base.write_text(original)
                             recovered = await run_test()
                             assert recovered.get("passed") is True, recovered
+                        assert not native_outputs()
                         # api is exported by Gradle; implementation must not be visible to app.
                         core_build = project / "core" / ("build" + suffix)
                         old = core_build.read_text()
@@ -268,6 +277,11 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         )
                         invisible = await run_test()
                         assert invisible.get("ok") is False, invisible
+                        # A new build configuration with invalid Java triggers the one
+                        # cold Gradle retry. Its upstream classes can remain on disk.
+                        failure = await call("java_fast_test", {"action": "result", "test_run_id": invisible["test_run_id"]})
+                        assert failure.get("gradle_error_code") == "GRADLE_NATIVE_COMPILE_FAILED", failure
+                        after_retry = native_outputs()
                         app.write_text(app_original)
                         core_build.write_text(old)
                         recovered = await run_test()
@@ -375,9 +389,8 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                     raw["jdt_plan"]["project_root"] = str(alias)
                     raw["jdt_plan"]["module_root"] = str(alias / "app")
                     cached.write_text(json.dumps(raw))
-        for name in ("base", "core", "app", "runtime", "unused"):
-            assert not (project / name / "build/classes").exists()
-            assert not (project / name / "build/libs").exists()
+        # Recovery, launch, reload and reopened workspaces must stay on JDT.
+        assert native_outputs() == after_retry
         assert (project / "base/build/resources/main/base.txt").read_text() == "upstream-resource"
         assert not (project / "unused/build").exists()
 

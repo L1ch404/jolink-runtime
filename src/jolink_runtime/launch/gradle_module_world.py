@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from .compiler_profile import classify_compiler_arguments
-from .gradle_backend import JDT_FAILED
+from .gradle_backend import JDT_FAILED, source_sets
 from .jdt_compile_session import JdtCompileError, select_target_system_home
 from .module_configuration import module_configuration, unrepresented_patches
 
@@ -62,12 +62,30 @@ def _native_reason(model, scopes, candidates):
         builds = {m.get("buildPath", "") for m in model["modules"]}
         if len(builds) != 1 or "" in builds:
             return "CROSS_BUILD_DEPENDENCY"
-    if any(m.get("selectedVariants") for m in model["modules"]):
-        return "SELECTED_VARIANT"
+    root_owners = {}
     for source, task in scopes:
+        # Different filters may share a directory. The incremental mirror only
+        # has one destination per actual file, not per compilation of that file.
+        for root in source["javaSourceDirectories"]:
+            previous = root_owners.setdefault(root, [])
+            if previous and not set(task["sourceFiles"]).isdisjoint(
+                path for owner in previous for path in owner["sourceFiles"]
+            ):
+                return "SHARED_COMPILATION_UNIT"
+            previous.append(task)
         if source.get("classesDirectories") and task["destinationDirectory"] not in source["classesDirectories"]:
             return "CUSTOM_DESTINATION"
-        if source.get("archive") or source.get("extraOutputDirs"):
+        if source.get("archive"):
+            if not source.get("plainArchive"):
+                return "ADDITIONAL_OUTPUT"
+            # An automatic module derives its identity from the packaged JAR.
+            if source.get("automaticModule") and (
+                model.get("testRuntime", {}).get("useModulePath")
+                or source["archive"] in model.get("runtimeLaunch", {}).get("modulePath", ())
+                or any(source["archive"] in t.get("jpms", {}).get("modulePath", ()) for _, t in scopes)
+            ):
+                return "ADDITIONAL_OUTPUT"
+        if source.get("extraOutputDirs"):
             return "ADDITIONAL_OUTPUT"
         if task.get("customCompileActions"):
             return "CUSTOM_COMPILE_ACTION"
@@ -141,11 +159,22 @@ def _compiler_settings(task: dict, *, native=False) -> dict:
     }
 
 
+def _projects(modules, native):
+    """JDT uses one project per auxiliary Java source set. Gradle owns its original task graph."""
+    for item in modules:
+        yield item
+        if not native:
+            for name, source in item.get("selectedVariants", {}).items():
+                yield {"projectDirectory": item["projectDirectory"], "source_set": name,
+                       "main": source, "compileJava": source["compileTask"]}
+
+
 def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]:
     facts = {item["projectDirectory"]: item for item in model["modules"]}
     selected = model["projectDirectory"]
-    scopes_and_tasks = [(m[scope], m[task]) for m in facts.values()
-                        for scope, task in (("main", "compileJava"), ("test", "compileTestJava")) if task in m]
+    owners = {(m["projectDirectory"], name): (source, task)
+              for m in facts.values() for name, source, task in source_sets(m)}
+    scopes_and_tasks = owners.values()
     candidates = {}
     for source, compiler in scopes_and_tasks:
         candidates.update(_foreign_inputs(source, compiler))
@@ -155,39 +184,36 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     native = reason is not None
     logger.info("gradle.backend.select scope=%s module=%s compile_backend=%s reason=%s",
                 model["exportScope"], selected, "gradle_native" if native else "jdt", reason or "JDT_ELIGIBLE")
-    output_sources = {}
-    for item in facts.values():
-        for source in (item["main"], item.get("test", {}), *item.get("selectedVariants", {}).values()):
-            if source.get("resourcesDirectory"):
-                output_sources[source["resourcesDirectory"]] = source.get(
-                    "preparedResourceDirectories", source["resourceDirectories"]
-                )
+    output_sources = {
+        s["resourcesDirectory"]: s.get("preparedResourceDirectories", s["resourceDirectories"])
+        for s, _ in scopes_and_tasks if s.get("resourcesDirectory")
+    }
 
     def classpath(entries, *, runtime=False):
         paths = []
         for raw in entries:
             artifact = model.get("projectArtifacts", {}).get(raw)
             if artifact:
-                producer = facts[artifact["projectDirectory"]]
-                if artifact.get("sourceSet", "main") != "main" or producer["main"].get("archive") == raw:
+                source, task = owners[artifact["projectDirectory"], artifact.get("sourceSet", "main")]
+                if native and (artifact.get("sourceSet", "main") != "main" or source.get("archive") == raw):
                     # Preserve the actual resolved variant (including archive-only
                     # resources); the native session maps it to the consumer's copy.
                     paths.append(raw)
                     continue
                 if native and artifact["kind"] == "jar":
-                    paths.extend(producer["main"]["classesDirectories"])
+                    paths.extend(source["classesDirectories"])
                 elif native and artifact["kind"] in {"classes", "extra"}:
                     paths.append(raw)
                 elif artifact["kind"] != "resources":
-                    paths.append(producer["compileJava"]["destinationDirectory"])
+                    paths.append(task["destinationDirectory"])
                 if runtime and artifact["kind"] in {"jar", "resources"}:
                     paths.extend(
                         p
-                        for p in producer["main"].get("preparedResourceDirectories", producer["main"]["resourceDirectories"])
+                        for p in source.get("preparedResourceDirectories", source["resourceDirectories"])
                         if native or Path(p).is_dir()
                     )
                 if native and artifact["kind"] == "jar":
-                    paths.extend(producer["main"].get("extraOutputDirs", ()))
+                    paths.extend(source.get("extraOutputDirs", ()))
             elif raw in output_sources:
                 if runtime:
                     paths.extend(p for p in output_sources[raw] if native or Path(p).is_dir())
@@ -196,13 +222,14 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         return list(dict.fromkeys(paths))
 
     modules = []
-    for item in facts.values():
+    for item in _projects(facts.values(), native):
         main = item["main"]
         compile = item["compileJava"]
         test = item.get("compileTestJava")
-        preparations = [task.get("sourcePreparation", {}) for task in
-                        (compile, test or {}, *(s.get("compileTask", {}) for s in item.get("selectedVariants", {}).values()))]
-        if item["projectDirectory"] == selected:
+        preparations = [task.get("sourcePreparation", {}) for task in (compile, test or {})]
+        if native:
+            preparations.extend(s["compileTask"].get("sourcePreparation", {}) for s in item.get("selectedVariants", {}).values())
+        if item["projectDirectory"] == selected and "source_set" not in item:
             preparations.append(model.get("testRuntime", {}).get("argumentInputs", {}))
         settings = _compiler_settings(compile, native=native)
         output = compile["destinationDirectory"]
@@ -229,13 +256,14 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 "module_root": item["projectDirectory"],
                 "artifact_aliases": [path for path, artifact in model.get("projectArtifacts", {}).items()
                                      if artifact["projectDirectory"] == item["projectDirectory"]
+                                     and artifact.get("sourceSet", "main") == main.get("name", "main")
                                      and artifact["kind"] != "resources"],
                 "source_roots": main["javaSourceDirectories"],
                 "test_source_roots": item["test"]["javaSourceDirectories"]
                 if test
                 else [],
                 "output_directory": output,
-                "test_output_directory": test_output,
+                **({"source_set": item["source_set"]} if "source_set" in item else {"test_output_directory": test_output}),
                 "classpath": dependencies,
                 "test_classpath": [
                     p
@@ -310,9 +338,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     if candidates and not native:
         target["dormant_language_roots"] = candidates
         # Empty optional language outputs are not missing Java dependencies.
-        empty = {p for item in facts.values() for scope, task in (("main","compileJava"),("test","compileTestJava"))
-                 if task in item and _foreign_inputs(item[scope], item[task])
-                 for p in item[scope]["classesDirectories"] if p != item[task]["destinationDirectory"] and not Path(p).exists()}
+        empty = {p for source, task in scopes_and_tasks if _foreign_inputs(source, task)
+                 for p in source["classesDirectories"] if p != task["destinationDirectory"] and not Path(p).exists()}
         for module in modules:
             for m in (module, module.get("test_compiler", {})):
                 for key in ("classpath", "test_classpath"):

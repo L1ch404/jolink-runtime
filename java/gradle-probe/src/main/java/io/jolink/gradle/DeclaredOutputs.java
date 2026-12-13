@@ -19,10 +19,35 @@ final class DeclaredOutputs {
         model.put("archiveTask", jar.getPath());
         Inputs inputs = new Inputs();
         inputs.read(jar.getInputs().getFiles());
+        // A standard SourceSet JAR can use the same exploded classes/resources
+        // mapping as a normal project dependency. Keep custom packaging native.
+        if (plainArchive(jar, model, inputs)) {
+            model.put("plainArchive", true);
+            if (jar.getManifest().getAttributes().containsKey("Automatic-Module-Name"))
+                model.put("automaticModule", true);
+        }
         Map<String, Object> facts = new LinkedHashMap<>();
         inputs.exportTo(facts);
         facts.put("extraGeneratedPaths", Collections.singletonList(jar.getTemporaryDir().getCanonicalPath()));
         model.put("archiveInputs", facts);
+    }
+
+    private static boolean plainArchive(Jar jar, Map<String, Object> model, Inputs inputs) throws IOException {
+        if (jar.getActions().size() != 1 || jar.getRootSpec().hasCustomActions()
+                || !jar.getManifest().getSections().isEmpty()
+                || !Arrays.asList("Manifest-Version", "Automatic-Module-Name", "Implementation-Title",
+                        "Implementation-Version").containsAll(jar.getManifest().getAttributes().keySet())
+                || !jar.getIncludes().isEmpty() || !jar.getExcludes().isEmpty()) return false;
+        Set<Object> expected = new HashSet<>((Collection<?>) model.get("classesDirectories"));
+        if (model.get("resourcesDirectory") != null) expected.add(model.get("resourcesDirectory"));
+        Set<Object> roots = new HashSet<>(inputs.files);
+        for (Map<String, Object> tree : inputs.trees) {
+            if (!((Collection<?>)tree.get("includes")).isEmpty() || !((Collection<?>)tree.get("excludes")).isEmpty())
+                return false;
+            roots.add(tree.get("directory"));
+        }
+        roots.remove(new File(jar.getTemporaryDir(), "MANIFEST.MF").getCanonicalPath());
+        return expected.equals(roots);
     }
 
     static void describe(Project project, SourceSet source, Map<String, Object> model) throws IOException {

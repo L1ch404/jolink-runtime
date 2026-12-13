@@ -12,22 +12,30 @@ logger = logging.getLogger(__name__)
 JDT_FAILED = "JDT_INITIAL_COMPILE_FAILED"
 
 
+def source_sets(module):
+    """Only the source sets Gradle selected, paired with their own compiler."""
+    for scope, name in (("main", "compileJava"), ("test", "compileTestJava")):
+        if name in module:
+            source = module[scope]
+            yield source.get("name", scope), source, module[name]
+    for name, source in module.get("selectedVariants", {}).items():
+        yield name, source, source["compileTask"]
+
+
 def _selection_key(model, build_home):
     # Only computed on Probe refresh, never for ordinary source edits. Resource
     # timestamps and the Probe request id do not identify the Java compiler.
     tasks = []
     for module in model["modules"]:
-        for scope, name in (("main", "compileJava"), ("test", "compileTestJava")):
-            if name not in module:
-                continue
-            task = module[name]
+        for scope, source, task in source_sets(module):
             settings = {k: task.get(k) for k in (
                 "compilerJavaHome", "compilerJavaVersion", "sourceCompatibility",
                 "targetCompatibility", "release", "encoding", "compilerArgsIdentity",
                 "sourcePath", "sourceIncludes", "sourceExcludes", "annotationProcessorPath",
                 "classpath", "destinationDirectory", "generatedSourceOutputDirectory",
             )}
-            tasks.append((module["projectDirectory"], scope, module[scope]["javaSourceDirectories"], settings))
+            tasks.append((module["projectDirectory"], scope, source["javaSourceDirectories"],
+                          source.get("javaIncludes"), source.get("javaExcludes"), settings))
     inputs = [model["projectDirectory"], model["exportScope"], model.get("requestedTestTask"),
               model.get("gradleVersion"), model.get("probeSha256"), str(build_home),
               model.get("configurationStamps"), tasks]
@@ -62,8 +70,8 @@ def verify_gradle_backend(model, start, check_cancelled):
         # Leave the existing explicit unsupported-Lombok response alone for
         # plain JDT projects. Setup-action builds used Gradle before this change.
         if code == "LOMBOK_JDT_INCOMPATIBLE" and not any(
-            m.get(scope, {}).get("compilerSetupActions")
-            for m in model["modules"] for scope in ("compileJava", "compileTestJava")
+            task.get("compilerSetupActions")
+            for m in model["modules"] for _, _, task in source_sets(m)
         ):
             raise
         check_cancelled()

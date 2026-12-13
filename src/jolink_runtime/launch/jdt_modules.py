@@ -14,10 +14,13 @@ from .processor_path import write_processor_settings
 from .source_selection import SourceSelection
 
 
-def module_name(directory: str | Path) -> str:
+def module_name(directory: str | Path, source_set: str = "") -> str:
+    identity = os.path.normcase(str(Path(directory)))
+    if source_set:
+        identity += "\0" + source_set
     return (
         "module_"
-        + hashlib.sha256(os.path.normcase(str(Path(directory))).encode()).hexdigest()[
+        + hashlib.sha256(identity.encode()).hexdigest()[
             :12
         ]
     )
@@ -26,7 +29,7 @@ def module_name(directory: str | Path) -> str:
 def compilation_modules(modules):
     """Only compiler arguments; this result is passed to ModuleCompileSession."""
     fields = {
-        "module_root", "source_roots", "test_source_roots", "source_patterns", "test_source_patterns",
+        "module_root", "source_set", "source_roots", "test_source_roots", "source_patterns", "test_source_patterns",
         "output_directory", "test_output_directory", "classpath", "test_classpath",
         "source_encoding", "source_level", "target_java_home", "method_parameters",
         "processor_entries", "processor_names", "processor_options", "lombok_entries", "test_compiler",
@@ -75,12 +78,10 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             else self.private_project / self.target_name / "test-bin"
         )
         self._module_destinations = {}
-        self._module_encodings = {}
-        self._module_source_patterns = {}
         self._outputs = {}
         self.projects = []
         for module in self.modules:
-            name = module_name(module["module_root"])
+            name = module_name(module["module_root"], module.get("source_set", ""))
             self.projects.append(
                 {
                     **module,
@@ -116,15 +117,14 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 ("test_source_roots", "test-src"),
             ):
                 for source in module.get(field, ()):
-                    self._module_destinations[Path(source)] = destination / leaf
-                    self._module_encodings[Path(source)] = module["source_encoding"]
                     patterns = module.get(
                         "source_patterns" if field == "source_roots" else "test_source_patterns", {}
                     )
-                    if patterns:
-                        self._module_source_patterns[Path(source)] = SourceSelection(patterns)
+                    self._module_destinations.setdefault(Path(source), {})[destination / leaf] = (
+                        module["source_encoding"], SourceSelection(patterns) if patterns else None
+                    )
             self._outputs[str(Path(module["output_directory"]))] = destination / "bin"
-            if not split_tests:
+            if not split_tests and "test_output_directory" in module:
                 self._outputs[str(Path(module["test_output_directory"]))] = (
                     destination / "test-bin"
                 )
@@ -153,8 +153,9 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             )
 
     def _source_locations(self):
-        for root, destination in self._module_destinations.items():
-            yield root, root, destination, self._module_encodings[root]
+        for root, targets in self._module_destinations.items():
+            for destination, (encoding, _) in targets.items():
+                yield root, root, destination, encoding
 
     def workspace_source_roots(self):
         return tuple(self._module_destinations)
@@ -175,9 +176,13 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 for project in self.projects
                 if project.get("generated_source_directory") and project.get("processor_entries")}
 
-    def _source_included(self, source, root):
-        selection = self._module_source_patterns.get(root)
-        return selection is None or selection.accepts(source.relative_to(root).as_posix())
+    def _source_included(self, source, root, destination=None):
+        # Scan a shared root once, but mirror a file only for the selecting project.
+        targets = self._module_destinations[root]
+        if destination is not None or len(targets) == 1:
+            selection = targets[destination or next(iter(targets))][1]
+            return selection is None or selection.accepts(source.relative_to(root).as_posix())
+        return any(s is None or s.accepts(source.relative_to(root).as_posix()) for _, s in targets.values())
 
     def class_file(self, relative):
         name, path = relative.split("/", 1)
@@ -208,6 +213,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         names = {str(Path(m["output_directory"])): m["name"] for m in self.projects}
         test_outputs = {
             str(Path(m["test_output_directory"])): m["name"] for m in self.projects
+            if "test_output_directory" in m
         }
         properties.append("modules=" + ",".join(m["name"] for m in self.projects))
         for module in self.projects:

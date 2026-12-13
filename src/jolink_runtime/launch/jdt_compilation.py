@@ -93,7 +93,7 @@ def capture_compilation_configuration(*, target_java_home, modules=(), target_mo
     }
     if modules:
         options.update(
-            modules={module_name(m["module_root"]): m for m in compilation_modules(modules)},
+            modules={module_name(m["module_root"], m.get("source_set", "")): m for m in compilation_modules(modules)},
             target_module=target_module, split_tests=split_tests,
         )
     # Use this exact JSON for identity AND compiler construction. No second

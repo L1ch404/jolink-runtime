@@ -53,17 +53,21 @@ Gradle 执行自己的任务。无需指定后端。
 
 回归入口：[联合编译与测试隔离](../tests/e2e/test_gradle_joint_compile.py)。
 
-### 已声明的额外输出
+### Java SourceSet 与额外输出
 
-直接依赖 `project(':lib').sourceSets.test.output` 和依赖项目制品不同。前者是文件依赖，
-Probe 从 Gradle 声明的生产任务定位所属源码集，不要求有历史 class。Fast Test 可以把
-上游的 main/test 分成独立工程，跟踪上游测试辅助类及其资源，不会因此选跑上游测试。
+Fast Test 按选中的 Test 任务定位测试源码集；应用按入口类定位源码集，入口也可以
+不在 `main`。Probe 从 Gradle 解析的项目制品和 classpath 的生产任务追踪依赖，
+例如 `testFixtures(project(":lib"))`、`project(':lib').sourceSets.test.output`、
+`compileClasspath += sourceSets.codec.output`，以及只加在 Test 或 JavaExec 上的运行依赖。
+不需要先构建出 class，也不会因为存在一个源码集就选跑其中的测试。
 
-当解析到的项目依赖属于另一个 SourceSet（例如 `testFixtures(project(":lib"))`），
-Probe 按实际 artifact 找到生产者，沿该 SourceSet 的依赖继续解析，交给 Gradle
-构建对应 classes 及已选择的 Jar。若运行路径选中 JAR，使用原生任务生成的实际 JAR
-的私有副本，不用 main classes 或手工拼出的目录冒充；仅测试使用 fixture 不会改变
-应用的编译后端。未选中的 SourceSet 不要求编译。
+普通 Java 源码集复用多模块编译：一个 Worker，额外源码集各自对应一个持久 JDT 工程，
+分别使用自己的源码筛选、编译参数、处理器、依赖和资源。源码集可共用物理目录并按各自
+规则筛选；如果同一个文件需要编译到多个输出，仍由 Gradle 编译。依赖普通源码集 JAR 时，
+按生产者的 class 目录和已处理资源运行。JAR 含额外文件、自定义打包动作或需要
+保留自动模块身份时，仍交给 Gradle 构建真实制品。仅测试使用的依赖不影响应用侧选择。
+
+回归入口：[自定义源码集、跨模块依赖与增量重启](../tests/e2e/test_gradle_source_sets.py)。
 
 有些项目需要在编译之后再复制或生成文件供类加载器读取。Probe 读取 Gradle
 登记的输出目录和任务依赖；既支持显式 `builtBy`，也支持任务挂在 `classes.dependsOn`

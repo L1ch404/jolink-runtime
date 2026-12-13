@@ -177,6 +177,69 @@ def test_product_gradle_authority_preserves_test_runtime(tmp_path: Path) -> None
     assert world.generated_source_directory == Path(model["compileJava"]["generatedSourceOutputDirectory"])
 
 
+@pytest.mark.parametrize("scope", ["test", "runtime"])
+def test_auxiliary_source_set_keeps_its_compiler_and_artifact_owner(tmp_path, scope):
+    from jolink_runtime.launch.gradle_backend import remember_choice
+    from jolink_runtime.launch.gradle_module_world import module_world
+
+    root, model = _model(tmp_path)
+    output = str(root / "build/classes/java/messages")
+    jar = str(root / "build/libs/messages.jar")
+    resources = root / "build/resources/messages"
+    resources.mkdir(parents=True)
+    compile_messages = dict(model["compileJava"], destinationDirectory=output,
+                            compilerArgsPrivate=["-parameters"], sourceExcludes=["**/Ignore.java"])
+    messages = dict(model["main"], name="messages", classesTask=":messagesClasses",
+                    classesDirectories=[output], archive=jar, archiveTask=":messagesJar",
+                    plainArchive=True, javaSourceDirectories=[str(root / "src/messages/java")],
+                    languageRoots=[str(root / "src/messages/java")], resourceDirectories=[],
+                    resourcesDirectory=str(resources), preparedResourceDirectories=[str(resources)],
+                    compileTask=compile_messages)
+    main = dict(model["main"], classesTask=":classes", languageRoots=model["main"]["javaSourceDirectories"],
+                runtimeClasspath=[jar])
+    module = dict(projectDirectory=str(root), main=main, compileJava=model["compileJava"],
+                  selectedVariants={"messages": messages})
+    if scope == "test":
+        module.update(test=dict(model["test"], classesTask=":testClasses",
+                                languageRoots=model["test"]["javaSourceDirectories"]),
+                      compileTestJava=model["compileTestJava"])
+        model["testRuntime"]["classpath"] = [jar]
+    module["compileTestJava" if scope == "test" else "compileJava"]["classpath"] = [jar]
+    model.update(projectDirectory=str(root), rootDirectory=str(root), exportScope=scope, modules=[module],
+                 main=main, projectArtifacts={jar: dict(projectDirectory=str(root), sourceSet="messages", kind="jar")})
+
+    modules, target, runtime = module_world(model)
+    assert runtime == (Path(output), resources)
+    assert (target["test_compiler"] if scope == "test" else target)["classpath"] == [output]
+    auxiliary = next(m for m in modules if m.get("source_set") == "messages")
+    assert auxiliary["artifact_aliases"] == [jar] and not target["artifact_aliases"]
+    assert auxiliary["method_parameters"] and not target["method_parameters"]
+    assert auxiliary["source_patterns"]["excludes"] == ["**/Ignore.java"]
+    assert "test_output_directory" not in auxiliary
+    previous = {"key": remember_choice(model, "jdk", None)["gradleSelection"], "backend": "jdt"}
+    compile_messages["sourceExcludes"] = []
+    assert "verifiedBackend" not in remember_choice(model, "jdk", previous)
+
+    # A real archive transformation or compile action must still use Gradle's exact task graph.
+    for overrides in ({"plainArchive": False}, {"automaticModule": True}):
+        messages.update(plainArchive=True, automaticModule=False)
+        messages.update(overrides)
+        model["runtimeLaunch"] = {"modulePath": [jar]} if scope == "runtime" else {"modulePath": []}
+        model["testRuntime"]["useModulePath"] = scope == "test"
+        native_modules, native, runtime = module_world(model)
+        assert len(native_modules) == 1 and runtime == (Path(jar),)
+        assert ":messagesJar" in native["native_compile"]["tasks"]
+    messages["automaticModule"] = False
+    compile_messages["customCompileActions"] = True
+    assert module_world(model)[1]["native_compiler_reasons"] == ["CUSTOM_COMPILE_ACTION"]
+    compile_messages["customCompileActions"] = False
+    messages["javaSourceDirectories"] = main["javaSourceDirectories"]
+    # Shared root, same source compiled twice: a one-to-one mirror would lose a destination.
+    assert module_world(model)[1]["native_compiler_reasons"] == ["SHARED_COMPILATION_UNIT"]
+    compile_messages["sourceFiles"] = [str(root / "src/main/java/Other.java")]
+    assert "native_compile" not in module_world(model)[1]
+
+
 def test_gradle_module_compilers_keep_separate_generated_directories(tmp_path):
     from jolink_runtime.launch.gradle_module_world import _compiler_settings
 

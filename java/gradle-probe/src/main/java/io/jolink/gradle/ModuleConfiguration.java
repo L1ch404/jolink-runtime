@@ -25,7 +25,7 @@ final class ModuleConfiguration {
         return result;
     }
 
-    static Map<String, Object> runtime(Project project, JavaCompile compiler, GradleModuleGraph graph) throws Exception {
+    static JavaExec launchTask(Project project, GradleModuleGraph graph) {
         JavaExec selected = null;
         // The application's run task remains the launch authority when the
         // caller overrides its main class (as IDE launch configurations do).
@@ -39,10 +39,14 @@ final class ModuleConfiguration {
             Set<String> names = project.getTasks().withType(JavaExec.class).getNames();
             if (names.size() == 1)
                 selected = (JavaExec) project.getTasks().getByName(names.iterator().next());
-            // A lone maintenance/code-generation task is not the application's
-            // runtime merely because it is the only JavaExec in the project.
-            if (selected != null && !graph.containsMainOutput(project, selected.getClasspath())) return null;
         }
+        if (selected == null || (selected == run && graph.entry.getName().equals("main"))) return selected;
+        // A maintenance task or a run task for a different source set is not this launch.
+        return graph.containsMainOutput(project, selected.getClasspath()) ? selected : null;
+    }
+
+    static Map<String, Object> runtime(JavaCompile compiler, GradleModuleGraph graph) throws Exception {
+        JavaExec selected = graph.launch;
         if (selected == null) return null;
         boolean module = JavaTaskCompatibility.since("6.4") && selected.getModularity().getInferModulePath().get()
                 && selected.getMainModule().isPresent();

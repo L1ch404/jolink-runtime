@@ -25,7 +25,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v24"
+    return "jolink.project-launch-cache.v25" if build_system == "gradle" else "jolink.project-launch-cache.v24"
 
 
 def _path(value: Any) -> Path:
