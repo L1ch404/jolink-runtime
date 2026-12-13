@@ -7,10 +7,12 @@ import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.GradleException;
 import org.gradle.api.artifacts.Configuration;
+import org.gradle.api.artifacts.FileCollectionDependency;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.ResolvedArtifactResult;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.SourceSet;
+import org.gradle.api.tasks.SourceSetOutput;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.compile.JavaCompile;
@@ -37,6 +39,7 @@ final class GradleModuleGraph {
                 for (String name : Arrays.asList(source.getCompileClasspathConfigurationName(),
                         source.getRuntimeClasspathConfigurationName(), source.getAnnotationProcessorConfigurationName())) {
                     Configuration configuration = project.getConfigurations().getByName(name);
+                    selectSourceOutputs(configuration, target, tests, pending);
                     ProjectComponentIdentifier buildOwner = (ProjectComponentIdentifier) configuration.getIncoming()
                             .getResolutionResult().getRoot().getId();
                     for (ResolvedArtifactResult artifact : configuration.getIncoming().getArtifacts().getArtifacts()) {
@@ -72,6 +75,33 @@ final class GradleModuleGraph {
                 }
                 return null;
             });
+        }
+    }
+
+    // A direct sourceSets.*.output dependency has no ProjectComponentIdentifier.
+    // Use the declared producer; on a clean checkout its files need not exist.
+    private void selectSourceOutputs(Configuration configuration, Project target, SourceSet tests,
+                                     List<Map.Entry<Project, SourceSet>> pending) {
+        for (FileCollectionDependency dependency : configuration.getAllDependencies().withType(FileCollectionDependency.class)) {
+            FileCollection files = dependency.getFiles();
+            if (!(files instanceof SourceSetOutput)) continue;
+            for (Task producer : files.getBuildDependencies().getDependencies(null)) {
+                if (!(producer instanceof JavaCompile)) continue;
+                Project owner = producer.getProject();
+                CompositeProjects.read(owner, () -> {
+                    SourceSetContainer sets = owner.getExtensions().getByType(SourceSetContainer.class);
+                    for (SourceSet set : sets) {
+                        if (set.getOutput() != files) continue;
+                        if (set.getName().equals("test") && tests != null && owner != target) {
+                            select(owner, sets.getByName("main"), pending);
+                        } else if (!set.getName().equals("main") && set != tests) {
+                            variants.add(set);
+                        }
+                        select(owner, set, pending);
+                    }
+                    return null;
+                });
+            }
         }
     }
 

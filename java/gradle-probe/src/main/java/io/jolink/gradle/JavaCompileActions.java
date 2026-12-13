@@ -1,5 +1,6 @@
 package io.jolink.gradle;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -8,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
+import org.gradle.api.Action;
 import org.gradle.api.internal.GeneratedSubclasses;
 import org.gradle.api.internal.TaskInputsInternal;
 import org.gradle.api.internal.project.ProjectInternal;
@@ -41,7 +42,12 @@ final class JavaCompileActions {
         return false;
     }
 
-    void describe(JavaCompile task, Map<String, Object> model) throws Exception {
+    // Gradle exposes doFirst, the compiler and doLast as one ordered list.
+    // Only a prefix of understood configuration actions is representable.
+    // Never replay arbitrary build scripts or drop post-compile transformations.
+    private List<String> configuredArguments(JavaCompile task, Map<String, Object> model)
+            throws ReflectiveOperationException {
+        if (GeneratedSubclasses.unpack(task.getClass()) != JavaCompile.class) return null;
         if (stock == null) {
             ServiceRegistry services = ((ProjectInternal) task.getProject()).getServices();
             Instantiator instances = services.get(Instantiator.class);
@@ -52,10 +58,65 @@ final class JavaCompileActions {
             stock = new ArrayList<>();
             for (Object f : factories) stock.add(((TaskActionFactory) f).create(instances).getClass());
         }
-        boolean custom = GeneratedSubclasses.unpack(task.getClass()) != JavaCompile.class ||
-                !stock.equals(task.getActions().stream().map(Object::getClass).collect(Collectors.toList()));
+        List<Action<? super Task>> actions = task.getActions();
+        int prefix = actions.size() - stock.size();
+        if (prefix < 0) return null;
+        for (int i = 0; i < stock.size(); i++)
+            if (actions.get(prefix + i).getClass() != stock.get(i)) return null;
+
+        List<Action<? super Task>> configure = new ArrayList<>();
+        for (int i = 0; i < prefix; i++) {
+            Action<? super Task> action = actions.get(i);
+            switch (implementation(action)) {
+                case "org.springframework.boot.gradle.plugin.JavaPluginAction$AdditionalMetadataLocationsConfigurer":
+                    // Let the installed plugin determine processor presence,
+                    // source-set locations and argument syntax for its version.
+                    configure.add(action);
+                    break;
+                case "net.ltgt.gradle.errorprone.ErrorPronePlugin$ConfigureForkingTaskAction":
+                    // Only selects the javac process. Keep the plugin's actual
+                    // ArgumentProviders for the shared compiler policy below.
+                    break;
+                default:
+                    return null;
+            }
+        }
+        List<String> original = task.getOptions().getCompilerArgs();
+        if (prefix > 0) model.put("compilerSetupActions", true);
+        if (configure.isEmpty()) return new ArrayList<>(original);
+        task.getOptions().setCompilerArgs(new ArrayList<>(original));
+        try {
+            for (Action<? super Task> action : configure) action.execute(task);
+            return new ArrayList<>(task.getOptions().getCompilerArgs());
+        } finally {
+            task.getOptions().setCompilerArgs(original);
+        }
+    }
+
+    private static String implementation(Action<?> action) {
+        Class<?> type = action.getClass();
+        if (!type.getName().equals("org.gradle.api.internal.AbstractTask$TaskActionWrapper"))
+            return type.getName();
+        try {
+            Field delegate = type.getDeclaredField("action");
+            delegate.setAccessible(true);
+            return delegate.get(action).getClass().getName();
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            return ""; // unknown Gradle wrapper: let the original task run
+        }
+    }
+
+    void describe(JavaCompile task, Map<String, Object> model) throws Exception {
+        List<String> arguments = configuredArguments(task, model);
+        boolean custom = arguments == null;
         if (custom) model.put("customCompileActions", true);
         List<CommandLineArgumentProvider> providers = task.getOptions().getCompilerArgumentProviders();
+        if (custom) arguments = new ArrayList<>(task.getOptions().getCompilerArgs());
+        for (CommandLineArgumentProvider provider : providers)
+            for (String argument : provider.asArguments()) arguments.add(argument);
+        model.put("compilerArgsPrivate", arguments);
+        model.put("compilerArgumentProviderCount", providers.size());
+        model.put("compilerArgumentProvidersUnmodeled", false);
         // Standard JavaCompile actions can still depend on source producers.
         // Keep their original inputs, including empty file trees, for warm builds.
         DeclaredOutputs.Inputs sources = new DeclaredOutputs.Inputs();
@@ -77,7 +138,7 @@ final class JavaCompileActions {
             preparation.exportTo(facts);
             model.put("sourcePreparation", facts);
         }
-        if (!custom && providers.isEmpty() && task.getOptions().getCompilerArgs().isEmpty() && generated.isEmpty()) return;
+        if (!custom && providers.isEmpty() && arguments.isEmpty() && generated.isEmpty()) return;
         // Only inputs registered by the build, not JavaCompile's annotated source
         // and classpath. Keep the file tree (including its filters) even when empty.
         DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
@@ -98,7 +159,7 @@ final class JavaCompileActions {
                 DeclaredOutputs.Inputs declared = ArgumentProviderInputs.collect(task, providers);
                 inputs.files.addAll(declared.files);
                 inputs.trees.addAll(declared.trees);
-                if (!inputs.files.isEmpty() || !inputs.trees.isEmpty()) model.put("fileBackedCompilerArguments", true);
+                if (!declared.files.isEmpty() || !declared.trees.isEmpty()) model.put("fileBackedCompilerArguments", true);
             }
             visit.invoke(task.getInputs(), collector);
             inputs.followProducers(task, new HashSet<>(), generated);

@@ -69,6 +69,17 @@ def test_optional_javac_diagnostics_follow_worker_errors_only_policy():
     assert profile.decisions[0].category == "optional_diagnostics_disabled"
 
 
+def test_diagnostic_limits_consume_only_their_numeric_value():
+    profile = classify_compiler_arguments([
+        "-parameters", "-Xmaxwarns", "5", "-Aname=two words", "-Xmaxerrs", "0", "-Werror",
+    ])
+    assert profile.method_parameters and profile.processor_options == {"name": "two words"}
+    assert profile.unresolved_arguments == ("-Werror",)
+    for value in ("-Xplugin:Other", "invalid", "2147483648"):
+        assert classify_compiler_arguments(["-Xmaxwarns", value]).unresolved_arguments == ("-Xmaxwarns", value)
+    assert classify_compiler_arguments(["-Xmaxerrs"]).unresolved_arguments == ("-Xmaxerrs",)
+
+
 def test_debug_arguments_follow_development_policy_without_changing_parameters():
     arguments = ["-g", "-g:none", "-g:lines,vars,source", "-deprecation", "-nowarn"]
     profile = classify_compiler_arguments([*arguments, "-Xplugin:Unknown"])

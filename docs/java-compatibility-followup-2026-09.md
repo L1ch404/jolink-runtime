@@ -9,6 +9,30 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 13 日：Gradle JavaCompile 动作与直接源码集依赖
+
+34 项原生路由里有 11 项带额外编译动作，实际解包看到的是 Spring Boot 的元数据
+配置（7 项）和 Error Prone 的进程配置（4 项）。不能把它们等同于任意字节码变换，
+也不能直接删除动作判断。Probe modules23 只识别标准编译器之前、作用已知的配置动作；
+项目另有未知动作时仍由 Gradle 完整执行。详见 [Gradle 编译路径](gradle-modules.zh-CN.md)。
+
+- `java-ddd-example`、`gradle-multi-project-example` 的原选测已走 JDT。前者还原了
+  直接依赖根项目 main、上游 test 的输出关系；后者实际执行配置处理器。
+  隔离入口验证 HTTP 启动、HotSwap、强制重启，不代表业务服务及外部依赖通过。
+- **仅去掉动作限制会引入回归**：`sample-boot-jpa` 在带 Lombok Builder 的 record 上
+  出现构造器／方法错误；`charity_hub` 的 Lombok 1.18.30 调用了旧版 ECJ
+  `Expression.print(int,StringBuffer)`；`gestalt` 的测试编译出现泛型参数不匹配。
+  三者原生选测分别 1/1、3/3、35/35。保留带配置动作且使用 Lombok 或实际 javac 插件
+  的原生路线。这个判断偏宽：`spring-blog-api` 单独试过 JDT，4/4 通过；后续需要
+  讨论怎样在不让普通语法错误重复编译的前提下，按实际兼容性进一步缩小范围。
+- **Lombok 版本兼容继续暂缓**：除上述样本外，`lion` 用原版 Lombok 1.18.12
+  单独试走 JDT 时，配置桥加载 `lombok.core.LombokConfiguration` 失败。这与下方
+  原生编译后的 JUnit 执行失败是两件事。本轮不修改项目依赖，不新增版本黑名单。
+- `lion` 原配置仍缺 JUnit EngineDiscoveryListener，独立统一 JUnit 版本后 1/1；
+  `springboot-security-open-template` 原配置仍缺 JDBC URL。均非编译失败，不算选测通过。
+  `sample-boot-jpa` 无改动复跑仍执行 bootBuildInfo；该次 compileJava、compileTestJava
+  均为 UP-TO-DATE，不是 Java 全量重编。后续单独看准备阶段复用。
+
 ## 12 月 11 日：Javadoc 阻塞及同类附件误选路
 
 固定版本：highdsa `ec97827d95fcd118535050a5e96efb6735d11499`、cicada

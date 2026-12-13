@@ -35,7 +35,7 @@ def test_compiler_configuration_on_test_launch_restart_and_reopen(tmp_path, mode
         if mode == "logging":
             options = '<verbose>true</verbose><showCompilationChanges>true</showCompilationChanges><staleMillis>1000</staleMillis>' \
                       '<failOnWarning>false</failOnWarning><enablePreview>false</enablePreview><compilerId>javac</compilerId><failOnError>true</failOnError>' \
-                      '<compilerArgs><arg>-verbose</arg><arg>-Xdiags:verbose</arg></compilerArgs>'
+                      '<compilerArgs><arg>-verbose</arg><arg>-Xdiags:verbose</arg><arg>-Xmaxwarns</arg><arg>5</arg></compilerArgs>'
         if strict:
             options = '<compilerArgs><arg>-Xlint:rawtypes</arg>' + ('<arg>-Werror</arg>' if mode == "werror" else '') + '</compilerArgs>'
             if mode == "failOnWarning":

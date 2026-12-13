@@ -41,7 +41,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules22";
+    private static final String VERSION = "0.1.0-modules23";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -260,6 +260,12 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                 if (module.equals(project) && exportScope.equals("test")) {
                     facts.put("test", result.get("test"));
                     facts.put("compileTestJava", result.get("compileTestJava"));
+                } else if (selection != null && !module.equals(project)) {
+                    SourceSet test = sets.findByName("test");
+                    if (test != null && graph.scopes.get(module).contains(test) && !graph.variants.contains(test)) {
+                        facts.put("test", sourceSet(module, test));
+                        facts.put("compileTestJava", compileTask((JavaCompile) module.getTasks().getByName(test.getCompileJavaTaskName()), graph));
+                    }
                 }
                 Map<String, Object> variants = new LinkedHashMap<>();
                 for (SourceSet s : graph.scopes.get(module)) {
@@ -469,15 +475,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         result.put("debug", task.getOptions().isDebug());
         result.put("fork", task.getOptions().isFork());
         result.put("incremental", task.getOptions().isIncremental());
-        result.put("compilerArgumentProviderCount",
-                task.getOptions().getCompilerArgumentProviders().size());
-        List<String> compilerArgs = new ArrayList<>(task.getOptions().getCompilerArgs());
-        for (org.gradle.process.CommandLineArgumentProvider provider : task.getOptions().getCompilerArgumentProviders()) {
-            for (String argument : provider.asArguments()) compilerArgs.add(argument);
-        }
-        result.put("compilerArgumentProvidersUnmodeled", false);
-        result.put("compilerArgsPrivate", compilerArgs);
-        result.put("compilerArgsIdentity", identity(compilerArgs));
+        result.put("compilerArgsIdentity", identity(result.get("compilerArgsPrivate")));
         result.put("annotationProcessorPath", orderedFiles(
                 task.getOptions().getAnnotationProcessorPath() == null
                         ? Collections.<File>emptySet()

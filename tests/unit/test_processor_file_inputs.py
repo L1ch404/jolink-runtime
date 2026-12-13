@@ -62,6 +62,32 @@ def test_build_preserves_observation_instead_of_postbuild_filesystem(tmp_path):
     assert tracker.refresh(sources) == {source}
 
 
+def test_boot_metadata_tracks_only_specific_files_in_all_resource_roots(tmp_path):
+    first, last = tmp_path / "one", tmp_path / "two words"
+    project = tmp_path / "workspace"
+    source = tmp_path / "Config.java"
+    sources = {source: project / "src/Config.java"}
+    key = "org.springframework.boot.configurationprocessor.additionalMetadataLocations"
+    options = {project: {key: f"{first},{last}"}}
+    tracker = ProcessorFileInputs()
+    tracker.configure(options)
+    tracker.refresh(sources)
+    tracker.built()
+    for root in (last, first):
+        file = root / "META-INF/additional-spring-configuration-metadata.json"
+        file.parent.mkdir(parents=True)
+        (root / "other.txt").write_text("ignored")
+        assert not tracker.refresh(sources)
+        file.write_text("{}")
+        assert tracker.refresh(sources) == {source}
+        tracker.built()
+    reopened = ProcessorFileInputs()
+    reopened.configure(options)
+    reopened.restore(tracker.snapshot())
+    file.unlink()
+    assert reopened.refresh(sources) == {source}
+
+
 def test_nonpaths_and_directory_contents_are_not_scanned(tmp_path, monkeypatch):
     tracker = ProcessorFileInputs()
     tracker.configure({tmp_path: {"flag": None, "empty": "", "mode": "enabled",

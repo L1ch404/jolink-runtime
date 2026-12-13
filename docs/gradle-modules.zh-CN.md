@@ -20,7 +20,7 @@ JDT 镜像同时遵循已声明的 SourceSet 和 JavaCompile 字符串过滤：�
 重开也复用。这是所选测试结果，不代表其多版本 JAR 的发布流程已经验收。
 
 Gradle 项目通过同一个 Probe 和同一套 MCP 工具使用两条编译路径。普通 Java 使用
-持久 JDT；选定范围需要混编、通过 `SourceSet.output.dir(...)` 声明额外输出，或定制了 Java 编译动作时，
+持久 JDT；选定范围需要混编、通过 `SourceSet.output.dir(...)` 声明额外输出，或有无法映射的 Java 编译动作时，
 Gradle 执行自己的任务。无需指定后端。
 
 如果项目传了当前 JDT 模型不能表达的 javac 参数，也由项目自己的 Gradle 执行原编译任务，
@@ -55,6 +55,10 @@ Gradle 执行自己的任务。无需指定后端。
 
 ### 已声明的额外输出
 
+直接依赖 `project(':lib').sourceSets.test.output` 和依赖项目制品不同。前者是文件依赖，
+Probe 从 Gradle 声明的生产任务定位所属源码集，不要求有历史 class。Fast Test 可以把
+上游的 main/test 分成独立工程，跟踪上游测试辅助类及其资源，不会因此选跑上游测试。
+
 当解析到的项目依赖属于另一个 SourceSet（例如 `testFixtures(project(":lib"))`），
 Probe 按实际 artifact 找到生产者，沿该 SourceSet 的依赖继续解析，交给 Gradle
 构建对应 classes 及已选择的 Jar。若运行路径选中 JAR，使用原生任务生成的实际 JAR
@@ -71,12 +75,24 @@ Probe 按实际 artifact 找到生产者，沿该 SourceSet 的依赖继续解�
 无变化不启动 Gradle；有变化则由 Gradle 决定哪些任务实际重做。
 回归入口：[Fast Test 与真实 HTTP 启动 / restart](../tests/e2e/test_gradle_declared_outputs.py)。
 
-### 原地改写已有 class，不声明额外输出
+### 编译配置动作与原地改写 class
 
 项目或插件可以给 `compileJava` / `compileTestJava` 追加 `doFirst`、`doLast`。
 Probe 比较配置完成后的任务类型和动作列表，与**当前 Gradle 发行版**给标准 JavaCompile
-安装的动作类型和顺序。不同就由 Gradle 执行整个任务；不尝试从回调内容猜测它是改 class
-还是只打印日志。只定制 test 不影响应用 main；上游 main 的定制会影响使用它的下游。
+安装的动作类型和顺序。只有标准编译动作完整保留、前面仅有已识别的配置动作时，才按其效果继续选择后端。
+
+- Spring Boot 的元数据动作由项目安装的插件计算参数。普通参数、动作追加的参数、参数
+  Provider 的值依次进入同一套分类逻辑。对多个附加元数据目录，仅跟踪每个目录的
+  `META-INF/additional-spring-configuration-metadata.json`，包括文件新建、变化和删除。
+- Error Prone 的进程配置动作本身不等于字节码变换。若实际传入 javac 插件参数，或同一
+  配置动作任务启用了 Lombok，保留原有 Gradle 编译。这个限制只作用于这批原先走原生的任务，
+  不改变无额外动作的 JDT 项目。不会在普通编辑出错后重试另一套编译器。
+- 额外的未知动作、自定义编译任务、编译后处理仍整体交给 Gradle；不会在探针阶段先运行
+  用户脚本试探副作用。只定制 test 不影响应用 main；上游 main 的定制会影响使用它的下游。
+
+回归入口：[真实 Spring Boot 元数据与配置变化](../tests/e2e/test_gradle_configuration_actions.py)、
+[直接依赖上游输出](../tests/e2e/test_gradle_task_queries.py)。
+
 回调显式注册的本地文件、目录与文件树进入同一套变更检测。若某个直接依赖的任务声明
 自己生产该输入，Probe 沿这条文件依赖链追溯原始输入；暖缓存比较原始文件，不把中间产物当成新改动。
 没有改动依然跳过 Gradle，

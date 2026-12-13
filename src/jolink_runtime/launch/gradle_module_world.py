@@ -53,6 +53,21 @@ def dormant_language_roots(modules):
     return next((m["dormant_language_roots"] for m in modules if m.get("dormant_language_roots")), {})
 
 
+def _compiler_bound_setup(task):
+    """Keep existing Gradle compiler integrations when moving setup-only tasks to JDT."""
+    if not task.get("compilerSetupActions"):
+        return False
+    args = task["compilerArgsPrivate"]
+    if any(arg.startswith("-Xplugin:") for arg in args):
+        return True
+    # An AST transformer isn't a portable annotation processor. A recognized
+    # pre-action doesn't establish that its ECJ and javac hooks are equivalent.
+    from .gradle_runtime_build_world import _processor_facts
+    return "-proc:none" not in args and any(
+        _processor_facts(Path(path))[1] for path in task["annotationProcessorPath"]
+    )
+
+
 def _compiler_settings(task: dict, *, native=False) -> dict:
     from .gradle_runtime_build_world import _processor_facts
 
@@ -122,7 +137,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     for source, compiler in scopes_and_tasks:
         candidates.update(_foreign_inputs(source, compiler))
     native = (model.get("compositeCompilation", False) or any(m.get("selectedVariants") for m in facts.values()) or any(needs_gradle(s, t) for s, t in scopes_and_tasks)
-              or mixed_sources_present(candidates))
+              or mixed_sources_present(candidates)
+              or any(_compiler_bound_setup(t) for _, t in scopes_and_tasks))
     output_sources = {}
     for item in facts.values():
         for source in (item["main"], item.get("test", {}), *item.get("selectedVariants", {}).values()):
@@ -265,6 +281,9 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                     modules[-1]["native_compile"][field] = values
             modules[-1]["source_roots"] = list(dict.fromkeys(p for s in (main, *variants) for p in s["languageRoots"]))
             modules[-1]["test_source_roots"] = item["test"]["languageRoots"] if test else []
+            if test and item["projectDirectory"] != selected:
+                # Track upstream test outputs as producer inputs, not selectable tests.
+                modules[-1]["source_roots"].extend(modules[-1]["test_source_roots"])
     target = next(item for item in modules if item["module_root"] == selected)
     if "runtimeLaunch" in model:
         target["runtime_module_path"] = classpath(model["runtimeLaunch"]["modulePath"], runtime=True)

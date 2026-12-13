@@ -18,7 +18,7 @@ from java_support import (
 
 @pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize(
-    "mode", ["ownership", "lazy-output", "parent-wrapper", "native-parent-wrapper"]
+    "mode", ["ownership", "lazy-output", "parent-wrapper", "native-parent-wrapper", "source-set-output"]
 )
 def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
     require_real_mcp_java_e2e()
@@ -103,13 +103,27 @@ def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
     )
     expected = tmp_path / "expected"
     expected.write_text("A")
-    write(
+    test_source = write(
         "app/src/test/java/example/AppTest.java",
         """package example; public class AppTest { @org.junit.Test public void value()throws Exception {
  org.junit.Assert.assertEquals(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(EXPECTED)),"UTF-8"),lib.Value.value()); }}""".replace(
             "EXPECTED", json.dumps(str(expected))
         ),
     )
+    if mode == "source-set-output":
+        with (root / "app/build.gradle").open("a") as script:
+            script.write("""dependencies {
+ testImplementation project(':tool').sourceSets.main.output
+ testImplementation project(':lib').sourceSets.test.output
+}
+""")
+        helper = write("lib/src/test/java/lib/Helper.java",
+                       'package lib; public class Helper { public static int n(){return 42;} }')
+        write("lib/src/test/resources/helper.txt", "present")
+        test_source.write_text(test_source.read_text().replace("org.junit.Assert.assertEquals(",
+            """org.junit.Assert.assertEquals(42, lib.Helper.n());
+ org.junit.Assert.assertNotNull(tool.Tool.class.getResourceAsStream("/helper.txt"));
+ org.junit.Assert.assertEquals("""))
     env = {
         **os.environ,
         "JAVA_HOME": home,
@@ -173,7 +187,18 @@ def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
                         return r
 
                     try:
-                        await test()
+                        cold = await test()
+                        if mode == "source-set-output":
+                            assert not cold.get("compile_backend"), cold
+                            if not reopen:
+                                original = helper.read_text()
+                                helper.write_text(original.replace("42", "41"))
+                                failed = await call("java_fast_test", **common, tests=["example.AppTest"])
+                                assert failed.get("failed_count") == 1, failed
+                                helper.write_text(original)
+                                await test()
+                            else:
+                                assert cold["compiled_source_count"] == 0, cold
                         assert "compile_ms" not in await test()
                         r = await call(
                             "java_application",

@@ -6,6 +6,20 @@ import stat
 from pathlib import Path
 
 
+def _option_files(options):
+    # Most -A values are opaque. Boot supplies ordered resource directories,
+    # not the actual input file. Track absent higher-priority files too.
+    for key, value in options.items():
+        if not value:
+            continue
+        if key == "org.springframework.boot.configurationprocessor.additionalMetadataLocations":
+            for root in value.split(","):
+                if Path(root).is_absolute():
+                    yield Path(root) / "META-INF/additional-spring-configuration-metadata.json"
+        elif Path(value).is_absolute():
+            yield Path(value)
+
+
 class ProcessorFileInputs:
     def __init__(self):
         self.paths: dict[Path, tuple[Path, ...]] = {}
@@ -13,11 +27,8 @@ class ProcessorFileInputs:
         self.observed: dict = {}
 
     def configure(self, scopes: dict[Path, dict]) -> None:
-        # -A values are opaque strings. Only accept a whole absolute filesystem
-        # path; do not guess relative bases, expand variables or scan directories.
         self.paths = {
-            project: tuple(dict.fromkeys(Path(value) for value in options.values()
-                                        if value and Path(value).is_absolute()))
+            project: tuple(dict.fromkeys(_option_files(options)))
             for project, options in scopes.items()
         }
         self.paths = {project: paths for project, paths in self.paths.items() if paths}

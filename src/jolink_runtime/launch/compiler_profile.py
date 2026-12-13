@@ -220,6 +220,14 @@ def classify_compiler_arguments(
             )
             index += 2
             continue
+        if (argument in {"-Xmaxwarns", "-Xmaxerrs"} and index + 1 < len(arguments)
+                and re.fullmatch(r"[0-9]{1,10}", str(arguments[index + 1]))
+                and int(arguments[index + 1]) <= 2**31 - 1):
+            # These limit javac's presentation, not whether compilation succeeds.
+            decisions.extend(CompilerArgumentDecision(str(value), "REDUNDANT_FOR_JDT", "diagnostic_limit")
+                             for value in arguments[index:index + 2])
+            index += 2
+            continue
         if argument in {"-Xlint", "-nowarn", "-deprecation", "-verbose", "-Xdiags:compact", "-Xdiags:verbose"} or argument.startswith(
             "-Xlint:"
         ):

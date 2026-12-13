@@ -232,6 +232,32 @@ def test_gradle_compile_action_uses_only_selected_scopes_and_preserves_inputs(tm
         assert target["native_compile"]["tasks"] == [t for _, _, t in scopes]
 
 
+@pytest.mark.parametrize(("args", "lombok", "native"), [
+    (["-parameters", "-Afoo=bar", "-Xmaxwarns", "5"], False, False),
+    (["-Xplugin:ErrorProne -XepDisableAllChecks"], False, True),
+    (["-parameters"], True, True),
+    (["-proc:none"], True, False),
+    (["-Werror"], False, True),
+])
+def test_gradle_setup_actions_preserve_independent_compiler_requirements(tmp_path, args, lombok, native):
+    from jolink_runtime.launch.gradle_module_world import module_world
+
+    root, model = _model(tmp_path)
+    processor = root / "processor"
+    (processor / "lombok" if lombok else processor).mkdir(parents=True)
+    model["compileJava"].update(compilerSetupActions=True, compilerArgsPrivate=args,
+                                annotationProcessorPath=[str(processor)])
+    main = dict(model["main"], classesTask=":classes", languageRoots=model["main"]["javaSourceDirectories"],
+                runtimeClasspath=model["compileJava"]["classpath"])
+    model.update(projectDirectory=str(root), rootDirectory=str(root), exportScope="runtime", main=main,
+                 modules=[dict(projectDirectory=str(root), main=main, compileJava=model["compileJava"])])
+    _, target, _ = module_world(model)
+    assert ("native_compile" in target) == native
+    if not native and "-Afoo=bar" in args:
+        assert target["processor_options"] == {"foo": "bar"}
+        assert target["method_parameters"]
+
+
 @pytest.mark.parametrize("paths", [None, [], ["second-root", "first-root"]])
 def test_gradle_source_path_preserves_unset_empty_and_order(tmp_path, paths):
     from jolink_runtime.launch.gradle_module_world import _compiler_settings
