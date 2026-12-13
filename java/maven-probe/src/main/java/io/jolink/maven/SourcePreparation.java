@@ -28,6 +28,8 @@ final class SourcePreparation {
     static final String POST_TEST = "jolink.post.test.executions";
     static final String POST_INPUTS = "jolink.post.test.inputs";
     static final String POST_PRODUCTS = "jolink.post.test.products";
+    static final String POST_KINDS = "jolink.post.test.kinds";
+    static final String POST_OUTPUTS = "jolink.post.test.outputs";
     private static final Set<String> MAIN = new HashSet<>(Arrays.asList(
         "generate-sources", "process-sources", "generate-resources", "process-resources"));
     private static final Set<String> TEST = new HashSet<>(Arrays.asList(
@@ -49,6 +51,8 @@ final class SourcePreparation {
         List<String> executions = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         List<String> post = new ArrayList<>();
+        List<String> postKinds = new ArrayList<>();
+        Set<String> postOutputs = new LinkedHashSet<>();
         Set<String> postInputs = new LinkedHashSet<>();
         session.setCurrentProject(project);
         try (ResourcePreparation resources = new ResourcePreparation();
@@ -90,7 +94,9 @@ final class SourcePreparation {
                 }
                 if (afterCompile) {
                     post.add(identity);
-                    collectPaths(execution.getConfiguration(), new PluginParameterExpressionEvaluator(session, execution), project, postInputs, false, true);
+                    PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
+                    postKinds.add(PostTestExecution.kind(execution, evaluator, project, postOutputs));
+                    collectPaths(execution.getConfiguration(), evaluator, project, postInputs, false, true);
                     continue; // Its input is compiled bytecode, not just prepared source.
                 }
                 Set<String> paths = new LinkedHashSet<>();
@@ -150,6 +156,8 @@ final class SourcePreparation {
             project.setContextValue(POST_PRODUCTS, new ArrayList<>(products));
             project.setContextValue(POST_INPUTS, new ArrayList<>(postInputs));
             project.setContextValue(POST_TEST, post);
+            project.setContextValue(POST_KINDS, postKinds);
+            project.setContextValue(POST_OUTPUTS, new ArrayList<>(postOutputs));
         } catch (MojoExecutionException error) {
             throw error;
         } catch (Exception error) {
@@ -207,6 +215,19 @@ final class SourcePreparation {
             // flattening them to directories also tracks excluded Java/temp files.
             if (resourceExecution && "resources".equals(child.getName())) continue;
             for (String attribute : child.getAttributeNames()) {
+                // Restrict a literal fileset prefix (e.g. src + testwebapp/**)
+                // without treating the entire source tree as an archive input.
+                if (post && "fileset".equals(child.getName()) && "dir".equals(attribute)) {
+                    String include = child.getAttribute("includes");
+                    if (include != null && include.matches("[a-zA-Z0-9_./-]+/\\*\\*") && !include.contains("..")) {
+                        Object base = evaluator.evaluate(child.getAttribute(attribute));
+                        if (base != null) {
+                            File path = new File(base.toString(), include.substring(0, include.length()-3));
+                            collectValue(path, true, evaluator, project, paths, true);
+                            continue;
+                        }
+                    }
+                }
                 if (!"implementation".equals(attribute) && !"default-value".equals(attribute))
                     collectPath(child.getAttribute(attribute), false, evaluator, project, paths, post);
             }

@@ -1,0 +1,263 @@
+"""Run selected Maven test goals against JDT output, never the compile lifecycle."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import shutil
+from tempfile import TemporaryDirectory
+import time
+import xml.etree.ElementTree as ET
+
+from .build_log import redacted_build_log_tail
+from .configuration_inputs import preparation_stamps
+from .contracts import BuildOperationSpec
+from .jdt_compile_session import JdtCompileError
+from .jdt_modules import module_name
+from .jdt_workspace_store import _atomic_json
+from .maven_native_session import maven_execution_command, prepare_execution_probe
+from .toolchain import JavaToolchainResolver
+
+logger = logging.getLogger(__name__)
+
+
+def _digest(value):
+    return hashlib.sha256(repr(value).encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _shape(path, descriptors):
+    """No method bytecode or debug tables. Only examine classes in the build delta."""
+    # Importing the Java adapter also initializes FastTestManager.
+    from ..adapters.java.classfile import ClassFileFormatError, read_class_file
+
+    try:
+        cls = read_class_file(path)
+    except ClassFileFormatError:
+        return _digest(path.read_bytes())
+    annotations = tuple(a for a in cls.metadata if a[0] in ("RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations"))
+    shape = (cls.binary_name, cls.access_flags, cls.super_binary_name, cls.interfaces, annotations)
+    if descriptors:
+        shape += tuple((member.layout, member.metadata) for member in (*cls.fields, *cls.methods))
+    return _digest(shape)
+
+
+def _resources(module, destination):
+    for root in module.get("test_resource_roots", ()):
+        if Path(root).is_dir():
+            shutil.copytree(root, destination, dirs_exist_ok=True)
+
+
+class MavenTestPost:
+    @classmethod
+    def create(cls, world, compiler, snapshot):
+        plan = next((m["maven_post"] for m in world.modules if "maven_post" in m), None)
+        if plan:
+            return cls(plan, world, compiler, snapshot)
+        return None
+
+    def __init__(self, plan, world, compiler, snapshot):
+        self.plan = plan
+        self.compiler = compiler
+        self.modules = world.modules
+        self.tasks = {module_name(m["module_root"]): m for m in self.modules if m.get("post_test_executions")}
+        self.kinds = {k for m in self.tasks.values() for k in m["post_test_kinds"]}
+        self.root = compiler.root / "post-test"
+        self.state_file = self.root / "state.json"
+        self.inputs = [p for m in self.tasks.values() for p in m["post_test_inputs"]]
+        self.resources = {}
+        self.merge = set()
+        for name, module in self.tasks.items():
+            tests = Path(module["test_output_directory"])
+            for output in map(Path, module["post_test_outputs"]):
+                if output.is_relative_to(tests):
+                    self.resources[name] = self.root / name / "resources"
+                    relative = output.relative_to(tests)
+                    if any((Path(r) / relative).is_file() for r in module["test_resource_roots"]):
+                        self.merge.add(name)
+        # Only archives and same-name resource merges consume the prepared tree.
+        # Use its existing snapshot, not an extra scan or unrelated plugin logs.
+        resource_paths = tuple(str(Path(r)) + os.sep for name, m in self.tasks.items()
+                               if name in self.merge or "archive" in self.kinds for r in m["test_resource_roots"])
+        resources = {k: v for k, v in snapshot["preparation_stamps"].items() if k.startswith(resource_paths)}
+        self.config = hashlib.sha256(json.dumps([
+            plan, snapshot["inputs"], snapshot["environment_inputs"], resources,
+            [(m["post_test_executions"], m["post_test_outputs"]) for m in self.tasks.values()],
+        ], sort_keys=True).encode()).hexdigest()
+        try:
+            self.state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            self.state = None
+        if self.state and self.state["config"] != self.config:
+            self.invalidate()
+        self.shapes = self.state["shapes"] if self.state else None
+
+    def invalidate(self):
+        self.state = None
+        self.state_file.unlink(missing_ok=True)
+
+    def _signature(self, relative):
+        if relative.endswith(".class"):
+            _, path = self.compiler.class_file(relative)
+            return _shape(path, "descriptors" in self.kinds)
+        # Plexus also consumes source Javadoc, even when the class bytes are identical.
+        path = self.compiler.private_project / relative
+        return _digest(re.findall(rb"/\*\*.*?\*/", path.read_bytes(), re.S))
+
+    def _files(self, build):
+        if build is not None:
+            yield from build.changed_classes
+            if "descriptors" in self.kinds:
+                yield from (s for s in build.compiled_source_units if "_test/src/" in s)
+            return
+        # Cold baseline (also used after an interrupted or failed post step).
+        for project in self.compiler.projects:
+            name = project["name"]
+            private = self.compiler.private_project / name
+            for path in (private / "bin").rglob("*.class"):
+                yield name + "/" + path.relative_to(private / "bin").as_posix()
+            if "descriptors" in self.kinds and project.get("scope") == "test":
+                for path in (private / "src").rglob("*.java"):
+                    yield path.relative_to(self.compiler.private_project).as_posix()
+
+    def observe(self, build):
+        if self.state is None:
+            self.shapes = None
+            return
+        if not build.compile_ok or build.actual_build_kind == "FULL":
+            self.shapes = None
+            self.invalidate()
+            return
+        if self.kinds == {"archive"}:
+            # Only archive executions that consume test outputs are detached.
+            # A main edit matters when it actually changes a test output.
+            prefixes = tuple(name + "_test/" for name in self.tasks)
+            changed = any(p.startswith(prefixes) for paths in (
+                build.changed_classes, build.deleted_classes, build.changed_resources, build.deleted_resources
+            ) for p in paths)
+        else:
+            changed = bool(build.deleted_classes or build.deleted_source_units or
+                           build.changed_resources or build.deleted_resources)
+            for path in (*build.deleted_classes, *build.deleted_source_units):
+                self.shapes.pop(path, None)
+            for path in self._files(build):
+                signature = self._signature(path)
+                changed |= self.shapes.get(path) != signature
+                self.shapes[path] = signature
+        if changed:
+            self.invalidate()
+
+    def _outputs(self):
+        for name, module in self.tasks.items():
+            tests = Path(module["test_output_directory"])
+            for output in map(Path, module["post_test_outputs"]):
+                if output.is_relative_to(tests):
+                    yield self.resources[name] / output.relative_to(tests)
+                if "archive" in module["post_test_kinds"]:
+                    yield output
+
+    def ensure(self, project, attempt, supervisor):
+        inputs = preparation_stamps(self.inputs)
+        if (self.state is not None and self.state["inputs"] == inputs and
+                self.state["outputs"] == preparation_stamps(self._outputs())):
+            return
+        self.invalidate()
+        attempt.state = "compiling"
+        started = time.monotonic()
+        self.root.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=self.root) as temp:
+            self._execute(Path(temp), project, attempt, supervisor)
+        if self.shapes is None:
+            self.shapes = {} if self.kinds == {"archive"} else {p: self._signature(p) for p in self._files(None)}
+        state = {"config": self.config, "inputs": inputs, "outputs": preparation_stamps(self._outputs()),
+                 "shapes": self.shapes}
+        _atomic_json(self.state_file, state)
+        self.state = state
+        attempt.post_test_ms = round((time.monotonic() - started) * 1000, 1)
+        logger.info("maven.post_test.completed goals=%s elapsed_ms=%s",
+                    [m["post_test_executions"] for m in self.tasks.values()], attempt.post_test_ms)
+
+    def _execute(self, directory, project, attempt, supervisor):
+        probe = prepare_execution_probe(self.plan, directory)
+        manifest = ET.Element("modules")
+        for module in self.modules:
+            name = module_name(module["module_root"])
+            build = directory / name
+            original = Path(module["build_directory"])
+            tests = Path(module["test_output_directory"])
+            classes = self.compiler.private_project / name / "bin"
+            test_classes = self.compiler.private_project / (name + "_test") / "bin"
+            if name in self.tasks:
+                # Recreate the input view from compiler output + prepared resources.
+                # Never merge stale plugin products from a previous invocation.
+                staged = build / tests.relative_to(original)
+                staged.mkdir(parents=True)
+                if name in self.merge or "archive" in self.kinds:
+                    _resources(module, staged)
+                if test_classes.is_dir():
+                    shutil.copytree(test_classes, staged, dirs_exist_ok=True)
+                test_classes = staged
+            entry = ET.SubElement(manifest, "module", root=module["module_root"],
+                                  build=str(build), classes=str(classes), testClasses=str(test_classes))
+            for source in module.get("test_source_roots", ()):
+                ET.SubElement(entry, "test").text = source
+            for goal in module.get("post_test_executions", ()):
+                ET.SubElement(entry, "post").text = goal
+
+        log = self.root / "maven.log"
+        root = Path(self.plan["build_root"])
+        command = maven_execution_command(self.plan, root, project.module_root, probe, manifest, post_only=True)
+        result = supervisor.run(BuildOperationSpec(
+            argv=command, cwd=root, environment=JavaToolchainResolver.maven_environment(project.build_jdk),
+            output_capture=log, operation_name="maven_test_post", timeout_seconds=attempt.bootstrap_timeout_seconds,
+            max_output_bytes=16 * 1024 * 1024,
+        ), owner=attempt.owner)
+        attempt.require_not_cancelled()
+        if not result.succeeded:
+            raise JdtCompileError("MAVEN_TEST_POST_FAILED", "Maven test post-processing failed.",
+                                  context={"diagnostics": [{"message": "\n".join(redacted_build_log_tail(log))}],
+                                           "compile_log": str(log)})
+        for name, module in self.tasks.items():
+            self._publish(directory / name, name, module)
+
+    def _publish(self, build, name, module):
+        resources = self.resources.get(name)
+        if resources:
+            if resources.exists():
+                shutil.rmtree(resources)
+            resources.mkdir(parents=True)
+            if name in self.merge:
+                _resources(module, resources)
+        tests = Path(module["test_output_directory"])
+        for output in map(Path, module["post_test_outputs"]):
+            staged = build / output.relative_to(module["build_directory"])
+            archive = "archive" in module["post_test_kinds"]
+            if not staged.is_file():
+                if archive:
+                    raise JdtCompileError("MAVEN_TEST_PRODUCT_MISSING", f"Missing test archive: {output.name}")
+                continue
+            if output.is_relative_to(tests):
+                dest = resources / output.relative_to(tests)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(staged, dest)
+            if archive:
+                # Some tests open the archive by its configured path, not via ClassLoader.
+                output.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(staged, output)
+
+    def classpath(self, entries):
+        result = list(entries)
+        for name, path in self.resources.items():
+            module = self.tasks[name]
+            roots = {Path(r) for r in module["test_resource_roots"]}
+            position = next((i for i, p in enumerate(result) if p in roots), None)
+            if position is None:
+                output = self.compiler.private_project / (name + "_test") / "bin"
+                position = result.index(output) + 1 if output in result else 0
+            if name in self.merge:
+                result = [p for p in result if p not in roots]
+            result.insert(position, path)
+        return tuple(result)

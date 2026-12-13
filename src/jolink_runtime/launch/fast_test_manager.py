@@ -29,6 +29,7 @@ from .build_log import redacted_build_log_tail as _redacted_build_log_tail
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import attach_maven_native
+from .maven_test_post import MavenTestPost
 from .maven_compiler_policy import jdt_preference
 from .lombok_capabilities import native_compiler_warnings
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
@@ -111,6 +112,7 @@ class _FastTestProject:
     runner_support_provenance: dict[str, Any]
     session_root: Path
     workspace_lease: Any
+    test_post: MavenTestPost | None = None
     configuration_snapshot: dict[str, Any] = field(default_factory=dict)
     skipped_compiler_checks: tuple[str, ...] = ()
     skipped_build_steps: tuple[str, ...] = ()
@@ -153,6 +155,7 @@ class TestAttempt:
     compile_ms: float | None = None
     runner_ms: float | None = None
     post_test_freshness_ms: float | None = None
+    post_test_ms: float | None = None
     compiled_source_count: int | None = None
     compile_backend: str | None = None
     compiled_source_units: tuple[str, ...] = ()
@@ -203,6 +206,7 @@ class TestAttempt:
             "compile_ms",
             "runner_ms",
             "post_test_freshness_ms",
+            "post_test_ms",
             "compiled_source_count",
         ):
             value = getattr(self, name)
@@ -452,6 +456,8 @@ class FastTestManager:
                     attempt.state = "compiling"
                     attempt.require_not_cancelled()
                     compiled = project.compiler.compile(selected_sources)
+                    if getattr(project, "test_post", None):
+                        project.test_post.observe(compiled)
                     attempt.require_not_cancelled()
                     attempt.record_compilation(compiled)
                     if not compiled.main_compile_ok or not compiled.test_compile_ok:
@@ -499,6 +505,8 @@ class FastTestManager:
                     }
                     return
                 attempt.require_not_cancelled()
+                if getattr(project, "test_post", None):
+                    project.test_post.ensure(project, attempt, self._supervisor)
                 attempt.state = "running"
                 test_attempt = (
                     project.session_root
@@ -1477,6 +1485,9 @@ class FastTestManager:
         configuration_snapshot: dict[str, Any],
     ) -> _FastTestProject:
         attempt.require_not_cancelled()
+        post = MavenTestPost.create(world, compiler, configuration_snapshot)
+        if post:
+            post.observe(full)
         if not full.compile_ok:
             raise FastTestManagerError(
                 "JDT_TEST_COMPILE_FAILED" if workspace.reusable else "JDT_TEST_FULL_COMPILE_FAILED",
@@ -1491,10 +1502,18 @@ class FastTestManager:
         self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
         attempt.require_not_cancelled()
         return self._project_from_world(world=world, build_jdk=build_jdk, compiler=compiler,
-            workspace=workspace, configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend)
+            workspace=workspace, configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend,
+            test_post=post)
 
     @staticmethod
-    def _project_from_world(*, world, build_jdk, compiler, workspace, configuration_snapshot, compile_backend):
+    def _project_from_world(*, world, build_jdk, compiler, workspace, configuration_snapshot, compile_backend,
+                            test_post=None):
+        post = test_post or MavenTestPost.create(world, compiler, configuration_snapshot)
+        classpath = (
+            *(compiler.runtime_classpath(world.resource_roots) if compile_backend in {"gradle_native", "maven_native"}
+              else (path for path in world.resource_roots if path.is_dir())),
+            *(compiler.runtime_classpath(world.test_runtime_classpath) if world.modules else world.test_runtime_classpath),
+        )
         return _FastTestProject(
             build_system=world.build_system,
             project_root=world.project_root,
@@ -1512,11 +1531,8 @@ class FastTestManager:
             test_executions=world.test_executions,
             framework_options=world.framework_options,
             compiler=compiler,
-            runtime_classpath=(
-                *(compiler.runtime_classpath(world.resource_roots) if compile_backend in {"gradle_native", "maven_native"}
-                  else (path for path in world.resource_roots if path.is_dir())),
-                *(compiler.runtime_classpath(world.test_runtime_classpath) if world.modules else world.test_runtime_classpath),
-            ),
+            test_post=post,
+            runtime_classpath=post.classpath(classpath) if post else classpath,
             upstream_source_roots=world.upstream_source_roots,
             runner_support_provenance=dict(
                 world.runner_support_provenance

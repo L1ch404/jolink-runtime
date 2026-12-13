@@ -72,7 +72,7 @@ public class ArtifactTest {
     async def scenario(reopened=False):
         with temporary_stderr() as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
-                async def check(warm=False):
+                async def check(warm=False, compiled=True, post=True):
                     r = dict((await session.call_tool("java_fast_test",args)).structuredContent)
                     with anyio.fail_after(150):
                         while r.get("status") in {"starting","bootstrapping","compiling","running"}:
@@ -82,9 +82,10 @@ public class ArtifactTest {
                     if not r.get("passed") and r.get("test_run_id"):
                         r = dict((await session.call_tool("java_fast_test", {"action":"result","test_run_id":r["test_run_id"]})).structuredContent)
                         (tmp_path/"failed-result.txt").write_text(str(r), encoding="utf-8")
-                    assert r.get("tests")==1 and r.get("passed") and r.get("compile_backend")=="maven_native",r
+                    assert r.get("tests")==1 and r.get("passed") and not r.get("compile_backend"),r
                     assert "org.codehaus.mojo:animal-sniffer-maven-plugin:check@check-api" in r["skipped_build_steps"], r
-                    assert (r.get("compiled_source_count")==0) if warm else ("compiled_source_count" not in r)
+                    assert (r["compiled_source_count"] > 0) == (compiled and not warm), r
+                    assert ("post_test_ms" in r) == (post and not warm), r
                 await check(warm=reopened)
                 if reopened:
                     # An explicit m2e execution still wins over the development
@@ -103,12 +104,22 @@ public class ArtifactTest {
                 await check(warm=True)
                 payload.write_text("payload-B+changed")
                 oracle.write_text("marker-A:payload-B+changed")
-                await check()
+                await check(compiled=False)
                 marker.write_text(marker.read_text().replace("marker-A","marker-new-B"))
                 oracle.write_text("marker-new-B:payload-B+changed")
                 await check()
+                # Maven must not run a test using the last successful archive
+                # after a failed post step, even on an unchanged retry.
+                hidden = project / "hidden"
+                payload.parent.rename(hidden)
+                for _ in range(2):
+                    failure = await call_workflow(session, "java_fast_test", args)
+                    assert failure.get("error_code") == "MAVEN_TEST_POST_FAILED", failure
+                    assert failure["compiled_source_count"] == 0 and "runner_ms" not in failure
+                hidden.rename(payload.parent)
+                await check(compiled=False)
                 (project/"target/my-test.zip").unlink()
-                await check()
+                await check(compiled=False)
                 port = reserve_local_port()
                 def live():
                     with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
@@ -122,7 +133,7 @@ public class ArtifactTest {
                     assert start.get("startup_state") == "ready" and live() == "api-A", start
                     api.write_text(api.read_text().replace("api-A", "api-B"))
                     expected_api.write_text("api-B")
-                    await check()
+                    await check(post=False)
                     assert live() == "api-A"
                     update = await call_workflow(session, "java_application", {"action":"restart","timeout":0})
                     assert update.get("ok") and live() == "api-B", update

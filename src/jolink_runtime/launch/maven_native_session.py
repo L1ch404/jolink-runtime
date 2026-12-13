@@ -112,7 +112,20 @@ def _config_stub(dest, original, *, imports=True):
 
 
 def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None):
-    if not any(m.get("native_main_compile") or (tests and (m.get("native_test_compile") or m.get("native_test_phase"))) for m in modules):
+    post = [m for m in modules if tests and m.get("post_test_executions")]
+    native = any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
+    if not native and not post:
+        return
+    plan = {
+        "command": list(maven_argv), "settings": str(settings) if settings else None,
+        "profiles": list(profiles), "repository": str(local_repository), "offline": offline,
+        "scope": "test" if tests else "runtime", "test_plugins": test_plugins,
+    }
+    kinds = {kind for m in post for kind in m.get("post_test_kinds", ())}
+    if (not native and kinds and (kinds <= {"types", "descriptors"} or kinds == {"archive"})
+            and all(len(m.get("post_test_kinds", ())) == len(m["post_test_executions"]) for m in post)):
+        selected = next(m for m in modules if Path(m["module_root"]) == target)
+        selected["maven_post"] = dict(plan, build_root=str(build_root))
         return
     for m in modules:
         # Maven will run the actual compiler configuration, including checks
@@ -133,12 +146,25 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
             "extraInputTrees": m.get("preparation_resource_sets", ()),
         }
         if Path(m["module_root"]) == target:
-            m["native_compile"]["maven"] = {
-                "command": list(maven_argv), "settings": str(settings) if settings else None,
-                "profiles": list(profiles), "repository": str(local_repository), "offline": offline,
-                "scope": "test" if tests else "runtime",
-                "test_plugins": test_plugins,
-            }
+            m["native_compile"]["maven"] = plan
+
+
+def maven_execution_command(plan, directory, target, probe, manifest, *, post_only=False):
+    ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
+    return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), "-s", str(probe.settings_file),
+            *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
+            *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
+            "-Dmaven.repo.local=" + plan["repository"], *(("--offline",) if plan["offline"] else ()),
+            *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
+            probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=" + ("post" if post_only else "true"),
+            "-Djolink.probe.scope=" + plan["scope"], "-Djolink.probe.targetDirectory=" + str(target),
+            "-Djolink.probe.outputDirectory=" + str(probe.output_directory))
+
+
+def prepare_execution_probe(plan, directory):
+    return ProductMavenProbe.load().prepare(attempt_directory=directory,
+        source_settings=Path(plan["settings"]) if plan["settings"] else None,
+        local_repository=Path(plan["repository"]), offline=plan["offline"])
 
 
 class MavenNativeSession(NativeCompileSession):
@@ -263,10 +289,7 @@ class MavenNativeSession(NativeCompileSession):
     def _command(self, inputs):
         plan = self.options
         directory = self._attempt_directory
-        probe = ProductMavenProbe.load().prepare(attempt_directory=directory,
-            source_settings=Path(plan["settings"]) if plan["settings"] else None,
-            local_repository=Path(plan["repository"]), offline=plan["offline"])
-        probe.output_directory.mkdir(parents=True, exist_ok=True)
+        probe = prepare_execution_probe(plan, directory)
         self._clean_reason = probe.output_directory / "source-removal-requires-clean.txt"
         manifest = ET.Element("modules")
         refresh = _deletion_refresh(self.modules, self.stamps, inputs, self._config_roots_changed)
@@ -283,15 +306,7 @@ class MavenNativeSession(NativeCompileSession):
                     if view is not None:
                         item.set("replaces", value)
                     item.text = str(view) if view is not None else value
-        ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
-        return (*plan["command"], "--batch-mode", "-f", str(self.directory/"pom.xml"), "-s", str(probe.settings_file),
-                *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
-                *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
-                "-Dmaven.repo.local=" + plan["repository"], *(("--offline",) if plan["offline"] else ()),
-                *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
-                probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=true",
-                "-Djolink.probe.scope=" + plan["scope"], "-Djolink.probe.targetDirectory=" + str(self.target),
-                "-Djolink.probe.outputDirectory=" + str(probe.output_directory))
+        return maven_execution_command(plan, self.directory, self.target, probe, manifest)
 
     def _build(self, run_operation=None):
         with TemporaryDirectory(prefix="native-maven-", dir=self.root) as directory:

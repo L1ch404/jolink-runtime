@@ -44,6 +44,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 if (p.getBasedir().getCanonicalFile().equals(target.getCanonicalFile())) selected = p;
             }
             output.mkdirs();
+            boolean postOnly = "post".equals(System.getProperty("jolink.probe.nativeCompile"));
+            if (postOnly) NativeCompilation.useCompilerOutputs(session.getProjects(), output);
             if (testClasses != null && !testClasses.trim().isEmpty()) {
                 selected = TestModuleSelection.select(session.getProjects(), selected, target,
                         testClasses, sourceFiles, output.toPath());
@@ -159,8 +161,9 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 ReactorArtifacts.bind(p, projects, packaged);
                 if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
                 if (System.getProperty("jolink.probe.nativeCompile") != null) {
+                    if (postOnly && !testsRequired.contains(p.getId())) continue;
                     NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog());
-                    if (packaged.contains(p)) production.execute(p, getLog());
+                    if (!postOnly && packaged.contains(p)) production.execute(p, getLog());
                     continue;
                 }
                 new SourcePreparation(executionPlans, pluginManager, getLog()).execute(session, p, testsRequired.contains(p.getId()));

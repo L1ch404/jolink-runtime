@@ -377,6 +377,9 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         out.append('}');
         stringList(out, "preparationNamedOutputs", contextPaths(SourcePreparation.NAMED_OUTPUTS), true);
         stringList(out, "postTestExecutions", contextPaths(SourcePreparation.POST_TEST), true);
+        stringList(out, "postTestKinds", contextPaths(SourcePreparation.POST_KINDS), true);
+        stringList(out, "postTestOutputs", contextPaths(SourcePreparation.POST_OUTPUTS), true);
+        field(out, "buildDirectory", project.getBuild().getDirectory(), true);
         stringList(out, "postTestInputs", contextPaths(SourcePreparation.POST_INPUTS), true);
         stringList(out, "postTestProducts", contextPaths(SourcePreparation.POST_PRODUCTS), true);
         if (System.getProperty("jolink.probe.testPlugins") != null)

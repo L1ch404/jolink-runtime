@@ -18,6 +18,28 @@ import org.w3c.dom.NodeList;
 /** Execute only the compiler and the selected post-test executions. The Probe already
  * ran source/resource preparation; do not replay unrelated lifecycle side effects. */
 final class NativeCompilation {
+    private static NodeList modules(File directory) throws Exception {
+        DocumentBuilderFactory xml = DocumentBuilderFactory.newInstance();
+        xml.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        return xml.newDocumentBuilder().parse(new File(directory, "compile-inputs.xml")).getElementsByTagName("module");
+    }
+
+    // Set these before resolving reactor dependencies: the workspace reader
+    // and the plugins must see the same JDT outputs, including upstream ones.
+    static void useCompilerOutputs(List<MavenProject> projects, File directory) throws Exception {
+        Map<File, MavenProject> byRoot = new HashMap<>();
+        for (MavenProject project : projects) byRoot.put(project.getBasedir().getCanonicalFile(), project);
+        NodeList modules = modules(directory);
+        for (int i=0; i<modules.getLength(); i++) {
+            Element item = (Element) modules.item(i);
+            MavenProject project = byRoot.get(new File(item.getAttribute("root")).getCanonicalFile());
+            project.setContextValue("jolink.original.build", project.getBuild().getDirectory());
+            project.getBuild().setOutputDirectory(item.getAttribute("classes"));
+            project.getBuild().setTestOutputDirectory(item.getAttribute("testClasses"));
+            project.getBuild().setDirectory(item.getAttribute("build"));
+        }
+    }
+
     static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
             BuildPluginManager plugins, File directory, boolean tests, Log log) throws MojoExecutionException {
         execute(session, project, plans, plugins, directory, tests, log, false);
@@ -30,13 +52,11 @@ final class NativeCompilation {
             session.setCurrentProject(project);
             Set<String> post = new HashSet<>();
             Map<String, Element> refresh = new HashMap<>();
-            DocumentBuilderFactory xml = DocumentBuilderFactory.newInstance();
-            xml.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            NodeList modules = (preparingArtifact ? xml.newDocumentBuilder().newDocument()
-                    : xml.newDocumentBuilder().parse(new File(directory, "compile-inputs.xml"))).getElementsByTagName("module");
-            for (int i=0; i<modules.getLength(); i++) {
+            boolean postOnly = "post".equals(System.getProperty("jolink.probe.nativeCompile"));
+            NodeList modules = preparingArtifact ? null : modules(directory);
+            for (int i=0; modules != null && i<modules.getLength(); i++) {
                 Element module = (Element) modules.item(i);
-                if (!new File(module.getAttribute("root")).equals(project.getBasedir())) continue;
+                if (!new File(module.getAttribute("root")).getCanonicalFile().equals(project.getBasedir().getCanonicalFile())) continue;
                 NodeList entries = module.getElementsByTagName("*");
                 for (int j=0; j<entries.getLength(); j++) {
                     Element item = (Element) entries.item(j);
@@ -52,22 +72,27 @@ final class NativeCompilation {
                     else if ("refresh".equals(item.getTagName())) refresh.put(item.getAttribute("goal"), item);
                 }
             }
+            if (postOnly && post.isEmpty()) return;
             String last = !tests ? "compile" : post.isEmpty() ? "test-compile" : "process-test-classes";
             for (MojoExecution e : plans.calculateExecutionPlan(session, project,
                     Collections.<Object>singletonList(new LifecycleTask(last)), false).getMojoExecutions()) {
                 String identity = e.getGroupId() + ":" + e.getArtifactId() + ":" + e.getGoal() + "@" + e.getExecutionId();
-                boolean compiler = "org.apache.maven.plugins".equals(e.getGroupId()) && "maven-compiler-plugin".equals(e.getArtifactId())
+                boolean compiler = !postOnly && "org.apache.maven.plugins".equals(e.getGroupId()) && "maven-compiler-plugin".equals(e.getArtifactId())
                     && ("compile".equals(e.getGoal()) || (tests && "testCompile".equals(e.getGoal())));
                 if (compiler || ("process-test-classes".equals(e.getLifecyclePhase()) && post.contains(identity))) {
                     plans.setupMojoExecution(session, project, e);
+                    if (postOnly) PostTestExecution.redirect(e.getConfiguration(),
+                            (String) project.getContextValue("jolink.original.build"), project.getBuild().getDirectory());
                     RequestedTests.configure(project, e, e.getConfiguration());
                     if (!e.getForkedExecutions().isEmpty()) throw new MojoExecutionException("Native compilation cannot replay a fork: " + identity);
                     if (compiler && refresh.containsKey(e.getGoal()))
                         refreshCompilerInputs(session, project, e, refresh.get(e.getGoal()), directory, log);
-                    log.info("joLink native compilation: " + identity);
+                    log.info((postOnly ? "joLink test post-processing: " : "joLink native compilation: ") + identity);
                     plugins.executeMojo(session, e);
+                    if (postOnly) post.remove(identity);
                 }
             }
+            if (postOnly && !post.isEmpty()) throw new MojoExecutionException("Missing test post-processing goals: " + post);
         } catch (Exception ex) {
             throw new MojoExecutionException("Native compilation failed: " + ex.getMessage(), ex);
         } finally { session.setCurrentProject(previous); }

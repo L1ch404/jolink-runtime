@@ -742,9 +742,13 @@ Fast Test 先验证改动 B 时运行的服务仍返回 3.13.1；调用 restart 
 
 ## C4：测试资源需要已编译的测试类（Winstone）
 
+2026-12-13 更新：这里的原生编译方案已拆分。Winstone 的测试 WAR 现在由原生
+AntRun 消费 JDT 测试产物，普通主方法体修改且测试输出不变时不重新打包。
+索引、描述符、归档及保留原生编译的范围见[测试编译后处理](maven-source-preparation.zh-CN.md)。
+
 项目在 `process-test-classes` 打包用于测试的 WAR。只执行到
 `process-test-resources` 太早：运行打包插件却没有新编译的 class，也是不正确的。
-现在 Probe 保留实际绑定的后置 goal；仅需要它的测试使用 Maven 原生 compiler
+最初 Probe 保留实际绑定的后置 goal；仅需要它的测试使用 Maven 原生 compiler
 和对应后置 Mojo，按生命周期计划顺序执行。不会再执行一遍源码准备，也不会执行
 Surefire 或整个 test 生命周期。运行时与 Fast Test 分别持有成功构建的私有产物。
 编译源码、声明的打包输入或生成的具名文件发生变化时重新构建；未修改时，包括

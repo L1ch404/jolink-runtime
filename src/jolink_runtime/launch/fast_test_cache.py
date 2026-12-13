@@ -23,7 +23,7 @@ from .configuration_inputs import (
 from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v29" if build_system == "gradle" else "jolink.fast-test-world.v28"
+    return "jolink.fast-test-world.v29"
 
 
 def _paths(values) -> tuple[Path, ...]:

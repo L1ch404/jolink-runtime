@@ -1,5 +1,39 @@
 # Maven 源码准备与生成（2026-09-12）
 
+## 2026-12-13：Fast Test 的测试编译后处理
+
+Maven Probe `0.1.0-fasttest77`，Maven 测试模型 v29。旧的测试模型重新导出一次。
+应用启动与 restart 不执行测试后处理。Fast Test 按下面的顺序处理：
+
+1. 首次或构建配置失效时，保存选中的 `process-test-classes` 执行项和输入输出。
+2. JDT 编译成功后才处理测试产物。输入未变且产物仍在时直接运行测试，重开 MCP 也一样。
+   首次没有组件时，保存成功的空结果。
+3. 需要更新时，复用 Maven 执行上下文的构造方式，在一次短进程中按原顺序执行选中的
+   Mojo。使用此次 JDT 的主/测试 class 和 Reactor 上游输出，不运行 Maven 编译目标、
+   Surefire 或 Build World 导出。此时结果中的 `post_test_ms` 是独立耗时，不计入 JDT 编译。
+4. 在私有目录重建，避免删除组件后带入旧索引。保留项目准备的同名测试资源，Runner
+   只看到一份合并结果。按相对文件路径打开的 ZIP/JAR/WAR 还会写到项目声明的路径。
+   后处理失败不调用 Runner，也不记为成功；不改源码重试时仍会执行失败的步骤。
+
+| 任务 | 何时需要重新处理 |
+| --- | --- |
+| Sisu `test-index` | 类型名、修饰符、继承关系、类注解及相关输入变化 |
+| Plexus `generate-test-metadata` | 另含成员元数据、测试源码 Javadoc 和手写描述文件 |
+| AntRun 的简单文件集归档 | 测试输出字节、资源或打包输入变化；仅修改主方法体且测试输出不变时复用 |
+
+判断以当前所选模块组为单位，失效时按依赖顺序执行该组的后处理。首次建立元数据基线，
+后续只解析 JDT 的变化文件。复杂 Ant 流程、未知执行项、归档和元数据混合的任务组，以及
+本来就有其他原生编译要求的项目仍由 Maven 编译。没有引入 Maven 常驻进程或 MCP 参数。
+
+回归：[索引和描述符](../tests/e2e/test_maven_test_metadata.py)、
+[归档和重试](../tests/e2e/test_maven_post_test_classes.py)。
+
+仍有独立的准备阶段成本：`versions` 的 Checkstyle 把主/测试源码目录列为输入，修改
+测试方法体实测仍会触发准备。部分 Apache 插件项目交替运行应用和测试后，
+`checkstyle-cachefile`、`rat.txt` 等文件的变化也会让准备快照失效。两种情况下，
+本轮都只增量编译了一个文件、没有重跑测试后处理。后续应单独区分检查报告与生成器输入，
+不要通过忽略所有准备输入来换取缓存命中。
+
 ## 2026-12-11：参数默认值、附件与插件依赖上下文
 
 读取 Mojo 配置时先用 Maven 的表达式求值器求参数值，结果为 `null` 才求 `default-value`。
@@ -16,7 +50,7 @@ Probe 用 Maven 自己的 ArtifactFactory 创建直接依赖，通过 Repository
 也不再解析一遍相同依赖。Reactor 主包生成后，两套依赖视图都绑定到实际产物。
 这修复的是已确认的依赖上下文缺口，不声称复制了 Maven 任意插件的全部生命周期语义。
 
-当前 Maven Probe 为 `0.1.0-fasttest73`，Test／启动模型为 v28／v23。旧模型重导出一次；
+当时 Maven Probe 为 `0.1.0-fasttest73`，Test／启动模型为 v28／v23。旧模型重导出一次；
 实际编译配置未变时仍可复用工作区，默认值补全确实改变编译配置时按新配置重建。
 后文版本号与阶段范围为历史记录。
 
@@ -55,6 +89,7 @@ Maven Probe 为 `0.1.0-fasttest71`，Test／启动模型为 v27／v22。旧模�
   → 没有缓存或输入变化：同一次 Maven Probe session 执行项目声明的准备 goal
   → 导出更新后的真实 source roots / classpath
   → 打开已有 JDT workspace，编译实际变化的 Java 文件
+  → 仅 Fast Test：按需执行测试后处理
   → 启动应用或运行测试
 ```
 
