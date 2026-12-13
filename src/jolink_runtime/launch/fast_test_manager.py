@@ -1225,6 +1225,7 @@ class FastTestManager:
             for value in unsupported_test_compiler
             if value not in {
                 "testCompile.parameters", "testParameters", "testCompile.proc",
+                "testCompile.enablePreview", "enablePreview",
                 "testCompile.annotationProcessorPaths",
                 "testCompile.annotationProcessorPathsUseDepMgmt",
                 "testCompile.annotationProcessors",

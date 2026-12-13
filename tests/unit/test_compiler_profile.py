@@ -74,10 +74,58 @@ def test_diagnostic_limits_consume_only_their_numeric_value():
         "-parameters", "-Xmaxwarns", "5", "-Aname=two words", "-Xmaxerrs", "0", "-Werror",
     ])
     assert profile.method_parameters and profile.processor_options == {"name": "two words"}
-    assert profile.unresolved_arguments == ("-Werror",)
+    assert profile.unresolved_arguments == ()
+    assert profile.native_reason() == "JAVAC_WARNINGS_AS_ERRORS"
     for value in ("-Xplugin:Other", "invalid", "2147483648"):
         assert classify_compiler_arguments(["-Xmaxwarns", value]).unresolved_arguments == ("-Xmaxwarns", value)
     assert classify_compiler_arguments(["-Xmaxerrs"]).unresolved_arguments == ("-Xmaxerrs",)
+
+
+@pytest.mark.parametrize("group", ["-Xdoclint", "-Xdoclint:all,-html/package", "-Xdoclint:-missing",
+                                   "-Xdoclint/package:com.example.*,-com.example.internal"])
+def test_doclint_is_visible_without_swallowing_other_checks(group):
+    profile = classify_compiler_arguments([group, "-Xplugin:ErrorProne", "-parameters", "-Xdoclint:typo"])
+    assert set(profile.skipped_checks) == {"DocLint", "Error Prone"}
+    assert profile.method_parameters and profile.unresolved_arguments == ("-Xdoclint:typo",)
+    assert profile.arguments_without_checks == ("-parameters", "-Xdoclint:typo")
+    assert not classify_compiler_arguments(["-Xdoclint:none"]).skipped_checks
+    assert classify_compiler_arguments([group, "-Werror"]).native_reason() == "JAVAC_WARNINGS_AS_ERRORS"
+
+
+def test_system_module_roots_are_additive_and_target_specific(tmp_path):
+    profile = classify_compiler_arguments(["--add-modules=java.sql,jdk.incubator.vector", "--add-modules",
+                                          "java.sql,java.compiler", "-parameters"])
+    assert profile.method_parameters
+    assert profile.add_modules == ("java.sql", "jdk.incubator.vector", "java.compiler")
+    assert profile.native_reason(17, tmp_path)
+    (tmp_path / "release").write_text('MODULES="java.base java.sql jdk.incubator.vector java.compiler"\n')
+    assert profile.native_reason(17, tmp_path) is None
+    assert profile.native_reason(8, tmp_path)
+    assert profile.native_reason(17, tmp_path, {"moduleName": "example"})
+    for arg in ("ALL-MODULE-PATH", "ALL-SYSTEM", "missing", "", "java.sql,"):
+        assert classify_compiler_arguments(["--add-modules", arg]).native_reason(17, tmp_path)
+    assert classify_compiler_arguments(["--add-modules"]).unresolved_arguments
+
+
+def test_preview_uses_the_pinned_ecj_level_only():
+    profile = classify_compiler_arguments(["--enable-preview"])
+    assert profile.enable_preview
+    assert profile.native_reason(26) is None
+    assert profile.native_reason(25) == "JAVAC_PREVIEW_LEVEL"
+    assert classify_compiler_arguments(["--enable-preview=false"]).unresolved_arguments
+
+
+def test_application_and_test_jvm_options_keep_scope_and_user_arguments():
+    from jolink_runtime.launch.jpms_runtime import compiler_vm_arguments
+
+    modules = [{"add_modules": ["java.sql", "jdk.incubator.vector"],
+                "test_compiler": {"add_modules": ["jdk.httpserver"], "enable_preview": True}}]
+    user = ("-ea", "--add-modules", "java.sql")
+    app = compiler_vm_arguments(user, modules)
+    assert app == (*user, "--add-modules=jdk.incubator.vector")
+    tests = compiler_vm_arguments(app, modules, tests=True)
+    assert tests == (*app, "--enable-preview", "--add-modules=jdk.httpserver")
+    assert compiler_vm_arguments(tests, modules, tests=True) == tests
 
 
 def test_debug_arguments_follow_development_policy_without_changing_parameters():

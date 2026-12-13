@@ -480,7 +480,8 @@ class ProjectLaunchPipeline:
             worker_max_heap_mb=max(m["worker_max_heap_mb"] for m in modules),
             skipped_compiler_checks=skipped_compiler_checks(modules),
             skipped_build_steps=skipped_preparation_steps(modules),
-            modules=modules if len(modules) > 1 or target.get("source_patterns") or target.get("native_compile") else ())
+            modules=modules if len(modules) > 1 or any(target.get(key) for key in
+                ("source_patterns", "native_compile", "enable_preview", "add_modules")) else ())
         plan = configuration.bind(plan, native=(snapshot,))
         runtime_jdk = self._select_runtime_java(
             context, intent, preferences, plan, build_jdk, log,

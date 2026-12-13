@@ -112,7 +112,7 @@
   "worker_artifact": {
     "filename": "net.jolink.runtime.jdt.worker_0.1.0.jar",
     "license_identity": "MIT AND EPL-2.0",
-    "sha256": "c5ad9d5637ca6ad4f1cd4d1877cdb70c7ace8412c11e1186c94f1a2a39166a1e"
+    "sha256": "c0b9685c14c27770affffb2cc2f9f1b511abe43ba57d587fd861b9825283aa46"
   },
   "equinox": {
     "launcher_filename": "org.eclipse.equinox.launcher_1.7.100.v20251111-0406.jar",
@@ -121,10 +121,10 @@
   "worker_java_minimum": 17,
   "worker_class_major": 61,
   "worker_build_provenance": {
-    "source_fingerprint": "800ae999ee5695843bf6e599f3f3cdaa377ab760ee3776f3fc0b5ec00560c3af",
-    "java_version_output": "openjdk version \"21.0.12.1\" 2026-08-18 LTS",
-    "javac_version_output": "javac 21.0.12.1",
-    "java_binary_sha256": "9be1d0a740ff6502df1a762145e62860f5de4b7e17658d9cb9498da3acf9d16c",
-    "javac_binary_sha256": "20ce8ae6a5771801267af082a573e02758e5004a25ef3cba71d14fc95897bb2f"
+    "source_fingerprint": "0b2b810cd5bd0e5db6dc32a47756223635e9048af2f2af0f36e4e194598c6555",
+    "java_version_output": "openjdk version \"21.0.8\" 2025-07-15 LTS",
+    "javac_version_output": "javac 21.0.8",
+    "java_binary_sha256": "0045ae168ee132bbf469a26fb17dac6d1dee431c9b7826474f3b6ee574a997c9",
+    "javac_binary_sha256": "7be7937fc6bae0ca89f0866f9ce94fc40a935dfb87806d3c701eca3402cfb90a"
   }
 }

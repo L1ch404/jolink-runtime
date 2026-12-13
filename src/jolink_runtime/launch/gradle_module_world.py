@@ -99,18 +99,31 @@ def _native_reason(model, scopes, candidates):
                 return "UNMAPPED_SOURCE_PRODUCER"
         if task.get("fileBackedCompilerArguments") or task.get("compilerArgumentProvidersUnmodeled"):
             return "DYNAMIC_COMPILER_INPUT"
-        if classify_compiler_arguments(task["compilerArgsPrivate"]).unresolved_arguments:
-            return "UNMAPPED_COMPILER_ARGUMENT"
+        profile = classify_compiler_arguments(task["compilerArgsPrivate"])
+        level = _target_level(task)
+        home = Path(task["compilerJavaHome"])
+        if profile.add_modules and task.get("compilerJavaVersion") != level:
+            # A newer javac's system modules aren't the API of an older --release.
+            try:
+                home = select_target_system_home((home,), level)
+            except JdtCompileError:
+                return "JAVAC_MODULE_RESOLUTION"
+        if reason := profile.native_reason(level, home, task.get("jpms")):
+            return reason
     if mixed_sources_present(candidates):
         return "MIXED_LANGUAGE_SOURCES"
     return None
+
+
+def _target_level(task):
+    return int(str(task.get("release") or task["targetCompatibility"]).removeprefix("1."))
 
 
 def _compiler_settings(task: dict, *, native=False) -> dict:
     from .gradle_runtime_build_world import _processor_facts
 
     args = task["compilerArgsPrivate"]
-    level = int(str(task.get("release") or task["targetCompatibility"]).removeprefix("1."))
+    level = _target_level(task)
     if native:
         # Gradle evaluates the actual toolchains, compiler plugins and APT; do
         # not translate them into ECJ options or claim checks were skipped.

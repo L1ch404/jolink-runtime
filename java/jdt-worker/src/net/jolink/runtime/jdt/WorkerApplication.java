@@ -76,8 +76,11 @@ public final class WorkerApplication implements IApplication {
     private final JavaModuleSupport javaModules = new JavaModuleSupport();
 
     void useProjectName(String name) { projectName = name; }
-    void configureModules(String paths, String patch, String reads, String exports) throws Exception {
-        javaModules.configure(paths, patch, reads, exports);
+    private boolean enablePreview;
+
+    void configureModules(String paths, String patch, String reads, String exports, String roots, boolean preview) throws Exception {
+        javaModules.configure(paths, patch, reads, exports, roots);
+        enablePreview = preview;
     }
     String moduleMetadata() throws Exception { return javaModules.metadata(project); }
     private boolean instrumentationEnabled;
@@ -298,7 +301,8 @@ public final class WorkerApplication implements IApplication {
             String aptProcessorsFile = arguments.get("apt-processors-file");
             String testClasspathFile = arguments.get("test-classpath-file");
             configureModules(arguments.get("module-path-file"), arguments.get("patch-module"),
-                    arguments.get("add-reads-file"), arguments.get("add-exports-file"));
+                    arguments.get("add-reads-file"), arguments.get("add-exports-file"),
+                    arguments.get("add-modules-file"), Boolean.parseBoolean(arguments.get("enable-preview")));
             initialize(
                     Paths.get(systemLibrariesFile),
                     sourceEncoding,
@@ -564,7 +568,7 @@ public final class WorkerApplication implements IApplication {
         options.put(
                 JavaCore.COMPILER_CODEGEN_METHOD_PARAMETERS_ATTR,
                 methodParameters ? JavaCore.GENERATE : JavaCore.DO_NOT_GENERATE);
-        options.put(JavaCore.COMPILER_PB_ENABLE_PREVIEW_FEATURES, JavaCore.DISABLED);
+        options.put(JavaCore.COMPILER_PB_ENABLE_PREVIEW_FEATURES, enablePreview ? JavaCore.ENABLED : JavaCore.DISABLED);
         // Set the compiler's APT switch with the rest of its options; enabling
         // AptConfig later can leave JavaProject reading an older preference node.
         options.put(CompilerOptions.OPTION_Process_Annotations,

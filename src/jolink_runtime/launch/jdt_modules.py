@@ -36,6 +36,7 @@ def compilation_modules(modules):
         "generated_source_directory",
         "processor_source_roots",
         "module_name", "module_descriptor", "module_path", "patch_module", "add_reads", "add_exports",
+        "add_modules", "enable_preview",
     }
     return tuple(
         {
@@ -235,7 +236,9 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 local = names.get(str(Path(entry)))
                 entries.append("project:" + local if local else entry)
             prefix = name + "."
-            for field in ("module_path", "add_reads", "add_exports"):
+            if module.get("enable_preview"):
+                properties.append(prefix + "enable_preview=true")
+            for field in ("module_path", "add_reads", "add_exports", "add_modules"):
                 values = module.get(field, ())
                 if field == "module_path":
                     values = ["project:" + names[str(Path(p))] if str(Path(p)) in names else str(p) for p in values]

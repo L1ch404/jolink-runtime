@@ -7,6 +7,29 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def compiler_vm_arguments(arguments, modules, *, tests=False):
+    """Carry preview bytecode and extra JDK roots into the consuming JVM."""
+    scopes = list(modules)
+    if tests:
+        scopes.extend(m["test_compiler"] for m in modules if m.get("test_compiler"))
+    result = list(arguments)
+    if "--enable-preview" not in result and any(s.get("enable_preview") for s in scopes):
+        result.append("--enable-preview")
+    roots = dict.fromkeys(root for s in scopes for root in s.get("add_modules", ()))
+    if not roots:
+        return tuple(result)
+    for index, arg in enumerate(arguments):
+        key, inline, value = arg.partition("=")
+        if key == "--add-modules":
+            if not inline and index + 1 < len(arguments):
+                value = arguments[index + 1]
+            for name in value.split(","):
+                roots.pop(name, None)
+    if roots:
+        result.append("--add-modules=" + ",".join(roots))
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class ModuleRuntime:
     name: str | None

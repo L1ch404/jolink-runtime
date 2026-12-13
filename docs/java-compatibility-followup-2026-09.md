@@ -9,6 +9,29 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
+## 12 月 13 日：编译参数、预览语法与附加系统模块
+
+Maven 和 Gradle 的 Fast Test、应用启动与 restart 共用编译参数分类。区分“选测通过”
+和“使用了 JDT”，原生编译也仍使用 joLink 的测试执行器和应用更新流程。
+
+| 参数 | 开发时的处理 |
+|---|---|
+| `-Werror`、Maven `failOnWarning=true` | 保留原生编译。ECJ 默认不报告可选告警，不能替代 javac 的告警致错规则。 |
+| `-Xdoclint` 及已识别的分组、访问级别和包选择 | JDT 快速编译不执行 javac DocLint。Fast Test 通过 `skipped_compiler_checks`、启动通过 warnings 提示；正式构建仍有可能因文档错误失败。显式 `-Xdoclint:none` 不提示。原生编译不报告跳过。 |
+| `--enable-preview`、Maven `enablePreview` | 当前 ECJ 3.46 只给 Java 26 开预览。旧级别由对应 JDK 的原生编译器处理，不升级用户项目。运行预览字节码仍需要版本匹配的 JDK。 |
+| `--add-modules` | 对非命名工程，识别目标 JDK 的系统模块，保留 JDT 的默认模块及依赖闭包，再合并指定模块。命名模块、补丁、聚合选项或无法确认的模块交给原生构建。 |
+
+测试 JVM 使用主源码及测试配置，应用不引入测试选项。预览和附加模块参数会补入对应
+JVM，保留已有参数。编译模型变更后首次启动和 Fast Test 各自刷新旧缓存。
+
+34 个原生路由样本中的 6 个固定仓库复测：VanillaGradle（2/2）、micronaut-llama3（1/1）
+改走 JDT；problem（1/1）、idiomatic-gradle（1/1）、ArchForge（3/3）保留严格告警检查，
+maven-surefire（6/6）仍需要原生上游制品。各库在隔离副本中加临时 HTTP 入口，检查
+启动、HotSwap 与强制重启后的响应，不代表完整业务服务或全量测试。ArchForge 的入口
+曾因 Error Prone 告警触发 `-Werror`，只修正临时入口后通过，未放宽项目配置。
+
+回归：[Maven / Gradle 参数与运行](../tests/e2e/test_compiler_options.py)。
+
 ## 12 月 13 日：Maven 测试后处理与 Plexus 描述符
 
 **已修复的边界**：同一个测试源码文件中，把相同的 Javadoc 从一个类或字段移到另一个，

@@ -6,9 +6,12 @@ import re
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 _MEMORY_ARGUMENT = re.compile(r"-J-Xm(?P<kind>[sx])(?P<size>\d+)(?P<unit>[kKmMgG]?)")
 _MAVEN_MEMORY = re.compile(r"(?P<size>\d+)(?P<unit>[kKmMgG]?)")
+_DOCLINT_GROUP = r"-?(?:all|accessibility|html|missing|reference|syntax)(?:/(?:public|protected|package|private))?"
+_DOCLINT = re.compile(rf"-Xdoclint(?::(?:none|{_DOCLINT_GROUP}(?:,{_DOCLINT_GROUP})*)|/package:-?[\w.$*]+(?:,-?[\w.$*]+)*)?")
 
 # These configure diagnostics, not Java generation. Keep unknown extensions
 # and source-rewriting modes out of this group; do not discard all -Xplugin.
@@ -115,14 +118,39 @@ class CompilerArgumentProfile:
     patch_modules: tuple[str, ...] = ()
     add_reads: tuple[str, ...] = ()
     add_exports: tuple[str, ...] = ()
+    add_modules: tuple[str, ...] = ()
+    enable_preview: bool = False
 
     @property
     def skipped_checks(self) -> tuple[str, ...]:
-        return (
-            ("Error Prone",)
-            if any(item.category == "javac_check" for item in self.decisions)
-            else ()
-        )
+        categories = {item.category for item in self.decisions}
+        return tuple(label for category, label in (("javac_check", "Error Prone"), ("doclint", "DocLint"))
+                     if category in categories)
+
+    def native_reason(self, level=None, java_home=None, jpms=None) -> str | None:
+        if any(d.category == "warnings_as_errors" for d in self.decisions):
+            return "JAVAC_WARNINGS_AS_ERRORS"
+        if self.unresolved_arguments:
+            return "UNMAPPED_COMPILER_ARGUMENT"
+        if self.enable_preview:
+            from .jdt_compile_session import SUPPORTED_JAVA_LEVELS
+            if level != max(SUPPORTED_JAVA_LEVELS):
+                return "JAVAC_PREVIEW_LEVEL"
+        if self.add_modules:
+            jpms = jpms or {}
+            if (not level or level < 9 or not java_home or self.patch_modules
+                    or jpms.get("moduleName") or jpms.get("patchModule")):
+                return "JAVAC_MODULE_RESOLUTION"
+            # A JDT limit-modules entry silently discards nonexistent names.
+            # Only translate known system roots, never aggregators or module-path artifacts.
+            try:
+                release = (Path(java_home) / "release").read_text(encoding="utf-8")
+            except OSError:
+                return "JAVAC_MODULE_RESOLUTION"
+            modules = re.search(r'^MODULES="([^"]+)"', release, re.MULTILINE)
+            if not modules or not set(self.add_modules).issubset(modules[1].split()):
+                return "JAVAC_MODULE_RESOLUTION"
+        return None
 
     @property
     def arguments_without_checks(self) -> tuple[str, ...]:
@@ -177,13 +205,15 @@ def classify_compiler_arguments(
     processor_options: dict[str, str | None] = {}
     module_path = None
     patches, reads, exports = [], [], []
+    modules = []
+    preview = False
     skipped = _skipped_check_arguments(arguments)
     index = 0
     while index < len(arguments):
         raw = arguments[index]
         argument = str(raw).strip()
         flag, equals, inline = argument.partition("=")
-        if flag in {"--module-path", "-p", "--patch-module", "--add-reads", "--add-exports"}:
+        if flag in {"--module-path", "-p", "--patch-module", "--add-reads", "--add-exports", "--add-modules"}:
             consumed = 1 if equals else 2
             if equals or index + 1 < len(arguments):
                 value = inline if equals else str(arguments[index + 1])
@@ -192,10 +222,28 @@ def classify_compiler_arguments(
                 elif flag == "--patch-module": patches.append(value)
                 elif flag == "--add-reads": reads.append(value)
                 elif flag == "--add-exports": exports.append(value)
+                elif flag == "--add-modules": modules.extend(value.split(","))
                 decisions.extend(CompilerArgumentDecision(str(a), "MAPPED_TO_JDT", "java_module_configuration")
                                  for a in arguments[index:index+consumed])
                 index += consumed
                 continue
+        if argument == "--enable-preview":
+            preview = True
+            decisions.append(CompilerArgumentDecision(argument, "MAPPED_TO_JDT", "preview"))
+            index += 1
+            continue
+        if argument == "-Werror":
+            decisions.append(CompilerArgumentDecision(argument, "REQUIRES_NATIVE", "warnings_as_errors"))
+            index += 1
+            continue
+        if _DOCLINT.fullmatch(argument):
+            disabled = argument == "-Xdoclint:none"
+            decisions.append(CompilerArgumentDecision(
+                argument, "REDUNDANT_FOR_JDT" if disabled else "SKIPPED_FOR_JDT",
+                "optional_diagnostics_disabled" if disabled else "doclint",
+            ))
+            index += 1
+            continue
         if index in skipped:
             decisions.append(
                 CompilerArgumentDecision(argument, "SKIPPED_FOR_JDT", "javac_check")
@@ -338,6 +386,7 @@ def classify_compiler_arguments(
         processor_options=processor_options,
         module_path=module_path, patch_modules=tuple(patches),
         add_reads=tuple(reads), add_exports=tuple(exports),
+        add_modules=tuple(dict.fromkeys(modules)), enable_preview=preview,
     )
 
 

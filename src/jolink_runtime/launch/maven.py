@@ -834,6 +834,8 @@ class MavenBuildSystemAdapter:
         configuration: ET.Element,
     ) -> tuple[str, ...]:
         values: list[str] = []
+        if cls._config_text(configuration, "enablePreview").casefold() == "true":
+            values.append("--enable-preview")
         arguments = configuration.find("./{*}compilerArgs")
         if arguments is not None:
             values.extend(

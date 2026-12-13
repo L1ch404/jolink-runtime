@@ -38,7 +38,8 @@ final class ModuleWorkspace {
             String tests = properties.getProperty(prefix + "tests");
             module.configureModules(properties.getProperty(prefix + "module_path"),
                     properties.getProperty(prefix + "patch_module"),
-                    properties.getProperty(prefix + "add_reads"), properties.getProperty(prefix + "add_exports"));
+                    properties.getProperty(prefix + "add_reads"), properties.getProperty(prefix + "add_exports"),
+                    properties.getProperty(prefix + "add_modules"), Boolean.parseBoolean(properties.getProperty(prefix + "enable_preview")));
             module.initialize(Paths.get(properties.getProperty(prefix + "classpath")),
                     properties.getProperty(prefix + "encoding"),
                     properties.getProperty(prefix + "level"),

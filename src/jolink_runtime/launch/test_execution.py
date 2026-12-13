@@ -13,7 +13,7 @@ from .fast_test import FastTestError
 from .source_selection import ant_pattern
 from .test_output import TestOutputLog
 from .toolchain import java_executable_path
-from .jpms_runtime import module_runtime, module_vm_arguments
+from .jpms_runtime import compiler_vm_arguments, module_runtime, module_vm_arguments
 
 # Maven owns batch scheduling/reporting; explicit development runs use one disposable Runner.
 _SCHEDULING = {
@@ -321,6 +321,8 @@ def run_test_executions(runner, project, attempt, directory):
         classpath = (project.compiler.test_output_directory, project.compiler.output_directory,
                      *project.runtime_classpath, *extra)
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
+        arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
+        options["jvm_arguments"] = arguments
         automatic = (execution or {}).get("useModulePath", getattr(project, "test_use_module_path", False))
         explicit = any(arg.partition("=")[0] in {"--module-path", "-p", "--patch-module"} for arg in arguments)
         modular = module_runtime(project.compiler, classpath, tests=True,

@@ -22,6 +22,8 @@ def module_configuration(facts, profile, *, basedir):
         "patch_paths": patch_paths,
         "add_reads": list(dict.fromkeys((*facts.get("addReads", ()), *profile.add_reads))),
         "add_exports": list(profile.add_exports),
+        "add_modules": list(profile.add_modules),
+        "enable_preview": profile.enable_preview,
     }
 
 

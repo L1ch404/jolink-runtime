@@ -18,7 +18,7 @@ from .project_session import JavaProjectSession
 from .runtime_preparation import prepared_runtime
 from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
-from .jpms_runtime import module_runtime, module_vm_arguments
+from .jpms_runtime import compiler_vm_arguments, module_runtime, module_vm_arguments
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .gradle_backend import verify_gradle_backend
 
@@ -58,6 +58,7 @@ class JdtLaunchService:
                 directory=prepared.jvm_plan.working_directory,
                 outputs={prepared.module_output: compiler.output_directory})
         return replace(prepared.jvm_plan, classpath=modular.classpath,
+            jvm_args=compiler_vm_arguments(authority.jvm_args, modules),
             module_name=modular.name, module_path=module_path, module_arguments=module_arguments,
             runtime_module_packages=compiler.capture_runtime_module_packages() if modular.name else {})
 

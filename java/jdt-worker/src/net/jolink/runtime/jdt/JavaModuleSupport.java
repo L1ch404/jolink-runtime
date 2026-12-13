@@ -16,6 +16,7 @@ import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jdt.core.IClasspathAttribute;
+import org.eclipse.jdt.internal.core.builder.ClasspathJrt;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTParser;
@@ -29,19 +30,22 @@ final class JavaModuleSupport {
     private String patchModule;
     private List<String> reads = List.of();
     private List<String> exports = List.of();
+    private List<String> additionalRoots = List.of();
     private boolean moduleMode;
 
-    void configure(String modulePathFile, String patchModule, String readsFile, String exportsFile) throws Exception {
+    void configure(String modulePathFile, String patchModule, String readsFile, String exportsFile,
+                   String rootsFile) throws Exception {
         modulePath = lines(modulePathFile);
         modularEntries = new LinkedHashSet<>();
         for (String entry : modulePath) modularEntries.add(key(entry));
         this.patchModule = patchModule == null || patchModule.isEmpty() ? null : patchModule;
         reads = lines(readsFile);
         exports = lines(exportsFile);
+        additionalRoots = lines(rootsFile);
     }
 
     void prepare(IProject project) {
-        moduleMode = !modulePath.isEmpty() || patchModule != null || !reads.isEmpty() || !exports.isEmpty()
+        moduleMode = !modulePath.isEmpty() || patchModule != null || !reads.isEmpty() || !exports.isEmpty() || !additionalRoots.isEmpty()
                 || Files.isRegularFile(project.getLocation().toFile().toPath().resolve("src/module-info.java"));
     }
 
@@ -58,6 +62,13 @@ final class JavaModuleSupport {
         // JDT's ModuleUpdater collects these globally from classpath attributes.
         // Put them on the one system entry, avoiding duplicate update edges.
         if (platform) {
+            if (!additionalRoots.isEmpty()) {
+                // LIMIT_MODULES replaces the default roots; javac --add-modules extends them.
+                // Ask the project's target JRT, not the Worker JVM, for the defaults.
+                Set<String> selected = new LinkedHashSet<>(new ClasspathJrt(entry, null, null).getModuleNames(null));
+                selected.addAll(additionalRoots);
+                result.add(JavaCore.newClasspathAttribute(IClasspathAttribute.LIMIT_MODULES, String.join(",", selected)));
+            }
             if (!reads.isEmpty()) result.add(JavaCore.newClasspathAttribute(IClasspathAttribute.ADD_READS, String.join(":", reads)));
             if (!exports.isEmpty()) result.add(JavaCore.newClasspathAttribute(IClasspathAttribute.ADD_EXPORTS, String.join(":", exports)));
         }

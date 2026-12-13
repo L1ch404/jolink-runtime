@@ -43,8 +43,10 @@ def _platform_home(build_jdk, compiler, mixed_target=None):
     return select_target_system_home((build_jdk.home,), compiler["target_level"])
 
 
-def _requires_native_compiler(compiler, profile, configurations):
-    return compiler["native_legacy"] or native_compiler_required(configurations, profile)
+def _requires_native_compiler(compiler, profile, configurations, home, jpms):
+    return compiler["native_legacy"] or native_compiler_required(
+        configurations, profile, level=compiler["target_level"], java_home=home, jpms=jpms
+    )
 
 
 def load_module_worlds(
@@ -93,6 +95,7 @@ def load_module_worlds(
         plugin = maven._find_build_plugin(main_scope, "maven-compiler-plugin")
         configurations = maven._compiler_configurations(plugin)
         profile = maven._compiler_argument_profile(configurations)
+        main_jpms = snapshot.get("jpms", {}).get("main", {})
         allowed_patches = [*snapshot["compileSourceRoots"], *snapshot["testCompileSourceRoots"], snapshot["outputDirectory"], snapshot["testOutputDirectory"]]
         if unrepresented_patches(profile, allowed_patches, directory):
             raise MavenProbeError("MAVEN_COMPILER_ARGUMENT_UNSUPPORTED", "External --patch-module inputs are not mapped to the JDT project.")
@@ -116,7 +119,7 @@ def load_module_worlds(
         modules.append(
             {
                 "module_root": str(directory),
-                **module_configuration(snapshot.get("jpms", {}).get("main", {}), profile, basedir=directory),
+                **module_configuration(main_jpms, profile, basedir=directory),
                 "source_roots": [
                     path
                     for path in snapshot["compileSourceRoots"]
@@ -185,7 +188,8 @@ def load_module_worlds(
             }
         )
         if (snapshot.get("nativeArtifactCompile") or any(str(path) in local_outputs for path in factories)
-                or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(compiler, profile, configurations)
+                or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(
+                    compiler, profile, configurations, target_home, main_jpms)
                 or lombok_reason
                 or any(p.is_relative_to(r) for p in replacements for r in snapshot["compileSourceRoots"])):
             modules[-1]["native_main_compile"] = True
@@ -205,7 +209,10 @@ def load_module_worlds(
             )
             test_configs = maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
             test_profile = maven._compiler_argument_profile(test_configs)
-            if (snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(test_model, test_profile, test_configs)
+            test_home = _platform_home(build_jdk, test_model, snapshot.get("testCompilerHighestTarget"))
+            test_jpms = snapshot.get("jpms", {}).get("test", {})
+            if (snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(
+                    test_model, test_profile, test_configs, test_home, test_jpms)
                     or any(p.is_relative_to(r) for p in replacements for r in snapshot["testCompileSourceRoots"])):
                 modules[-1]["native_test_compile"] = True
             if unrepresented_patches(test_profile, allowed_patches, directory):
@@ -220,16 +227,13 @@ def load_module_worlds(
                 modules[-1]["native_test_compile"] = True
                 modules[-1].setdefault("native_compiler_reasons", []).append(reason)
             modules[-1]["test_compiler"] = {
-                **module_configuration(snapshot.get("jpms", {}).get("test", {}), maven._compiler_argument_profile(
-                    maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))), basedir=directory),
-                "skipped_compiler_checks": list(maven._compiler_argument_profile(
-                    maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
-                ).skipped_checks),
+                **module_configuration(test_jpms, test_profile, basedir=directory),
+                "skipped_compiler_checks": list(test_profile.skipped_checks),
                 "source_level": test_model["source_level"],
                 "processor_source_roots": list(snapshot["testCompileSourceRoots"]),
                 "generated_source_directory": snapshot.get("generatedTestSourceOutputDirectory"),
                 "source_encoding": maven._source_encoding(scoped),
-                "target_java_home": str(_platform_home(build_jdk, test_model, snapshot.get("testCompilerHighestTarget"))),
+                "target_java_home": str(test_home),
                 "method_parameters": compiler_parameters(scoped),
                 "processor_entries": [str(path) for path in factories],
                 "lombok_entries": [str(path) for path in lombok],

@@ -23,9 +23,8 @@ def jdt_preference(name, values) -> bool:
     return bool(values) and name in defaults and all(v.lower() == defaults[name] for v in values)
 
 
-def native_compiler_required(configurations, profile) -> bool:
-    if profile.unresolved_arguments:
-        # Includes -Werror: optional javac warnings are not equivalent to ECJ's.
+def native_compiler_required(configurations, profile, *, level=None, java_home=None, jpms=None) -> bool:
+    if profile.native_reason(level, java_home, jpms):
         return True
     for config in configurations:
         for node in config:
@@ -35,7 +34,9 @@ def native_compiler_required(configurations, profile) -> bool:
                 return True
             if name == "compilerId" and value != "javac":
                 return True
-            if name in {"failOnWarning", "enablePreview", "forceJavacCompilerUse", "forceLegacyJavacApi"} and value.lower() == "true":
+            if name in {"failOnWarning", "forceJavacCompilerUse", "forceLegacyJavacApi"} and value.lower() == "true":
+                return True
+            if name == "enablePreview" and value.lower() == "true" and not profile.enable_preview:
                 return True
             if name == "createMissingPackageInfoClass" and value.lower() == "false":
                 return True
