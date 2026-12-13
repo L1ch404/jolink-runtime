@@ -305,7 +305,8 @@ def test_gradle_compile_action_uses_only_selected_scopes_and_preserves_inputs(tm
     (["-Xplugin:ErrorProne -XepPatchChecks:Foo"], False, True),
     (["-parameters"], True, False),
     (["-proc:none"], True, False),
-    (["-Werror"], False, True),
+    (["-Werror"], False, False),
+    (["-Werror", "-Xplugin:Unknown"], False, True),
 ])
 def test_gradle_setup_actions_preserve_independent_compiler_requirements(tmp_path, args, lombok, native):
     from jolink_runtime.launch.gradle_module_world import module_world
@@ -321,6 +322,8 @@ def test_gradle_setup_actions_preserve_independent_compiler_requirements(tmp_pat
                  modules=[dict(projectDirectory=str(root), main=main, compileJava=model["compileJava"])])
     _, target, _ = module_world(model)
     assert ("native_compile" in target) == native
+    if "-Werror" in args:
+        assert target.get("skipped_compiler_checks", []) == ([] if native else ["-Werror"])
     if not native and "-Afoo=bar" in args:
         assert target["processor_options"] == {"foo": "bar"}
         assert target["method_parameters"]

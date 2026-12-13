@@ -159,7 +159,7 @@ def load_module_worlds(
                 # from the directories whose Java files JDT mirrors.
                 "processor_source_roots": list(snapshot["compileSourceRoots"]),
                 "generated_source_directory": snapshot.get("generatedSourceOutputDirectory"),
-                "skipped_compiler_checks": list(profile.skipped_checks),
+                "skipped_compiler_checks": sorted(set(profile.skipped_checks).union(snapshot.get("compilerWarningPolicies", ()))),
                 "source_encoding": maven._source_encoding(main_scope),
                 "worker_min_heap_mb": max(profile.worker_min_heap_mb, minimum_heap),
                 "worker_max_heap_mb": max(profile.worker_max_heap_mb, maximum_heap),
@@ -228,7 +228,7 @@ def load_module_worlds(
                 modules[-1].setdefault("native_compiler_reasons", []).append(reason)
             modules[-1]["test_compiler"] = {
                 **module_configuration(test_jpms, test_profile, basedir=directory),
-                "skipped_compiler_checks": list(test_profile.skipped_checks),
+                "skipped_compiler_checks": sorted(set(test_profile.skipped_checks).union(snapshot.get("testCompilerWarningPolicies", ()))),
                 "source_level": test_model["source_level"],
                 "processor_source_roots": list(snapshot["testCompileSourceRoots"]),
                 "generated_source_directory": snapshot.get("generatedTestSourceOutputDirectory"),

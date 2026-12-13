@@ -176,10 +176,29 @@ public class App {
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("layout", ["default", "replacement", "equivalent-duplicate", "lint-duplicate"])
+@pytest.mark.parametrize("layout", ["default", "replacement", "equivalent-duplicate", "lint-duplicate",
+                                     "warning-duplicates", "warning-property"])
 def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layout):
     project, main, test, pom, env, java = _fixture(tmp_path, layout)
     transcript = tmp_path / "mcp-calls.jsonl"
+    warning_policy = layout.startswith("warning-")
+    if warning_policy:
+        tree = ET.parse(pom)
+        executions = tree.find(".//executions")
+        if layout == "warning-property":
+            ET.SubElement(tree.find(".//properties"), "maven.compiler.failOnWarning").text = "true"
+        for scope in ("main", "test"):
+            extra = deepcopy(executions.find(f"execution[id='user-selected-{scope}']"))
+            extra.find("id").text = "another-" + scope
+            config = extra.find("configuration")
+            ET.SubElement(config.find("compilerArgs"), "arg").text = "-Xlint:all"
+            if layout == "warning-duplicates":
+                if scope == "main":
+                    ET.SubElement(config.find("compilerArgs"), "arg").text = "-Werror"
+                else:
+                    ET.SubElement(config, "failOnWarning").text = "true"
+            executions.append(extra)
+        tree.write(pom, encoding="utf-8")
 
     async def run(session):
         arguments = dict(project_path=str(project), tests=["example.ScopeTest"], java_home=java,
@@ -191,6 +210,9 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
         with transcript.open("a", encoding="utf-8") as output:
             output.write(json.dumps({"arguments": arguments, "result": details}, ensure_ascii=False) + "\n")
         assert details.get("passed") is True and details.get("tests") == 1, details
+        if warning_policy:
+            expected = ["-Werror", "failOnWarning"] if layout == "warning-duplicates" else ["failOnWarning"]
+            assert details.get("skipped_compiler_checks") == expected, details
         return result
 
     def assert_class_versions():
@@ -229,7 +251,11 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
                     assert launched.get("startup_state") == "ready", launched
                     with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
                         assert connection.recv(100).decode() == "22"
-                    if layout == "lint-duplicate":
+                    if warning_policy:
+                        warnings = " ".join(launched["warnings"])
+                        assert ("-Werror" in warnings) == (layout == "warning-duplicates")
+                        assert ("failOnWarning" in warnings) == (layout == "warning-property")
+                    if layout == "lint-duplicate" or warning_policy:
                         main.write_text(main.read_text().replace("VALUE=20", "VALUE=30"), encoding="utf-8")
                         assert (await run(session))["compiled_source_count"] > 0
                         with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
@@ -250,17 +276,12 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("difference", ["platform", "parameters", "outputDirectory", "Werror",
-                                        "Werror-with-lint", "failOnWarning-property-with-lint"])
+@pytest.mark.parametrize("difference", ["platform", "parameters", "outputDirectory", "processor-option"])
 def test_differing_active_compiler_executions_are_not_silently_last_wins(tmp_path, difference):
     project, _, _, pom, env, java = _fixture(tmp_path, "replacement")
     tree = ET.parse(pom)
     executions = tree.find(".//executions")
     first = executions.find("execution[id='user-selected-main']")
-    if difference == "Werror-with-lint":
-        ET.SubElement(first.find("configuration/compilerArgs"), "arg").text = "-Werror"
-    elif difference == "failOnWarning-property-with-lint":
-        ET.SubElement(tree.find(".//properties"), "maven.compiler.failOnWarning").text = "true"
     extra = deepcopy(first)
     other_id = "other-main-pass"
     extra.find("id").text = other_id
@@ -272,7 +293,7 @@ def test_differing_active_compiler_executions_are_not_silently_last_wins(tmp_pat
     elif difference == "outputDirectory":
         ET.SubElement(config, "outputDirectory").text = "${project.build.directory}/other-classes"
     else:
-        ET.SubElement(config.find("compilerArgs"), "arg").text = "-Werror" if difference == "Werror" else "-Xlint:all"
+        ET.SubElement(config.find("compilerArgs"), "arg").text = "-Aprocessor.setting=other"
     executions.append(extra)
     tree.write(pom, encoding="utf-8")
 

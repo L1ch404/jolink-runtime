@@ -27,9 +27,11 @@ JUnit 4 项目在 Surefire/Failsafe provider properties 中配置的 `listener` 
   及`-g`系列参数不关闭它们。这是开发调试策略，不保证与正式Maven产物逐字节一致。
   反射用的`MethodParameters`仍按项目的`parameters/-parameters`设置处理。
 - 沿用只收集错误的诊断策略，`showWarnings/showDeprecation`及等价诊断参数不再
-  因true/false写法被拒绝；编译错误仍返回，未知扩展和`failOnWarning`没有一概忽略。
+  因true/false写法被拒绝。JDT 开发编译不把告警升级成错误：跳过的 `-Werror`
+  和 Maven `failOnWarning=true` 会列在 `skipped_compiler_checks` 中。编译错误仍返回，
+  正式构建及原生编译仍按项目配置执行。
 
-当前Test模型为v25、启动模型为v20，旧模型首次重新Probe；不要求删除缓存。
+旧模型首次重新 Probe；不要求删除缓存。
 后续仍按实际编译配置复用JDT状态，诊断/debug偏好变化不单独触发Java重编。
 
 冷Probe期间已知构建配置发生变化，会返回`BUILD_CONFIGURATION_CHANGED`并提示重试，

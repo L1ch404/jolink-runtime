@@ -11,6 +11,7 @@ from typing import Any
 from ..core.models import RuntimeResult
 from ..adapters.java.process_manager import ProcessStartCancelledError, ProcessStartupError
 from .contracts import LaunchErrorCode, LaunchPhase, RuntimeProcessState
+from .compiler_profile import compiler_check_warnings
 from .project_launcher import ProjectLaunchRequest
 from .controller import LaunchCancelled, LaunchContext, LaunchControlError, LaunchPipelineFailure
 from .jdt_compile_session import JdtCompileError
@@ -145,6 +146,9 @@ def _launch_compiled(
             attempt_directory
         )
         runtime._project_sessions[context.attempt_id] = session
+        runtime._project_warnings[context.attempt_id] = compiler_check_warnings(
+            retained.jdt_build_world_plan.skipped_compiler_checks
+        )
     session.retain_directory(attempt_directory)
     try:
         context.transition(LaunchPhase.RESOLVING_BUILD)

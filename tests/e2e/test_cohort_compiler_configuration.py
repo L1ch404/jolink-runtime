@@ -11,20 +11,23 @@ from test_build_configuration_mcp import project_fixture
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("mode", ["properties", "logging", "werror", "failOnWarning", "jupiter-api", "jupiter-mixed", "jupiter-plugin", "generated", "generated-indirect"])
+@pytest.mark.parametrize("mode", ["properties", "logging", "werror", "failOnWarning", "gradle-werror", "jupiter-api", "jupiter-mixed", "jupiter-plugin", "generated", "generated-indirect"])
 def test_compiler_configuration_on_test_launch_restart_and_reopen(tmp_path, mode):
     require_real_mcp_java_e2e()
     java = os.environ.get("JOLINK_TEST_JAVA17_HOME")
     if not java:
         pytest.skip("JDK 17 required")
-    system = "gradle" if mode.startswith("generated") else "maven"
+    system = "gradle" if mode.startswith("generated") or mode == "gradle-werror" else "maven"
     root, app, config, source, port = project_fixture(tmp_path, system, False)
     test_source = app / "src/test/java/example/ReadyTest.java"
-    strict = mode in {"werror", "failOnWarning"}
+    strict = mode in {"werror", "failOnWarning", "gradle-werror"}
+    check = "failOnWarning" if mode == "failOnWarning" else "-Werror"
     # The HTTP and test assertion must observe executable class content, not
     # merely a successful tool envelope or a fresh output timestamp.
     source.write_text(source.read_text().replace('Character.toString((char)s.read())', '"A"'))
-    if system == "maven":
+    if mode == "gradle-werror":
+        config.write_text(config.read_text() + "\ntasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xlint:rawtypes','-Werror'] }\n")
+    elif system == "maven":
         text = config.read_text().replace('<maven.compiler.source>8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target>',
                                           '<maven.compiler.release>17</maven.compiler.release>')
         options = ""
@@ -107,22 +110,35 @@ compileJava.dependsOn('generateDomain')
                         warm = await test()
                         assert warm.get("passed") is True, warm
                         assert warm.get("compiled_source_count") == 0, warm
+                        if strict:
+                            for result in (first, warm):
+                                assert result.get("skipped_compiler_checks") == [check], result
+                                assert any("Warnings were not treated as errors" in w for w in result["warnings"])
+                                assert not result.get("compile_backend")
                         started = await call("java_application", dict(common, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port()))
                         assert started.get("ok") is True and http() == ("B" if reopened else "A"), started
+                        if strict:
+                            assert any(check in w for w in started["warnings"]), started
                         if reopened:
                             continue
                         if strict:
                             warning = app / "src/main/java/example/Warning.java"
                             warning.write_text('package example; class Warning { java.util.List raw; }')
+                            warned = await test()
+                            assert warned["passed"] and warned["skipped_compiler_checks"] == [check], warned
+                            restart = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                            assert restart.get("ok") and http() == "A", restart
+                            assert any(check in w for w in restart["warnings"]), restart
+                            warning.write_text('package example; class Warning { MissingType broken; }')
                             failed = await test()
-                            assert failed.get("ok") is False, failed
-                            restart = await call("java_application", dict(action="restart", hot_swap=False, timeout=30))
-                            assert restart.get("ok") is False, restart
+                            assert failed.get("error_code") == "JDT_TEST_COMPILE_FAILED", failed
+                            restart = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                            assert restart.get("error_code") == "JDT_COMPILE_FAILED", restart
                             assert http() == "A"  # No failed compiler output published to the running application.
-                            warning.unlink()
+                            warning.write_text('package example; class Warning { java.util.List raw; }')
                             assert (await test()).get("passed") is True
-                        if system == "gradle":
+                        if mode.startswith("generated"):
                             (root / "grammar.txt").write_text("B")
                         else:
                             source.write_text(source.read_text().replace('return "A"', 'return "B"'))
@@ -130,8 +146,11 @@ compileJava.dependsOn('generateDomain')
                         changed = await test()
                         assert changed.get("passed") is True, changed
                         assert http() == "A", "Fast Test must not update the running application"
-                        restarted = await call("java_application", dict(action="restart", hot_swap=False, timeout=30))
+                        restarted = await call("java_application", dict(action="restart", hotswap=strict, timeout=30))
                         assert restarted.get("ok") is True and http() == "B", restarted
+                        if strict:
+                            assert restarted["apply_method"] == "hotswap"
+                            assert any(check in w for w in restarted["warnings"]), restarted
                     finally:
                         await call("java_application", dict(action="stop"))
     anyio.run(scenario)

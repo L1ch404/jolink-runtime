@@ -75,7 +75,9 @@ def test_diagnostic_limits_consume_only_their_numeric_value():
     ])
     assert profile.method_parameters and profile.processor_options == {"name": "two words"}
     assert profile.unresolved_arguments == ()
-    assert profile.native_reason() == "JAVAC_WARNINGS_AS_ERRORS"
+    assert profile.native_reason() is None
+    assert profile.skipped_checks == ("-Werror",)
+    assert "-Werror" not in profile.arguments_without_checks
     for value in ("-Xplugin:Other", "invalid", "2147483648"):
         assert classify_compiler_arguments(["-Xmaxwarns", value]).unresolved_arguments == ("-Xmaxwarns", value)
     assert classify_compiler_arguments(["-Xmaxerrs"]).unresolved_arguments == ("-Xmaxerrs",)
@@ -89,7 +91,10 @@ def test_doclint_is_visible_without_swallowing_other_checks(group):
     assert profile.method_parameters and profile.unresolved_arguments == ("-Xdoclint:typo",)
     assert profile.arguments_without_checks == ("-parameters", "-Xdoclint:typo")
     assert not classify_compiler_arguments(["-Xdoclint:none"]).skipped_checks
-    assert classify_compiler_arguments([group, "-Werror"]).native_reason() == "JAVAC_WARNINGS_AS_ERRORS"
+    checks = classify_compiler_arguments([group, "-Werror", "-Werror", "-Xplugin:ErrorProne"], fail_on_warning=True)
+    assert checks.native_reason() is None
+    assert checks.skipped_checks == ("Error Prone", "DocLint", "-Werror", "failOnWarning")
+    assert not checks.arguments_without_checks
 
 
 def test_system_module_roots_are_additive_and_target_specific(tmp_path):

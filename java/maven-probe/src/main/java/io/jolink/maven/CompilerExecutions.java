@@ -24,6 +24,7 @@ final class CompilerExecutions {
         MojoExecution execution;
         String moduleName;
         boolean strictComparison;
+        final Set<String> warningPolicies = new LinkedHashSet<>();
         private final Set<Set<String>> selections = new HashSet<>();
         boolean standardOutputs = true;
         int highestTarget;
@@ -38,7 +39,7 @@ final class CompilerExecutions {
                 generatedSourceDirectory = generatedDirectory;
                 strictComparison = strict;
             } else if (!Objects.equals(generatedSourceDirectory, generatedDirectory)
-                    || !equivalent(configuration, selected, strictComparison || strict)) ambiguous = true;
+                    || !equivalent(configuration, selected, strictComparison || strict, warningPolicies)) ambiguous = true;
             ids.add(id);
             configurations.add(selected);
         }
@@ -123,7 +124,6 @@ final class CompilerExecutions {
                         toolchainInPlan || selected.getChild("jdkToolchain") != null
                         || !"false".equalsIgnoreCase(setting(execution, evaluator, "fork", "false"))
                         || !setting(execution, evaluator, "executable", "").isEmpty()
-                        || !"false".equalsIgnoreCase(setting(execution, evaluator, "failOnWarning", "false"))
                         || !"javac".equals(setting(execution, evaluator, "compilerId", "javac")));
                 if (scope.execution == null) scope.execution = execution;
             }
@@ -154,16 +154,16 @@ final class CompilerExecutions {
     }
 
     /** Compare only; keep the original effective configuration for compilation and later validation. */
-    private static boolean equivalent(Xpp3Dom left, Xpp3Dom right, boolean strict) {
+    private static boolean equivalent(Xpp3Dom left, Xpp3Dom right, boolean strict, Set<String> policies) {
         if (canonical(left).toString().equals(canonical(right).toString())) return true;
         if (strict) return false;
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         if (javac == null) return false;
-        String first = optionalWarningKey(left, javac);
-        return first != null && first.equals(optionalWarningKey(right, javac));
+        String first = optionalWarningKey(left, javac, policies);
+        return first != null && first.equals(optionalWarningKey(right, javac, policies));
     }
 
-    private static String optionalWarningKey(Xpp3Dom source, JavaCompiler javac) {
+    private static String optionalWarningKey(Xpp3Dom source, JavaCompiler javac, Set<String> policies) {
         // Do not guess how a free-form string, old argument map or argfile was tokenized.
         for (String key : Arrays.asList("compilerArgument", "compilerArguments", "testCompilerArgument",
                                        "testCompilerArguments", "testCompilerArgs"))
@@ -180,18 +180,24 @@ final class CompilerExecutions {
                     String v = arg.getValue();
                     if (v == null || arg.getChildCount() != 0 || arg.getAttributeNames().length != 0
                             || (!"arg".equals(arg.getName()) && !"compilerArg".equals(arg.getName()))
-                            || v.equals("-Werror") || v.startsWith("-Xplugin:")) return null;
+                            || v.startsWith("-Xplugin:")) return null;
                     int operands = javac.isSupportedOption(v);
                     if (operands < 0 || j + operands >= field.getChildCount()) return null;
                     if (operands == 0 && ("-nowarn".equals(v) || "-deprecation".equals(v)
-                            || "-Xlint".equals(v) || v.startsWith("-Xlint:")))
+                            || "-Xlint".equals(v) || v.startsWith("-Xlint:") || "-Werror".equals(v))) {
+                        if ("-Werror".equals(v)) policies.add(v);
                         field.removeChild(j);
-                    else j += 1 + operands; // An operand that looks like a warning option is still an operand.
+                    } else j += 1 + operands; // An operand that looks like a warning option is still an operand.
                 }
                 if (field.getChildCount() == 0 && field.getValue() == null) copy.removeChild(i);
-            } else if (("showWarnings".equals(field.getName()) || "showDeprecation".equals(field.getName()))
+            } else if (("showWarnings".equals(field.getName()) || "showDeprecation".equals(field.getName())
+                    || "failOnWarning".equals(field.getName()))
                     && field.getAttributeNames().length == 0 && field.getChildCount() == 0 && ("true".equalsIgnoreCase(field.getValue())
-                    || "false".equalsIgnoreCase(field.getValue()))) copy.removeChild(i);
+                    || "false".equalsIgnoreCase(field.getValue()))) {
+                if ("failOnWarning".equals(field.getName()) && Boolean.parseBoolean(field.getValue()))
+                    policies.add(field.getName());
+                copy.removeChild(i);
+            }
         }
         return canonical(copy).toString();
     }

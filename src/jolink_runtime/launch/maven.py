@@ -865,7 +865,9 @@ class MavenBuildSystemAdapter:
                 argument
                 for configuration in configurations
                 for argument in cls._compiler_argument_values(configuration)
-            )
+            ),
+            fail_on_warning=any(cls._config_text(config, "failOnWarning").casefold() == "true"
+                                for config in configurations),
         )
 
     @classmethod

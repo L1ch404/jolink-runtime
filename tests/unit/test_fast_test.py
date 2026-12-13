@@ -1139,7 +1139,7 @@ def test_standard_test_debug_and_diagnostics_follow_development_policy(field, va
             [field, "testCompile." + field, "testCompile.failOnWarning", "testCompile.customCompilerSetting"],
             compiler_model={"source_level": 8, "target_level": 8},
         )
-        assert remaining == ["testCompile.failOnWarning", "testCompile.customCompilerSetting"]
+        assert remaining == ["testCompile.customCompilerSetting"]
     finally:
         manager.close()
 

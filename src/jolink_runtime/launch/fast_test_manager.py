@@ -242,7 +242,10 @@ class TestAttempt:
         if (self.result is not None and self.result.get("ok") is False
                 and "diagnostics" in self.result):
             return self.snapshot()
-        return self.summary()
+        payload = self.summary()
+        if checks := payload.get("skipped_compiler_checks"):
+            payload["warnings"] = list(compiler_check_warnings(checks))
+        return payload
 
     def snapshot(self) -> dict[str, Any]:
         """Detailed result without the compiler's bulk source-file inventory."""

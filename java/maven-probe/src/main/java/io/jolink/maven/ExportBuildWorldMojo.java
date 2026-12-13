@@ -273,6 +273,9 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
             ? null : canonical(compilerExecutions.test.generatedSourceDirectory), true);
         stringList(out, "compilerExecutionIds", compilerExecutions.main.ids, true);
         stringList(out, "testCompilerExecutionIds", compilerExecutions.test.ids, true);
+        // The representative configuration alone can miss a policy on a later equivalent execution.
+        stringList(out, "compilerWarningPolicies", new ArrayList<>(compilerExecutions.main.warningPolicies), true);
+        stringList(out, "testCompilerWarningPolicies", new ArrayList<>(compilerExecutions.test.warningPolicies), true);
         booleanField(out, "compilerConfigurationAmbiguous", compilerExecutions.main.ambiguous, true);
         booleanField(out, "testCompilerConfigurationAmbiguous", compilerExecutions.test.ambiguous, true);
         booleanField(out, "compilerNativeSourcePasses", compilerExecutions.main.nativeSourcePasses(), true);

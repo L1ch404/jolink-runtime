@@ -16,7 +16,9 @@ def jdt_preference(name, values) -> bool:
     name = name.removeprefix("testCompile.")
     if name in JDT_PREFERENCES:
         return True
-    defaults = {"failOnWarning": "false", "enablePreview": "false",
+    if name == "failOnWarning":
+        return bool(values) and all(v.lower() in {"true", "false"} for v in values)
+    defaults = {"enablePreview": "false",
                 "forceJavacCompilerUse": "false", "forceLegacyJavacApi": "false",
                 "createMissingPackageInfoClass": "true", "compilerId": "javac",
                 "failOnError": "true"}
@@ -34,7 +36,7 @@ def native_compiler_required(configurations, profile, *, level=None, java_home=N
                 return True
             if name == "compilerId" and value != "javac":
                 return True
-            if name in {"failOnWarning", "forceJavacCompilerUse", "forceLegacyJavacApi"} and value.lower() == "true":
+            if name in {"forceJavacCompilerUse", "forceLegacyJavacApi"} and value.lower() == "true":
                 return True
             if name == "enablePreview" and value.lower() == "true" and not profile.enable_preview:
                 return True

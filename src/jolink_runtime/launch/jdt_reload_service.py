@@ -9,6 +9,7 @@ from typing import Any
 from ..core.models import RuntimeAction, RuntimeResult
 from ..adapters.java.jdwp_client import JDWPCommandOutcomeUnknown, JDWPCommandRejected
 from .jdt_compile_session import JdtCompileError
+from .compiler_profile import compiler_check_warnings
 from .project_session import JavaProjectSession, ProjectSessionError, ReloadStage
 from .reload_coordinator import BackgroundReloadCoordinator
 from .jdt_launch_service import JdtLaunchService
@@ -289,7 +290,8 @@ class JdtReloadService:
             **({"deferred_classes": sorted(deferred), "deferred_class_count": len(deferred)} if deferred else {}),
             "breakpoint_refresh_state": breakpoints["state"],
             "stale_breakpoint_ids": breakpoints["stale"],
-            "warnings": breakpoints["warnings"],
+            "warnings": [*breakpoints["warnings"], *compiler_check_warnings(
+                getattr(prepared.jdt_build_world_plan, "skipped_compiler_checks", ()))],
             "framework_state_refreshed": False,
             **runtime._runtime_overlay_snapshot(),
             "suggested_next_step": (

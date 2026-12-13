@@ -54,7 +54,7 @@ public class ReadyTest { @org.junit.Test public void value() throws Exception {
         input_file.parent.mkdir(parents=True)
         input_file.write_text("A")
         config.write_text(config.read_text().replace("<properties>","<properties><maven.compiler.release>17</maven.compiler.release>")
-            .replace("<version>3.13.0</version>", "<version>3.16.0</version><configuration><failOnWarning>true</failOnWarning></configuration>")
+            .replace("<version>3.13.0</version>", "<version>3.16.0</version><configuration><implicit>none</implicit></configuration>")
             .replace("<directory>${resource.folder}</directory>","<directory>${project.build.directory}/prepared</directory>")
             .replace("</plugins>", '''<plugin><artifactId>maven-dependency-plugin</artifactId><version>3.6.1</version>
 <executions><execution><id>copy-into-build-root</id><phase>generate-resources</phase><goals><goal>copy</goal></goals><configuration>

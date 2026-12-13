@@ -43,7 +43,7 @@ public class ReadyTest { @org.junit.Test public void verify() throws Exception {
             text = text.replace("<properties>", "<properties><maven.compiler.release>8</maven.compiler.release>")
         if mode != "maven-properties":
             text = text.replace("<version>3.13.0</version>", "<version>3.13.0</version><configuration><skip>true</skip>" +
-                                ("<compilerArgs><arg>-Werror</arg></compilerArgs>" if mode == "maven-native" else "") + "</configuration>")
+                                ("<implicit>none</implicit>" if mode == "maven-native" else "") + "</configuration>")
             text = text.replace("</plugins>", "<plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version><executions><execution><id>default-testResources</id><configuration><skip>true</skip></configuration></execution></executions></plugin></plugins>")
         config.write_text(text)
     else:

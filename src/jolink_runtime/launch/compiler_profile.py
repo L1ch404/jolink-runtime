@@ -92,10 +92,11 @@ def skipped_compiler_checks(modules, *, include_tests: bool = False) -> tuple[st
 def compiler_check_warnings(checks: Sequence[str]) -> tuple[str, ...]:
     if not checks:
         return ()
+    warning_policy = " Warnings were not treated as errors." if {"-Werror", "failOnWarning"}.intersection(checks) else ""
     return (
         "JDT did not run compiler checks: "
         + ", ".join(checks)
-        + ". Run the project's native build/CI for these checks.",
+        + "." + warning_policy + " Run the project's native build/CI for these checks.",
     )
 
 
@@ -124,12 +125,11 @@ class CompilerArgumentProfile:
     @property
     def skipped_checks(self) -> tuple[str, ...]:
         categories = {item.category for item in self.decisions}
-        return tuple(label for category, label in (("javac_check", "Error Prone"), ("doclint", "DocLint"))
-                     if category in categories)
+        checks = (("javac_check", "Error Prone"), ("doclint", "DocLint"),
+                  ("warnings_as_errors", "-Werror"), ("fail_on_warning", "failOnWarning"))
+        return tuple(label for category, label in checks if category in categories)
 
     def native_reason(self, level=None, java_home=None, jpms=None) -> str | None:
-        if any(d.category == "warnings_as_errors" for d in self.decisions):
-            return "JAVAC_WARNINGS_AS_ERRORS"
         if self.unresolved_arguments:
             return "UNMAPPED_COMPILER_ARGUMENT"
         if self.enable_preview:
@@ -196,10 +196,13 @@ def classify_compiler_arguments(
     *,
     default_min_heap_mb: int = 64,
     default_max_heap_mb: int = 2048,
+    fail_on_warning: bool = False,
 ) -> CompilerArgumentProfile:
     min_heap = int(default_min_heap_mb)
     max_heap = int(default_max_heap_mb)
     decisions: list[CompilerArgumentDecision] = []
+    if fail_on_warning:
+        decisions.append(CompilerArgumentDecision("failOnWarning", "SKIPPED_FOR_JDT", "fail_on_warning"))
     method_parameters = False
     processor_names: tuple[str, ...] = ()
     processor_options: dict[str, str | None] = {}
@@ -233,7 +236,7 @@ def classify_compiler_arguments(
             index += 1
             continue
         if argument == "-Werror":
-            decisions.append(CompilerArgumentDecision(argument, "REQUIRES_NATIVE", "warnings_as_errors"))
+            decisions.append(CompilerArgumentDecision(argument, "SKIPPED_FOR_JDT", "warnings_as_errors"))
             index += 1
             continue
         if _DOCLINT.fullmatch(argument):

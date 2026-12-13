@@ -16,7 +16,7 @@ Maven 和 Gradle 的 Fast Test、应用启动与 restart 共用编译参数分�
 
 | 参数 | 开发时的处理 |
 |---|---|
-| `-Werror`、Maven `failOnWarning=true` | 保留原生编译。ECJ 默认不报告可选告警，不能替代 javac 的告警致错规则。 |
+| `-Werror`、Maven `failOnWarning=true` | JDT 快速编译不把告警当错误，Fast Test 列出跳过项，启动和 restart 提示。其他原因选用原生编译时，仍按原配置执行。 |
 | `-Xdoclint` 及已识别的分组、访问级别和包选择 | JDT 快速编译不执行 javac DocLint。Fast Test 通过 `skipped_compiler_checks`、启动通过 warnings 提示；正式构建仍有可能因文档错误失败。显式 `-Xdoclint:none` 不提示。原生编译不报告跳过。 |
 | `--enable-preview`、Maven `enablePreview` | 当前 ECJ 3.46 只给 Java 26 开预览。旧级别由对应 JDK 的原生编译器处理，不升级用户项目。运行预览字节码仍需要版本匹配的 JDK。 |
 | `--add-modules` | 对非命名工程，识别目标 JDK 的系统模块，保留 JDT 的默认模块及依赖闭包，再合并指定模块。命名模块、补丁、聚合选项或无法确认的模块交给原生构建。 |
@@ -25,12 +25,21 @@ Maven 和 Gradle 的 Fast Test、应用启动与 restart 共用编译参数分�
 JVM，保留已有参数。编译模型变更后首次启动和 Fast Test 各自刷新旧缓存。
 
 34 个原生路由样本中的 6 个固定仓库复测：VanillaGradle（2/2）、micronaut-llama3（1/1）
-改走 JDT；problem（1/1）、idiomatic-gradle（1/1）、ArchForge（3/3）保留严格告警检查，
+以及 problem（1/1）、idiomatic-gradle（1/1）改走 JDT。ArchForge（3/3）仍有 Java 25 预览语法和 Groovy 测试源码，
 maven-surefire（6/6）仍需要原生上游制品。各库在隔离副本中加临时 HTTP 入口，检查
 启动、HotSwap 与强制重启后的响应，不代表完整业务服务或全量测试。ArchForge 的入口
 曾因 Error Prone 告警触发 `-Werror`，只修正临时入口后通过，未放宽项目配置。
 
-回归：[Maven / Gradle 参数与运行](../tests/e2e/test_compiler_options.py)。
+回归：[Maven / Gradle 参数与运行](../tests/e2e/test_compiler_options.py)、
+[告警与真实编译错误](../tests/e2e/test_cohort_compiler_configuration.py)、
+[Maven 多个编译执行项](../tests/e2e/test_maven_active_compiler_executions.py)。
+
+**另待修复：Error Prone 的原地改写模式。** 普通检查和修复模式必须区分。
+在隔离的 [Fast Test 回归](../tests/e2e/test_skipped_compiler_checks.py) 中，
+`-XepPatchChecks:DeadException -XepPatchLocation:IN_PLACE` 会被识别成未映射参数，
+进而进入原生编译。插件实际删除了临时 App.java 中的无效表达式。
+这不是跳过告警的结果，也不能认为“没有交给 JDT”就不会改写源码。
+后续需要在调用原生编译前处理该模式，交叉验证启动、restart、Fast Test 的源码不变性。
 
 ## 12 月 13 日：Maven 测试后处理与 Plexus 描述符
 
@@ -487,8 +496,7 @@ wheel/sdist 隔离安装 smoke 通过，最终 wheel 再执行四组完整流程
   旧插件未声明的属性不由 joLink 猜成已生效。`none/full` 的参数形式也进入同一处理流程。
 - 共享编译策略区分诊断／调度偏好和编译语义：`verbose`、`-verbose`、`-Xdiags:*`、
   `showCompilationChanges`、`staleMillis`、debug/lint 等不再阻断 JDT 的开发态编译。
-  `-Werror`、`failOnWarning=true` 以及需要 javac 行为的选项，交给已有持久 Maven
-  编译通道；不声称 ECJ 和 javac 的告警集合相同，不吞掉告警失败。
+  当时 `-Werror`、`failOnWarning=true` 使用原生编译；现已改为上方 12 月 13 日的开发策略。
   `compilerId`、compilerVersion/executable/toolchain、`implicit`、`proc=only`、
   preview 等设置按相同策略分流；并非宣称所有任意插件、平台组合均已实测。
 - JUnit API-only 的项目按实际 API 版本解析 Jupiter Engine；混用 JUnit4 时补充对应 Vintage。
@@ -1817,7 +1825,8 @@ javac执行策略参数不交给ECJ；`-processor`、Processor Path、`-A`和`-p
 - 信息写入现有Build World缓存，重开MCP仍可见；仅改变检查严重级别不会改写JDT class。
   启动模型缓存从v5升为v6，让旧的静默跳过模型重新Probe一次，不删除已有JDT产物。
 - `-XepPatch...`自动改源码模式、`@argfile`、未知插件/未知选项不认作“仅检查”。它们
-  仍留在公共分类器的unresolved结果中；Fast Test与Gradle入口沿用原有拒绝逻辑。
+  仍留在公共分类器的 unresolved 结果中；当时的拒绝逻辑已被后续原生编译路径改变，
+  原地改写问题见上方 12 月 13 日记录。
   Maven Runtime原有路径对部分未映射参数并没有统一拒绝，本轮未另加通用拦截层，
   因此不能把本项写成“所有入口已验证任意编译插件语义”。
 - TestNG真实冷启动同时暴露一个简单共用bug：test-only上游工程尚未输出class，
