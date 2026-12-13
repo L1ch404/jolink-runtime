@@ -1,5 +1,25 @@
 # Maven 源码准备与生成（2026-09-12）
 
+## 2026-12-14：开发时保留源码原样
+
+Maven Probe `0.1.0-fasttest88`，Fast Test 模型 v36、启动模型 v31。两个入口各刷新一次
+旧的 Maven 模型，不清除 JDT 编译产物；Gradle 缓存版本不变。
+
+Fast Test、启动和 restart 的准备阶段默认不执行已识别的格式化、空白清理、import
+排序、源码头整理及对应检查。这些目标在收集输入**之前**跳过，因而不会仅因格式化器
+声明了整个 `src`，就为一次普通 Java 编辑重跑 Maven。正式 Maven 构建不变。
+
+- [开发期规则](../java/maven-probe/src/main/resources/META-INF/jolink/development-mapping.xml)
+  按插件坐标和目标精确匹配，包括 whitespace、Formatter、ImpSort、Spring Java Format、
+  fmt、EditorConfig、Cleanthat、SortPom、Tidy 及部分历史坐标。不是按目标名称全局跳过。
+- 项目或父 POM 显式声明的 m2e `execute` 仍优先，可能在开发时改写文件。仅由插件 JAR
+  自带的 `execute` 不覆盖开发期规则。Fast Test 的 `skipped_build_steps` 和启动的
+  `warnings` 会说明跳过的执行项。
+- 仍跟踪实际生成器和资源处理的输入。例如 `org.codehaus.mojo:license-maven-plugin`
+  的 `update-file-header` 默认跳过，但生成资源的 `add-third-party` 仍然执行。
+
+见[真实 MCP 回归](../tests/e2e/test_maven_preparation_cache.py)和[MyBatis 复测](java-compatibility-followup-2026-12.md)。
+
 ## 2026-12-13：避免无关的 Maven 准备失效
 
 Maven Probe `0.1.0-fasttest79`，Maven Fast Test 模型 v30、启动模型 v24。升级时
@@ -81,8 +101,8 @@ Probe 导出的编译配置与当前 Worker 的实际配置相同时，Fast Test
 走已有的完整项目重启路径。Fast Test 不更新运行中的应用，两个编译工作区仍保持隔离。
 
 这里解决的是不必要的 Worker 重建，**没有实现逐 goal 的独立调度或 Maven 常驻**。
-例如 MyBatis 的 whitespace 将 `src` 声明为输入，修改 Java 仍会重新 Probe；
-它自带的 m2e 映射要求增量时执行，不能靠全局忽略 `src` 来消除这部分工作。
+当时 MyBatis 的 whitespace 将 `src` 声明为输入，修改 Java 仍会重新 Probe；
+这一项已由 2026-12-14 的开发期规则处理，不全局忽略 `src`。
 `bootstrap_ms` 也可能只表示模型/准备刷新，不等于 Worker 重启或 JDT FULL。
 
 Maven Probe 为 `0.1.0-fasttest71`，Test／启动模型为 v27／v22。旧模型重新导出一次；

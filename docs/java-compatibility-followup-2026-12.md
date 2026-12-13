@@ -1,6 +1,6 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-13。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
+更新：2026-12-14。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
 ## 34 个曾走原生编译的项目
 
@@ -50,9 +50,27 @@
 | springboot-security-open-template | JDT 编译通过，启动测试上下文时没有 JDBC URL 或可用内嵌数据库 | 按项目要求提供测试环境，复跑原生和 joLink；不假定自动替换数据库。 |
 | lion | Launcher 1.6.2 配合 Platform Engine 1.5.2 缺 `EngineDiscoveryListener`。同日原生 Gradle 的 XML 也失败，`ignoreFailures=true` 让命令退出成功 | 保留依赖冲突诊断；此前独立统一版本后通过，不能算作原样成功。 |
 
+### U6 复测：MyBatis 3.5.19 的 whitespace 不再触发重复准备
+
+`mybatis/mybatis-3@ee0d4f48`，Maven Wrapper 3.9.9 离线、JDK 17，沿用定位时的
+`-Dlicense.skip=true` 和 2 个可见处理器。父 POM 绑定的 `whitespace:trim` 既会改写
+源码，又会把整个 `src` 纳入准备输入。仅设置 `whitespace.skip=true` 不会阻止收集输入。
+现在由[开发期映射](maven-source-preparation.zh-CN.md)在收集前跳过，保留项目显式覆盖。
+
+- 原 POM，真实 MCP 选测 `StringTypeHandlerTest`。修复前后各做三次单文件方法体修改，
+  每次 4/4 通过。修复前后总耗时中位数 4.06 → 1.27 秒；修复后三次均 JDT 增量编译
+  1 个文件，无 Maven 子进程，Worker 不变，class 中的标记随编辑更新，行尾空格保留。
+  重开 MCP 后无改动复跑，0 编译、无 Maven 子进程。
+- MyBatis 是库。另一副本添加临时入口和断言，5/5 通过。HTTP 返回 A，Fast Test
+  先验证 B，旧应用仍为 A；强制 restart 后为 B，再通过 HotSwap 切换到 C。
+  重开 MCP 后复用启动模型，仍返回 C。不是业务服务或整个 MyBatis 测试套件的验收。
+- 另用组合工程将 21 组插件坐标（含历史坐标）的 44 个整理及检查目标绑定至
+  `process-sources`。真实 MCP 选测列出全部 44 个跳过项，启动和 restart 后 HTTP
+  均符合预期。覆盖的是本次选择的插件版本及目标，并非 21 个独立项目。
+
 ## 下一批建议
 
-1. **继续查 Maven 重复准备。** MyBatis 和 Maven 同路径资源覆盖仍待排查。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
+1. **继续查 Maven 重复准备。** Maven 同路径资源覆盖仍待排查。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
 2. **扩大抽样前补失效用例。** 本地脚本条件文件、生成器输入、可变的上游制品和多窗口同目录；对照无变更、只改辅助文件、删除、错误恢复、重开。不要为每个仓库增加专用开关。
 3. **复杂编译先做最小对照。** 混编优先找只有测试用其他语言的工程；独立 ECJ 能复现时保留最小样例。旧 Lombok 仍按此前决定暂缓。
 
@@ -63,7 +81,7 @@
 | U2 · Guava 31.1 | 暂缓。javac 原选测 4,274 项通过，独立 ECJ 3.46 复现同样的 14 条诊断：递归/交叉上界、捕获通配符强转、方法推断、重载与条件表达式。保留[最小样例](../tests/fixtures/compiler_compatibility/)与[严格对照](../tests/e2e/test_guava_compiler_compatibility.py)，不能把预期失败算通过。 |
 | U5 · Checkstyle | 暂缓。泛型方法类型参数之后的注解归属在新版 ECJ 与原生 Eclipse Java Builder 上都出现 5 条错误。不同于已修的生成步骤和包目录映射。见 [JDT 升级记录](jdt-346-upgrade.zh-CN.md)。 |
 | U8 · Lombok | 除上表外，1.18.20 的部分 `@Builder(toBuilder=true)`、Keyist 使用的 1.18.12 也有历史不兼容证据。不代表所有注解都失败；继续报告实际版本和异常。 |
-| U6 · 准备成本 | MyBatis 的 whitespace 映射明确要求执行，Java 编辑仍会触发 Probe；Worker 可以复用。不能通过忽略必要目标提速。 |
+| U6 · 准备成本 | MyBatis 的 whitespace 已解决。真实生成器输入变化仍会重新准备，没有逐 goal 的独立调度。 |
 | 资源覆盖 | 多个 Maven goal 先写 A 再覆盖为 B，最终内容相同仍可能改变 mtime、重复 Probe。保留中间消费者的可见性，用[重叠输出用例](../tests/e2e/test_maven_resource_reuse.py)验证。 |
 | U17 · 处理器文件输入 | 单个绝对路径已跟踪。输出型 `-A` 被当输入会多编一次；相对路径、目录、路径列表、隐式读写尚未完整覆盖。验收增删、恢复、撤参和重开。 |
 | 旧 Gradle 原生缓存 | 5.2.1 上仅改参数 Provider 声明文件，原生 `compileTestJava` 可能仍为 UP-TO-DATE。需区分 joLink 没发现变化和 Gradle 自身跳过任务。 |

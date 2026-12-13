@@ -263,6 +263,7 @@ def test_resource_bookkeeping_is_not_a_compiler_configuration_change():
 
 
 @pytest.mark.parametrize("kind,old_schema", [
+    ("test", "jolink.fast-test-world.v35"), ("launch", "jolink.project-launch-cache.v30"),
     ("test", "jolink.fast-test-world.v29"), ("launch", "jolink.project-launch-cache.v23"),
     ("test", "jolink.fast-test-world.v11"), ("launch", "jolink.project-launch-cache.v7"),
     ("test", "jolink.fast-test-world.v20"), ("launch", "jolink.project-launch-cache.v17"),

@@ -100,6 +100,62 @@ def test_generated_source_refresh_is_shared_across_test_and_application(tmp_path
     anyio.run(run, True)
 
 
+def test_whitespace_does_not_own_java_edits_or_rewrite_sources(tmp_path):
+    root, pom, src, port, env, common = fixture(tmp_path)
+    plugin = "com.github.hazendaz.maven:whitespace-maven-plugin"
+    jar = Path.home() / ".m2/repository/com/github/hazendaz/maven/whitespace-maven-plugin/1.4.0/whitespace-maven-plugin-1.4.0.jar"
+    if not jar.is_file():
+        pytest.skip("offline fixture requires whitespace-maven-plugin 1.4.0")
+    config = pom.read_text().replace("</plugins>", """<plugin>
+<groupId>com.github.hazendaz.maven</groupId><artifactId>whitespace-maven-plugin</artifactId><version>1.4.0</version>
+<executions><execution><id>clean-source</id><phase>process-sources</phase><goals><goal>trim</goal></goals></execution>
+<execution><id>check-source</id><phase>process-test-sources</phase><goals><goal>verify</goal></goals></execution>
+</executions></plugin></plugins>""")
+    pom.write_text(config)
+    original = src.read_text().replace("s.read());", "s.read());   ")
+    src.write_text(original)
+    test = root / "src/test/java/example/ReadyTest.java"
+    trim, verify = f"{plugin}:trim@clean-source", f"{plugin}:verify@check-source"
+
+    async def run():
+        with (tmp_path / "mcp.log").open("w") as log:
+            async with open_mcp_session(log, environment=env) as session:
+                async def call(tool, **args):
+                    return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
+
+                async def check():
+                    result = await call("java_fast_test", tests=["example.ReadyTest"], **common)
+                    assert result.get("passed"), result
+                    return result
+
+                try:
+                    assert {trim, verify} <= set((await check())["skipped_build_steps"])
+                    assert src.read_text() == original
+                    app = await call("java_application", action="launch", main_class="example.App",
+                                     ready_port=port, jdwp_port=reserve_local_port(), **common)
+                    assert app.get("startup_state") == "ready" and http(port) == "A", app
+                    assert trim in str(app.get("warnings")) and verify not in str(app.get("warnings"))
+                    assert src.read_text() == original
+                    edited = original.replace("Character.toString((char)s.read())", '"B"')
+                    src.write_text(edited)
+                    test.write_text(test.read_text().replace('System.getProperty("expected")', '"B"'))
+                    assert "bootstrap_ms" not in await check()
+                    assert http(port) == "A"
+                    update = await call("java_application", action="restart", hotswap=False, timeout=30)
+                    assert update.get("ok") and http(port) == "B", update
+                    assert src.read_text() == edited
+
+                    # Only this project instruction may opt back into trimming on disk.
+                    pom.write_text(config.replace("<id>clean-source", "<?m2e execute?><id>clean-source"))
+                    override = await check()
+                    assert verify in override["skipped_build_steps"] and trim not in override["skipped_build_steps"]
+                    assert src.read_text() == edited.replace(";   \n", ";\n")
+                finally:
+                    await session.call_tool("java_application", {"action": "stop"})
+
+    anyio.run(run)
+
+
 def test_development_defaults_override_plugin_metadata_but_not_project_instructions(tmp_path):
     root, pom, _, port, env, common = fixture(tmp_path)
     plugins = [

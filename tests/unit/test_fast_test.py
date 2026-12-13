@@ -73,6 +73,31 @@ def test_probe_packages_its_development_preparation_mapping(name):
         assert archive.read(resource).replace(b"\r\n", b"\n") == source.read_bytes().replace(b"\r\n", b"\n")
 
 
+def test_development_mapping_only_skips_named_cleanup_goals():
+    with zipfile.ZipFile(io.BytesIO(ProductMavenProbe.load().jar)) as archive:
+        mapping = ET.fromstring(archive.read("META-INF/jolink/development-mapping.xml"))
+    skipped = set()
+    for entry in mapping.findall("./pluginExecutions/pluginExecution"):
+        if entry.find("action/ignore") is None:
+            continue
+        selector = entry.find("pluginExecutionFilter")
+        group, artifact = selector.findtext("groupId"), selector.findtext("artifactId")
+        assert group and artifact and selector.findall("goals/goal")
+        skipped.update((group, artifact, goal.text) for goal in selector.findall("goals/goal"))
+
+    for group in ("com.github.hazendaz.maven", "com.github.dantwining.whitespace-maven-plugin"):
+        for goal in ("trim", "verify"):
+            assert (group, "whitespace-maven-plugin", goal) in skipped
+    for group in ("com.coveo", "com.spotify.fmt"):
+        assert (group, "fmt-maven-plugin", "format") in skipped
+    assert ("io.spring.javaformat", "spring-javaformat-maven-plugin", "apply") in skipped
+    assert ("net.revelc.code", "impsort-maven-plugin", "sort") in skipped
+    # The same plugin also produces resources. Never opt those goals out.
+    assert ("org.codehaus.mojo", "license-maven-plugin", "update-file-header") in skipped
+    for goal in ("add-third-party", "aggregate-add-third-party", "download-licenses"):
+        assert ("org.codehaus.mojo", "license-maven-plugin", goal) not in skipped
+
+
 def test_product_probe_creates_private_mirror_safe_settings(
     tmp_path: Path,
 ) -> None:
