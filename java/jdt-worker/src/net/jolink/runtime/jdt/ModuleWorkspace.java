@@ -99,10 +99,8 @@ final class ModuleWorkspace {
         List<String> diagnostics = new ArrayList<>(), details = new ArrayList<>();
         int errors = 0, testErrors = 0;
         for (IProject project : projects) {
-            for (IMarker marker : project.findMarkers(IMarker.PROBLEM, true, IResource.DEPTH_INFINITE)) {
-                if (marker.getAttribute(IMarker.SEVERITY, -1) != IMarker.SEVERITY_ERROR) continue;
+            for (ProblemDiagnostic diagnostic : ProblemDiagnostic.errors(project)) {
                 errors++;
-                ProblemDiagnostic diagnostic = new ProblemDiagnostic(marker);
                 if (testProjects.contains(project) || diagnostic.resource.startsWith("test-src/")) testErrors++;
                 if (details.size() < 128) {
                     details.add(diagnostic.detailJson().replace("\"resource\":", "\"module\":" + json(project.getName()) + ",\"resource\":"));

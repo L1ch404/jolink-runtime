@@ -3,6 +3,7 @@ package net.jolink.runtime.jdt;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.compiler.BuildContext;
 import org.eclipse.jdt.core.compiler.CompilationParticipant;
@@ -28,13 +29,11 @@ public final class CompilationObserver extends CompilationParticipant {
 
     @Override
     public void buildStarting(BuildContext[] files, boolean isBatch) {
-        List<String> units = new ArrayList<>();
+        List<IFile> units = new ArrayList<>();
         if (files != null) {
             for (BuildContext file : files) {
                 if (file != null && file.getFile() != null) {
-                    String name = file.getFile().getProject().getName();
-                    units.add((name.startsWith("module_") ? name + "/" : "")
-                            + file.getFile().getProjectRelativePath().toString());
+                    units.add(file.getFile());
                 }
             }
         }

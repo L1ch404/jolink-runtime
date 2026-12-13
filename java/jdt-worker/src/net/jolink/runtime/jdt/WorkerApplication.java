@@ -179,6 +179,26 @@ public final class WorkerApplication implements IApplication {
         final int characterEnd;
         final String message;
 
+        ProblemDiagnostic(boolean test, String message) {
+            this.resource = test ? "test-src/" : "src/";
+            this.line = this.characterStart = this.characterEnd = -1;
+            this.severity = IMarker.SEVERITY_ERROR;
+            this.message = message;
+        }
+
+        static List<ProblemDiagnostic> errors(IProject project) throws CoreException {
+            List<ProblemDiagnostic> errors = new ArrayList<>(ProcessorMessager.errors(project));
+            // No file marker survives for these errors. Retry the failed batch in
+            // the private workspace so an unrelated edit cannot clear the failure.
+            if (!errors.isEmpty()) BuildObservation.retryInputs(project);
+            for (IMarker marker : project.findMarkers(IMarker.PROBLEM, true, IResource.DEPTH_INFINITE)) {
+                if (marker.getAttribute(IMarker.SEVERITY, -1) == IMarker.SEVERITY_ERROR) {
+                    errors.add(new ProblemDiagnostic(marker));
+                }
+            }
+            return errors;
+        }
+
         ProblemDiagnostic(IMarker marker) throws CoreException {
             this.resource = marker.getResource().getProjectRelativePath().toString();
             this.line = marker.getAttribute(IMarker.LINE_NUMBER, -1);
@@ -1028,6 +1048,7 @@ public final class WorkerApplication implements IApplication {
             ActiveBuild active,
             List<String> touchedSources) throws Exception {
         SourcePathFiler.beginBuild();
+        ProcessorMessager.beginBuild();
         BuildDecisionTrace.begin();
         try {
             buildWithTrace(buildKind, requestedKind, buildMonitor, active, touchedSources);
@@ -1092,14 +1113,7 @@ public final class WorkerApplication implements IApplication {
         List<String> deleted = outputs.paths(true, true);
 
         long diagnosticsStarted = System.nanoTime();
-        IMarker[] markers = project.findMarkers(
-                IMarker.PROBLEM, true, IResource.DEPTH_INFINITE);
-        List<ProblemDiagnostic> errorDiagnostics = new ArrayList<>();
-        for (IMarker marker : markers) {
-            if (marker.getAttribute(IMarker.SEVERITY, -1) == IMarker.SEVERITY_ERROR) {
-                errorDiagnostics.add(new ProblemDiagnostic(marker));
-            }
-        }
+        List<ProblemDiagnostic> errorDiagnostics = ProblemDiagnostic.errors(project);
         Collections.sort(errorDiagnostics);
 
         List<ProblemDiagnostic> selectedDiagnostics = errorDiagnostics.subList(

@@ -4,13 +4,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
+
 /** In-memory observations from the read-only compilation participant. */
 final class BuildObservation {
     private static boolean enabled;
     private static boolean batchSeen;
     private static boolean incrementalSeen;
     private static boolean buildFinished;
-    private static final List<String> compiledUnits = new ArrayList<>();
+    private static final List<IFile> compiledUnits = new ArrayList<>();
     private static String barrierBuildId;
     private static boolean barrierReached;
     private static boolean barrierReleased;
@@ -78,7 +82,7 @@ final class BuildObservation {
     }
 
     static synchronized void recordStarting(
-            boolean batch, List<String> sourceUnits) {
+            boolean batch, List<IFile> sourceUnits) {
         if (!enabled) {
             return;
         }
@@ -97,8 +101,19 @@ final class BuildObservation {
         }
     }
 
+    static synchronized void retryInputs(IProject project) throws CoreException {
+        for (IFile file : compiledUnits) {
+            if (project.equals(file.getProject()) && file.exists()) file.touch(null);
+        }
+    }
+
     static synchronized Snapshot snapshot() {
-        List<String> units = new ArrayList<>(compiledUnits);
+        List<String> units = new ArrayList<>(compiledUnits.size());
+        for (IFile file : compiledUnits) {
+            String name = file.getProject().getName();
+            units.add((name.startsWith("module_") ? name + "/" : "")
+                    + file.getProjectRelativePath().toString());
+        }
         Collections.sort(units);
         return new Snapshot(
                 enabled,
