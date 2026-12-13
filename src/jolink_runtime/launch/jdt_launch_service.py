@@ -20,6 +20,7 @@ from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
 from .jpms_runtime import module_runtime, module_vm_arguments
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
+from .gradle_backend import verify_gradle_backend
 
 
 logger = logging.getLogger(__name__)
@@ -113,17 +114,18 @@ class JdtLaunchService:
         session.retain_directory(directory)
         fresh = runtime._project_pipeline.prepare(context, prepared.request, attempt_directory=directory)
         context.check_cancelled()
-        # Model caching is separate from accepting a compiled source baseline.
-        runtime._project_pipeline.save_cache(fresh, prepared.request)
         configuration = fresh.jdt_build_world_plan.compilation_configuration
         if configuration.get("gradle_native") or configuration.get("maven_native"):
+            runtime._project_pipeline.forward_restart(prepared.request, fresh)
             return None, False
         candidate, selected = prepared_runtime((fresh.build_jdk.home,), check_request=context.check_cancelled)
         compiler = session.compile_session
         if not reuse_compile_session(session._jdt_workspace_lease, compiler,
                 configuration, candidate=candidate, worker_java=selected,
                 resource_modules=fresh.jdt_build_world_plan.modules, build_java_home=fresh.build_jdk.home):
+            runtime._project_pipeline.forward_restart(prepared.request, fresh)
             return None, False
+        runtime._project_pipeline.save_cache(fresh, prepared.request)
         output = session.generations.current.output_directory
         jvm_plan = self.runtime_plan(fresh, compiler, output)
         entries = jvm_plan.module_path if jvm_plan.module_name else jvm_plan.classpath
@@ -138,6 +140,18 @@ class JdtLaunchService:
         return refreshed, jvm_plan != prepared.jvm_plan
 
     def prepare(self, runtime, context, request, prepared):
+        model = getattr(prepared, "gradle_model", None)
+        if model is None:
+            return self._prepare(runtime, context, request, prepared)
+
+        def start(facts):
+            current = (replace(prepared, gradle_model=None) if facts is model
+                       else runtime._project_pipeline.native_gradle_launch(prepared, facts))
+            return self._prepare(runtime, context, request, current)
+
+        return verify_gradle_backend(model, start, context.check_cancelled)
+
+    def _prepare(self, runtime, context, request, prepared):
         plan = prepared.jdt_build_world_plan
         if plan is None:
             raise LaunchPipelineFailure(
@@ -177,7 +191,8 @@ class JdtLaunchService:
             context.check_cancelled()
             if not result.compile_ok:
                 raise JdtCompileError(
-                    "JDT_STARTUP_COMPILE_FAILED", "JDT compilation failed.",
+                    "JDT_COMPILE_FAILED" if workspace.reusable else "JDT_STARTUP_COMPILE_FAILED",
+                    "JDT compilation failed.",
                     context={"error_count": result.error_count,
                              "diagnostics": list(result.diagnostics)},
                 )

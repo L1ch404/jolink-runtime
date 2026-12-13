@@ -266,6 +266,7 @@ def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:
         gradle_home / "init.gradle",
         gradle_home / "init.gradle.kts",
         Path(__file__).parent / "gradle-build-world-probe-lock.json",
+        Path(__file__).parent / "jdt-product-candidate.json",
     ]
     # Include the borrowed Wrapper too; its version/JAR can change independently
     # of this build's settings. Missing local wrappers track a later replacement.

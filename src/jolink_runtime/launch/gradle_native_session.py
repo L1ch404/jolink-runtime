@@ -12,6 +12,7 @@ class GradleNativeSession(NativeCompileSession):
 
     def __init__(self, root, modules, target_module, build_java_home):
         super().__init__(root, modules, target_module, build_java_home)
+        self.modules = modules
         self._scopes = {}
         for module in modules:
             for label, settings in (("main", module), ("test", module.get("test_compiler"))):

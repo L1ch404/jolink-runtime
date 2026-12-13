@@ -9,7 +9,31 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 （最好是另一仓库），以及此前已通过且会走到该改动的用例。扩大抽样时单看两个数：
 多少新仓库走通了、多少失败又落回已修的问题；后者是回归或上次修复范围不够。
 
-## 12 月 13 日：Gradle JavaCompile 动作与直接源码集依赖
+## 12 月 13 日：Gradle 首次编译选择与复用
+
+接上轮的 18 个 Gradle 原生路由样本，固定提交不变。这里记的是 Fast Test
+所选模块的编译路径，不是全项目通过率。选择规则见 [Gradle 模块说明](gradle-modules.zh-CN.md)。
+
+- 首次 JDT 编过 6 项：spring-blog-api、java-ddd-example、gradle-multi-project-example、
+  springboot-security-open-template、microjava-compiler、native-build-tools。
+  后两项的生成仍由 Gradle 执行，原选测分别为 9/9、3/3。
+- 首次 JDT 未编过、原生 Gradle 编过 4 项：sample-boot-jpa、charity_hub、gestalt、
+  lion。没有更换 Lombok。gestalt 的应用主源码走 JDT，测试因泛型编译差异走原生，
+  所选测试 35/35。两条路径独立保存选择；普通编辑编错不换编译器。
+- 直接走原生 8 项：ArchForge、CycloneDX、pg-index-health、FreeFair gradle-plugins、
+  idiomatic-gradle、micronaut-llama3、VanillaGradle、java-stacksrc。仍保留混编、
+  未映射生成任务、变体及必要编译参数的原生语义。
+- 18 项均编译完成，16 项所选测试通过，原有的 lion JUnit 版本冲突和
+  springboot-security-open-template 缺 JDBC URL 未解决。通过的 16 项无改动复跑，
+  15 项明确零编译；sample-boot-jpa 的 bootBuildInfo 仍触发准备，没重复试 JDT。
+  8 项在独立副本中加临时本机 HTTP 入口，验证编译、启动、编辑后 restart、强制重启、
+  MCP 重开后实际响应；不是原业务服务验收。
+
+待查：最小 APT 对照中，处理器调用 Messager 报 ERROR 但不传源 Element 时，
+在 Eclipse 的 .metadata/.log 看到了错误文本，Fast Test 却报告通过。传入源 Element
+后可以正常得到编译错误。首次选择依赖实际编译诊断，不解决这类漏报；后续单独定位。
+
+## 12 月 13 日：Gradle JavaCompile 动作与直接源码集依赖（上一轮）
 
 34 项原生路由里有 11 项带额外编译动作，实际解包看到的是 Spring Boot 的元数据
 配置（7 项）和 Error Prone 的进程配置（4 项）。不能把它们等同于任意字节码变换，
@@ -22,9 +46,9 @@ Fast Test、应用启动／restart 分开记：测试实际执行，服务以请
 - **仅去掉动作限制会引入回归**：`sample-boot-jpa` 在带 Lombok Builder 的 record 上
   出现构造器／方法错误；`charity_hub` 的 Lombok 1.18.30 调用了旧版 ECJ
   `Expression.print(int,StringBuffer)`；`gestalt` 的测试编译出现泛型参数不匹配。
-  三者原生选测分别 1/1、3/3、35/35。保留带配置动作且使用 Lombok 或实际 javac 插件
-  的原生路线。这个判断偏宽：`spring-blog-api` 单独试过 JDT，4/4 通过；后续需要
-  讨论怎样在不让普通语法错误重复编译的前提下，按实际兼容性进一步缩小范围。
+  三者原生选测分别 1/1、3/3、35/35。此前带配置动作且使用 Lombok 或实际 javac 插件
+  时直接选原生，这个判断偏宽：`spring-blog-api` 单独试过 JDT，4/4 通过。现已改为
+  上文的首次选择，不再仅凭这一组合绕过 JDT。
 - **Lombok 版本兼容继续暂缓**：除上述样本外，`lion` 用原版 Lombok 1.18.12
   单独试走 JDT 时，配置桥加载 `lombok.core.LombokConfiguration` 失败。这与下方
   原生编译后的 JUnit 执行失败是两件事。本轮不修改项目依赖，不新增版本黑名单。

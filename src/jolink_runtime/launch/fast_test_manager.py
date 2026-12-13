@@ -63,6 +63,7 @@ from .gradle_probe import (
     gradle_configuration_inputs,
 )
 from .gradle_module_world import GradleModuleError
+from .gradle_backend import remember_choice, verify_gradle_backend
 from .gradle_test_build_world import (
     GradleBuildWorldError,
     create_gradle_test_build_world,
@@ -582,6 +583,9 @@ class FastTestManager:
             MavenResolutionError,
             ProbeConfigurationChanged,
         ) as error:
+            if getattr(error, "context", {}).get("gradle_error_code"):
+                # Both compilers failed; the primary diagnostics are JDT's.
+                attempt.compile_backend = None
             if getattr(error, "error_code", "") in {"GRADLE_NATIVE_COMPILE_FAILED", "MAVEN_NATIVE_COMPILE_FAILED",
                                                    "MAVEN_NATIVE_SOURCE_REMOVAL_REQUIRES_CLEAN"}:
                 attempt.compile_backend = error.context["compile_backend"]
@@ -861,9 +865,9 @@ class FastTestManager:
                 "Only Gradle offline mode is supported through GRADLE_ARGS.",
             )
         offline = any(value in {"-o", "--offline"} for value in gradle_args)
+        previous_inputs, choice = self._cache.gradle_probe_inputs(attempt.project_path)
         configuration = ProbeConfiguration.capture(attempt.project_path, "gradle", (
-            *gradle_configuration_inputs(attempt.project_path),
-            *self._cache.configuration_inputs(attempt.project_path, "gradle"),
+            *gradle_configuration_inputs(attempt.project_path), *previous_inputs,
         ))
         prepared = probe.prepare(bootstrap)
         try:
@@ -918,24 +922,19 @@ class FastTestManager:
         finally:
             probe.cleanup(prepared)
         configuration_inputs = gradle_configuration_inputs(project)
-        configuration_environment_names = (
-            gradle_configuration_environment_names()
-        )
-        world = create_gradle_test_build_world(
-            model=model,
-            project_root=attempt.project_path,
-            configuration_inputs=configuration_inputs,
-            runner_environment=environment,
-            configuration_environment_names=(
-                configuration_environment_names
-            ),
-        )
-        world = configuration.bind(replace(world, build_preferences=preferences.cache_values()), native=(model,))
-        result = self._start_build_world(
-            attempt=attempt,
-            world=world,
-            build_jdk=build_jdk,
-        )
+        configuration_environment_names = gradle_configuration_environment_names()
+
+        def start(facts):
+            world = create_gradle_test_build_world(
+                model=facts, project_root=attempt.project_path,
+                configuration_inputs=configuration_inputs, runner_environment=environment,
+                configuration_environment_names=configuration_environment_names,
+            )
+            world = configuration.bind(replace(world, build_preferences=preferences.cache_values()), native=(facts,))
+            return self._start_build_world(attempt=attempt, world=world, build_jdk=build_jdk)
+
+        model = remember_choice(model, build_jdk.home, choice)
+        result = verify_gradle_backend(model, start, attempt.require_not_cancelled)
         shutil.rmtree(session_root, ignore_errors=True)
         with self._lock:
             self._pending_roots.discard(session_root)
@@ -1480,8 +1479,8 @@ class FastTestManager:
         attempt.require_not_cancelled()
         if not full.compile_ok:
             raise FastTestManagerError(
-                "JDT_TEST_FULL_COMPILE_FAILED",
-                "The initial JDT main/test FULL build failed.",
+                "JDT_TEST_COMPILE_FAILED" if workspace.reusable else "JDT_TEST_FULL_COMPILE_FAILED",
+                "JDT compilation failed on reopen." if workspace.reusable else "The initial JDT main/test FULL build failed.",
                 context={
                     "error_count": full.error_count,
                     "diagnostics": list(full.diagnostics),

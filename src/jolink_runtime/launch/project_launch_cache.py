@@ -20,11 +20,12 @@ from .toolchain import JavaToolchainCandidate
 from .gradle_probe import environment_input_stamps as _environment_inputs
 from .configuration_inputs import build_configuration_stamps
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
-from .probe_configuration import recorded_configuration_inputs
+from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
 from .idea_environment import build_preferences_key
 
 
-_SCHEMA = "jolink.project-launch-cache.v23"
+def _schema(build_system):
+    return "jolink.project-launch-cache.v24" if build_system == "gradle" else "jolink.project-launch-cache.v23"
 
 
 def _path(value: Any) -> Path:
@@ -136,6 +137,9 @@ class ProjectLaunchCache:
     def configuration_inputs(self, project_root: Path, launch_name: str) -> tuple[Path, ...]:
         return recorded_configuration_inputs(self._file(project_root, launch_name), "configuration_stamps")
 
+    def gradle_probe_inputs(self, project_root, launch_name):
+        return recorded_probe_inputs(self._file(project_root, launch_name), "configuration_stamps", _schema("gradle"))
+
     def load(
         self,
         *,
@@ -150,7 +154,7 @@ class ProjectLaunchCache:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if (
-                raw.get("schema") != _SCHEMA
+                raw.get("schema") != _schema(build_system)
                 or raw.get("build_system") != build_system
             ):
                 return None
@@ -298,7 +302,7 @@ class ProjectLaunchCache:
         target = self._file(project_root, intent.launch_name)
         from .configuration_inputs import plan_preparation_stamps
         value = {
-            "schema": _SCHEMA,
+            "schema": _schema(build_system),
             "preparation_stamps": (plan_preparation_stamps(jdt_plan) if jdt_plan.preparation_baseline is None
                                    else jdt_plan.preparation_baseline),
             "configuration_stamps": jdt_plan.configuration_stamps if jdt_plan.configuration_stamps is not None

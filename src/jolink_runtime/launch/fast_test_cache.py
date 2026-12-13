@@ -20,9 +20,10 @@ from .configuration_inputs import (
     preparation_stamps,
     module_preparation_fields,
 )
-from .probe_configuration import recorded_configuration_inputs
+from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
 
-_SCHEMA = "jolink.fast-test-world.v28"
+def _schema(build_system):
+    return "jolink.fast-test-world.v29" if build_system == "gradle" else "jolink.fast-test-world.v28"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -74,11 +75,14 @@ class FastTestCache:
     def configuration_inputs(self, project: Path, build_system: str) -> tuple[Path, ...]:
         return recorded_configuration_inputs(self._directory(project, build_system) / "build-world.json", "inputs")
 
+    def gradle_probe_inputs(self, project):
+        return recorded_probe_inputs(self._directory(project, "gradle") / "build-world.json", "inputs", _schema("gradle"))
+
     def is_current(self, project: Path, build_system: str, *, build_preferences=None) -> bool:
         path = self._directory(project, build_system) / "build-world.json"
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            return raw.get("schema") == _SCHEMA and self.snapshot_is_current(
+            return raw.get("schema") == _schema(build_system) and self.snapshot_is_current(
                 project, build_system, raw, build_preferences=build_preferences
             )
         except (OSError, json.JSONDecodeError):
@@ -88,7 +92,7 @@ class FastTestCache:
         path = self._directory(project, build_system) / "build-world.json"
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            if raw.get("schema") != _SCHEMA or not self.snapshot_is_current(
+            if raw.get("schema") != _schema(build_system) or not self.snapshot_is_current(
                 project, build_system, raw, build_preferences=build_preferences
             ):
                 return None
@@ -165,7 +169,7 @@ class FastTestCache:
     def save(self, world: JavaTestBuildWorld, build_jdk: JavaToolchainCandidate, *, configuration_snapshot=None) -> None:
         def values(paths): return [str(path) for path in paths]
         payload = {
-            "schema": _SCHEMA,
+            "schema": _schema(world.build_system),
             **(configuration_snapshot if configuration_snapshot is not None else self.model_snapshot(world)),
             "build_jdk": {
                 "home": str(build_jdk.home), "java_executable": str(build_jdk.java_executable),

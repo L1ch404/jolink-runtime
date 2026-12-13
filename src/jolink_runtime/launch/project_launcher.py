@@ -47,6 +47,7 @@ from .gradle_runtime_build_world import (
     create_gradle_runtime_build_world,
 )
 from .gradle_module_world import GradleModuleError
+from .gradle_backend import remember_choice
 from .jdt_compile_session import JdtBuildWorldPlan
 from .compiler_profile import skipped_compiler_checks, compiler_check_warnings
 from .module_configuration import main_module_fields, descriptor_inputs
@@ -124,6 +125,7 @@ class PreparedProjectLaunch:
     probe_cache_reused: bool = False
     launch_intent: LaunchIntent | None = None
     build_preferences_identity: dict[str, Any] | None = None
+    gradle_model: dict | None = field(default=None, repr=False, compare=False)
 
 
 class ProjectLaunchPipeline:
@@ -149,6 +151,15 @@ class ProjectLaunchPipeline:
         self._maven_tools = maven_tools or MavenToolResolver()
         self._commands = command_materializer or JavaCommandMaterializer()
         self._launch_cache = launch_cache or ProjectLaunchCache()
+        self._restart_preparation = None
+
+    def forward_restart(self, request, prepared):
+        # A model refresh can require a new compiler. Pass that Probe to the
+        # replacement attempt once; it is not yet a verified disk cache entry.
+        if prepared.build_system == "gradle":
+            self._restart_preparation = (request, prepared)
+        else:
+            self.save_cache(prepared, request)
 
     def create_attempt_directory(self, attempt_id: str) -> Path:
         directory = Path(
@@ -230,6 +241,18 @@ class ProjectLaunchPipeline:
         context.set_intent(imported.intent)
         context.transition(LaunchPhase.RESOLVING_BUILD)
 
+        pending, self._restart_preparation = self._restart_preparation, None
+        if pending and pending[0] is request:
+            fresh = pending[1]
+            context.set_build_plan(BuildPlan(build_system=fresh.build_system,
+                build_root=fresh.jdt_build_world_plan.project_root,
+                target_module=str(fresh.jdt_build_world_plan.module_root),
+                build_java_executable=fresh.build_jdk.java_executable,
+                compile_required=False, provider_options={"probe_cache_reused": True}))
+            context.transition(LaunchPhase.RESOLVING_RUNTIME)
+            context.set_jvm_launch_plan(fresh.jvm_plan)
+            return replace(fresh, attempt_directory=attempt_directory)
+
         preferences = apply_build_preferences(
             self._idea_environment.import_preferences(request.project_path),
             build_java_home=request.build_java_home,
@@ -301,10 +324,10 @@ class ProjectLaunchPipeline:
                 jvm_plan=plan,
                 command=command,
                 warnings=(
-                    "Reused the persisted Probe Build World; the build tool "
-                    "was not invoked.",
+                    "Reused the persisted Probe Build World; no new Probe was needed.",
                     *compiler_check_warnings(cached.jdt_plan.skipped_compiler_checks),
                     *preparation_warnings(cached.jdt_plan.skipped_build_steps),
+                    *native_compiler_warnings(cached.jdt_plan.modules),
                 ),
                 attempt_directory=attempt_directory,
                 jdt_build_world_plan=cached.jdt_plan,
@@ -635,9 +658,9 @@ class ProjectLaunchPipeline:
                 suggested_next_step="Remove unsupported GRADLE_ARGS and retry.",
             )
         offline = any(value in {"-o", "--offline"} for value in gradle_args)
+        previous_inputs, choice = self._launch_cache.gradle_probe_inputs(request.project_path, imported.intent.launch_name)
         configuration = ProbeConfiguration.capture(request.project_path, "gradle", (
-            *gradle_configuration_inputs(request.project_path),
-            *self._launch_cache.configuration_inputs(request.project_path, imported.intent.launch_name),
+            *gradle_configuration_inputs(request.project_path), *previous_inputs,
         ))
         prepared_probe = probe.prepare(
             attempt_directory / "gradle-probe", scope="runtime"
@@ -701,6 +724,7 @@ class ProjectLaunchPipeline:
             model = probe.load_model(prepared_probe)
         finally:
             probe.cleanup(prepared_probe)
+        model = remember_choice(model, build_jdk.home, choice)
         configuration_inputs, environment_names = self._gradle_inputs(project)
         try:
             world = create_gradle_runtime_build_world(
@@ -716,22 +740,23 @@ class ProjectLaunchPipeline:
                 retryable=False,
                 suggested_next_step="Use the formal Gradle launch for this project.",
             ) from error
-        # Native projects compile after preparation. Their declared generators
-        # may write Java/resources during Probe; these are not concurrent edits.
+        # The Probe runs source producers before exporting the model. Their
+        # writes are inputs to either backend, not concurrent user edits.
         # JDT-only resource copying retains the pre/post observation below.
         native = any("native_compile" in m for m in world.jdt_plan.modules)
         manifest_started = time.monotonic()
         source_after = self.source_manifest_fingerprint(source_roots)
         resource_after = build_input_manifest((), resource_roots)
         source_after_ms = (time.monotonic() - manifest_started) * 1000
-        if not native and source_before != source_after:
+        generated = any(m["compileJava"].get("generatedSourceDependencies") for m in model.get("modules", ()))
+        if not (native or generated) and source_before != source_after:
             raise LaunchPipelineFailure(
                 LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
                 "Project Java sources changed while Gradle was building.",
                 retryable=True,
                 suggested_next_step="Wait for source edits to settle and retry.",
             )
-        if not native and resource_before != resource_after:
+        if not (native or generated) and resource_before != resource_after:
             raise LaunchPipelineFailure(
                 LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
                 "Project resources changed while Gradle was building.",
@@ -788,14 +813,32 @@ class ProjectLaunchPipeline:
             jvm_plan=plan,
             command=command,
             warnings=tuple(dict.fromkeys((*imported.warnings, *preferences.warnings,
-                                         *compiler_check_warnings(world.jdt_plan.skipped_compiler_checks)))),
+                                         *compiler_check_warnings(world.jdt_plan.skipped_compiler_checks),
+                                         *native_compiler_warnings(world.jdt_plan.modules)))),
             attempt_directory=attempt_directory,
             jdt_build_world_plan=world.jdt_plan,
             source_manifest_fingerprint=source_after,
             source_manifest_before_ms=source_before_ms,
             source_manifest_after_ms=source_after_ms,
             launch_intent=imported.intent,
+            gradle_model=None if native else model,
         )
+
+    @staticmethod
+    def native_gradle_launch(prepared, facts):
+        """Translate the same export with Gradle's output roots and runtime classpath."""
+        plan = prepared.jdt_build_world_plan
+        world = create_gradle_runtime_build_world(model=facts, project_root=plan.project_root,
+            configuration_inputs=plan.configuration_inputs,
+            configuration_environment_names=plan.configuration_environment_names)
+        native = replace(world.jdt_plan, configuration_stamps=plan.configuration_stamps)
+        jvm = replace(prepared.jvm_plan, classpath=world.runtime_classpath, module_path=world.runtime_module_path)
+        old = compiler_check_warnings(plan.skipped_compiler_checks)
+        return ProjectLaunchPipeline._stabilize(replace(
+            prepared, gradle_model=None, jdt_build_world_plan=native, jvm_plan=jvm,
+            generation_input_roots=world.generation_input_roots, module_output=world.module_output,
+            resource_source_roots=world.resource_source_roots,
+            warnings=tuple(w for w in prepared.warnings if w not in old) + native_compiler_warnings(native.modules)))
 
     @staticmethod
     def _gradle_inputs(project: Path) -> tuple[tuple[Path, ...], tuple[str, ...]]:

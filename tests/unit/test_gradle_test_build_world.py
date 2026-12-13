@@ -201,6 +201,10 @@ def test_composite_compilation_uses_invocation_root_and_qualified_tasks(tmp_path
     invocation = tmp_path / "aggregate"
     model.update(projectDirectory=str(project), rootDirectory=str(invocation),
                  exportScope="test", modules=[module], compositeCompilation=True)
+    if build_path:
+        _, target, _ = module_world(model)
+        assert "native_compile" not in target  # the target is the only participating build
+    module["compileJava"]["customCompileActions"] = True
     _, target, _ = module_world(model)
     native = target["native_compile"]
     assert native["build_root"] == str(invocation)
@@ -234,8 +238,9 @@ def test_gradle_compile_action_uses_only_selected_scopes_and_preserves_inputs(tm
 
 @pytest.mark.parametrize(("args", "lombok", "native"), [
     (["-parameters", "-Afoo=bar", "-Xmaxwarns", "5"], False, False),
-    (["-Xplugin:ErrorProne -XepDisableAllChecks"], False, True),
-    (["-parameters"], True, True),
+    (["-Xplugin:ErrorProne -XepDisableAllChecks"], False, False),
+    (["-Xplugin:ErrorProne -XepPatchChecks:Foo"], False, True),
+    (["-parameters"], True, False),
     (["-proc:none"], True, False),
     (["-Werror"], False, True),
 ])

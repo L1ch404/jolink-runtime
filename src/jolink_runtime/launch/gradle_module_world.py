@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from .compiler_profile import classify_compiler_arguments
+from .gradle_backend import JDT_FAILED
 from .jdt_compile_session import JdtCompileError, select_target_system_home
 from .module_configuration import module_configuration, unrepresented_patches
 
@@ -16,6 +18,7 @@ class GradleModuleError(RuntimeError):
 
 
 LANGUAGE_SUFFIXES = (".java", ".groovy", ".kt", ".scala")
+logger = logging.getLogger(__name__)
 
 
 def _foreign_inputs(source, task):
@@ -53,19 +56,36 @@ def dormant_language_roots(modules):
     return next((m["dormant_language_roots"] for m in modules if m.get("dormant_language_roots")), {})
 
 
-def _compiler_bound_setup(task):
-    """Keep existing Gradle compiler integrations when moving setup-only tasks to JDT."""
-    if not task.get("compilerSetupActions"):
-        return False
-    args = task["compilerArgsPrivate"]
-    if any(arg.startswith("-Xplugin:") for arg in args):
-        return True
-    # An AST transformer isn't a portable annotation processor. A recognized
-    # pre-action doesn't establish that its ECJ and javac hooks are equivalent.
-    from .gradle_runtime_build_world import _processor_facts
-    return "-proc:none" not in args and any(
-        _processor_facts(Path(path))[1] for path in task["annotationProcessorPath"]
-    )
+def _native_reason(model, scopes, candidates):
+    # A target inside an included build is not itself a cross-build dependency.
+    if model.get("compositeCompilation"):
+        builds = {m.get("buildPath", "") for m in model["modules"]}
+        if len(builds) != 1 or "" in builds:
+            return "CROSS_BUILD_DEPENDENCY"
+    if any(m.get("selectedVariants") for m in model["modules"]):
+        return "SELECTED_VARIANT"
+    for source, task in scopes:
+        if source.get("classesDirectories") and task["destinationDirectory"] not in source["classesDirectories"]:
+            return "CUSTOM_DESTINATION"
+        if source.get("archive") or source.get("extraOutputDirs"):
+            return "ADDITIONAL_OUTPUT"
+        if task.get("customCompileActions"):
+            return "CUSTOM_COMPILE_ACTION"
+        if task.get("generatedSourceDependencies"):
+            # The Probe already ran the producers. JDT can consume their
+            # declared Java roots if changes will also refresh preparation.
+            roots = tuple(Path(p) for p in source["javaSourceDirectories"])
+            outputs = task.get("extraGeneratedPaths")
+            if (not outputs or not task.get("sourcePreparation")
+                    or not all(any(Path(path).is_relative_to(root) for root in roots) for path in outputs)):
+                return "UNMAPPED_SOURCE_PRODUCER"
+        if task.get("fileBackedCompilerArguments") or task.get("compilerArgumentProvidersUnmodeled"):
+            return "DYNAMIC_COMPILER_INPUT"
+        if classify_compiler_arguments(task["compilerArgsPrivate"]).unresolved_arguments:
+            return "UNMAPPED_COMPILER_ARGUMENT"
+    if mixed_sources_present(candidates):
+        return "MIXED_LANGUAGE_SOURCES"
+    return None
 
 
 def _compiler_settings(task: dict, *, native=False) -> dict:
@@ -124,21 +144,17 @@ def _compiler_settings(task: dict, *, native=False) -> dict:
 def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]:
     facts = {item["projectDirectory"]: item for item in model["modules"]}
     selected = model["projectDirectory"]
-    def needs_gradle(source, compiler):
-        return ((source.get("classesDirectories") and compiler["destinationDirectory"] not in source["classesDirectories"])
-                or source.get("archive") or source.get("extraOutputDirs") or compiler.get("customCompileActions")
-                or compiler.get("generatedSourceDependencies")
-                or compiler.get("fileBackedCompilerArguments") or compiler.get("compilerArgumentProvidersUnmodeled")
-                or classify_compiler_arguments(compiler["compilerArgsPrivate"]).unresolved_arguments)
-
     scopes_and_tasks = [(m[scope], m[task]) for m in facts.values()
                         for scope, task in (("main", "compileJava"), ("test", "compileTestJava")) if task in m]
     candidates = {}
     for source, compiler in scopes_and_tasks:
         candidates.update(_foreign_inputs(source, compiler))
-    native = (model.get("compositeCompilation", False) or any(m.get("selectedVariants") for m in facts.values()) or any(needs_gradle(s, t) for s, t in scopes_and_tasks)
-              or mixed_sources_present(candidates)
-              or any(_compiler_bound_setup(t) for _, t in scopes_and_tasks))
+    reason = _native_reason(model, scopes_and_tasks, candidates)
+    if not reason and model.get("verifiedBackend") == "gradle_native":
+        reason = JDT_FAILED
+    native = reason is not None
+    logger.info("gradle.backend.select scope=%s module=%s compile_backend=%s reason=%s",
+                model["exportScope"], selected, "gradle_native" if native else "jdt", reason or "JDT_ELIGIBLE")
     output_sources = {}
     for item in facts.values():
         for source in (item["main"], item.get("test", {}), *item.get("selectedVariants", {}).values()):
@@ -285,6 +301,10 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 # Track upstream test outputs as producer inputs, not selectable tests.
                 modules[-1]["source_roots"].extend(modules[-1]["test_source_roots"])
     target = next(item for item in modules if item["module_root"] == selected)
+    if native:
+        target["native_compiler_reasons"] = [reason]
+    if model.get("gradleSelection") and reason in (None, JDT_FAILED):
+        target["gradle_selection"] = {"key": model["gradleSelection"], "backend": "gradle_native" if native else "jdt"}
     if "runtimeLaunch" in model:
         target["runtime_module_path"] = classpath(model["runtimeLaunch"]["modulePath"], runtime=True)
     if candidates and not native:

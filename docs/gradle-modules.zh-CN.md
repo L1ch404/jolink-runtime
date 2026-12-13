@@ -75,6 +75,30 @@ Probe 按实际 artifact 找到生产者，沿该 SourceSet 的依赖继续解�
 无变化不启动 Gradle；有变化则由 Gradle 决定哪些任务实际重做。
 回归入口：[Fast Test 与真实 HTTP 启动 / restart](../tests/e2e/test_gradle_declared_outputs.py)。
 
+### 首次编译与后端选择
+
+Fast Test 与应用启动使用同一套选择规则，但分别保存测试和生产编译模型。
+只判断本次选中的模块图；目标位于 included build 不代表它需要跨 build 取产物。
+跨构建依赖、混合语言、特殊 JAR/变体、未映射的编译参数和未知任务动作仍由 Gradle 执行。
+如果 Probe 已运行生成任务，且记录了准备输入、生成输出属于 Java 源根，就可以用 JDT
+编译生成的源码；不能简单丢弃生成任务。
+
+1. 能交给 JDT 的模型首次先编一次。成功就直接用，**没有第二次 Gradle 对照编译**。
+2. 首次 JDT 编译报告错误时，复用同一次 Probe 的事实，按原生输出与 classpath 重新构造
+   模型，尝试 Gradle 编译一次。只接受成功编译的模型。两边都失败时保留 JDT 诊断和
+   Gradle 错误码、日志，不记住失败的后端。取消、超时、Worker 故障、断言失败、
+   应用未就绪都不触发切换。
+3. 沿用现有的 `build-world.json`。重开 MCP、普通编辑、已建立工作区的增量编译错误
+   都不会重新比选。资源变化需要重新准备时，若编译配置不变则沿用原选择；
+   目标模块、测试任务、构建配置、编译器或依赖路径变化后重新判断。
+
+`mcp.log` 的 INFO 级别可看 `gradle.backend.select` 与 `gradle.backend.retry`。
+`JDT_INITIAL_COMPILE_FAILED` 表示原生路线来自首次 JDT 失败，不等于本轮又试了一次 JDT。
+普通 JDT 项目原有的 Lombok 版本不兼容诊断不变；原来因额外配置动作使用 Gradle 的项目
+遇到该兼容错误，可以继续使用原生编译，不修改依赖。
+
+回归入口：[首次选择、双失败、跨进程复用与配置切换](../tests/e2e/test_gradle_backend_selection.py)。
+
 ### 编译配置动作与原地改写 class
 
 项目或插件可以给 `compileJava` / `compileTestJava` 追加 `doFirst`、`doLast`。
@@ -84,9 +108,9 @@ Probe 比较配置完成后的任务类型和动作列表，与**当前 Gradle �
 - Spring Boot 的元数据动作由项目安装的插件计算参数。普通参数、动作追加的参数、参数
   Provider 的值依次进入同一套分类逻辑。对多个附加元数据目录，仅跟踪每个目录的
   `META-INF/additional-spring-configuration-metadata.json`，包括文件新建、变化和删除。
-- Error Prone 的进程配置动作本身不等于字节码变换。若实际传入 javac 插件参数，或同一
-  配置动作任务启用了 Lombok，保留原有 Gradle 编译。这个限制只作用于这批原先走原生的任务，
-  不改变无额外动作的 JDT 项目。不会在普通编辑出错后重试另一套编译器。
+- Error Prone 的进程配置动作本身不等于字节码变换。可识别的纯检查参数沿用开发策略，
+  JDT 跳过并明确提示；改写源码的参数、未知扩展、`-Werror` 等仍交给 Gradle。
+  能表达的配置动作与 Lombok 同时出现，不再单凭这个组合强制选择原生。
 - 额外的未知动作、自定义编译任务、编译后处理仍整体交给 Gradle；不会在探针阶段先运行
   用户脚本试探副作用。只定制 test 不影响应用 main；上游 main 的定制会影响使用它的下游。
 

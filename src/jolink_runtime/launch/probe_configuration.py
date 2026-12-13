@@ -117,13 +117,21 @@ class ProbeConfiguration:
                        configuration_stamps=self.finish(inputs, native=native))
 
 
-def recorded_configuration_inputs(cache_path, key):
-    """Use an older cache's path inventory, never its model or recorded values."""
+def recorded_probe_inputs(cache_path, key, schema):
+    """An older cache may contribute paths but not a compiler choice."""
     try:
         raw = json.loads(Path(cache_path).read_text(encoding="utf-8"))
         values = raw.get(key) if isinstance(raw, dict) else None
-        if not isinstance(values, dict):
-            return ()
-        return tuple(Path(name) for name in values if Path(name).is_absolute())
-    except (OSError, ValueError):
-        return ()
+        paths = tuple(Path(name) for name in values if Path(name).is_absolute()) if isinstance(values, dict) else ()
+        if schema and raw.get("schema") == schema:
+            plan = raw.get("world") or raw.get("jdt_plan") or {}
+            for module in plan.get("modules", ()):
+                if choice := module.get("gradle_selection"):
+                    return paths, choice
+        return paths, None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return (), None
+
+
+def recorded_configuration_inputs(cache_path, key):
+    return recorded_probe_inputs(cache_path, key, None)[0]
