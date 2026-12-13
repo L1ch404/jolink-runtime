@@ -14,6 +14,13 @@
 
 34 项均完成编译。只有首次通过的项目才复跑；另一项是 sample-boot-jpa，实际 Java 任务为 `UP-TO-DATE`，但 joLink 仍调用了 Gradle。JDT 路径也可能先由 Maven/Gradle 生产依赖、生成源码、处理资源或执行后处理。
 
+### 后续复测：Gradle 原生编译不再因自己的资源输出重复准备
+
+`sample-boot-jpa@8f663e8a` 的 `classes` 任务会更新资源目录下的构建时间。原生编译使用私有产物，Fast Test 和启动现在只跟踪原始资源与生成任务的输入，不再把资源输出当成改动；JDT 直接使用的资源仍受跟踪。另一个入口重建相同内容的生成 Java 时，复用已有的内容比较逻辑。
+
+- 原版 `ResourceBundleHandlerTest` 1/1，使用临时 PostgreSQL 启动并重启，健康检查和构建信息均正常。无改动复跑、重开 MCP 后再测、启动和 restart，Gradle 守护进程均未收到新的构建请求。
+- 隔离副本增加临时接口和对应测试，分别只改资源、只改 Java：选测先看到新值，旧 JVM 不变，restart 后 HTTP 依次为 `v1/A → v1/B → v2/B`。另有[生成器回归](../tests/e2e/test_preparation_reuse.py)覆盖输出删除和失败恢复。此次只复测该项目，不重算上表，也未改变它的编译后端。
+
 ### 本轮已验证：同 Reactor 注解处理器
 
 `Randgalt/record-builder@d9c81ac6`，构建和应用 JDK 17。Maven 解析选中范围的显式 `annotationProcessorPaths`，按依赖顺序把本地处理器及其上游交给[共享制品缓存](../java/maven-probe/src/main/java/io/jolink/maven/ReactorArtifactCache.java)。JDT 加载版本固定的处理器 JAR；不把处理器路径合并到应用 classpath。项目自己声明的普通依赖仍遵循 Maven 作用域。
@@ -45,7 +52,7 @@
 
 ## 下一批建议
 
-1. **先查重复准备。** sample-boot-jpa、MyBatis 和 Maven 同路径资源覆盖都有实例。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
+1. **继续查 Maven 重复准备。** MyBatis 和 Maven 同路径资源覆盖仍待排查。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
 2. **扩大抽样前补失效用例。** 本地脚本条件文件、生成器输入、可变的上游制品和多窗口同目录；对照无变更、只改辅助文件、删除、错误恢复、重开。不要为每个仓库增加专用开关。
 3. **复杂编译先做最小对照。** 混编优先找只有测试用其他语言的工程；独立 ECJ 能复现时保留最小样例。旧 Lombok 仍按此前决定暂缓。
 

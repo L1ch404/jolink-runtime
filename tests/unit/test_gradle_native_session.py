@@ -180,6 +180,39 @@ def test_declared_output_tracks_static_siblings_not_producer_writes(tmp_path):
         native.close()
 
 
+@pytest.mark.parametrize("single_file", [False, True])
+def test_recreated_generated_java_only_invalidates_on_content_change(tmp_path, single_file):
+    project = tmp_path / "project"
+    source = project / "generated"
+    source.mkdir(parents=True)
+    generated = source / "Generated.java"
+    classes = project / "classes"
+    plan = {"build_root": str(project), "tasks": [":classes"], "outputs": [str(classes)],
+            "resource_inputs": [], "extraGeneratedPaths": [str(generated if single_file else source)]}
+    model = {"module_root": str(project), "source_roots": [str(source)], "test_source_roots": [],
+             "output_directory": str(classes), "test_output_directory": str(project / "test"),
+             "native_compile": plan}
+    native = GradleNativeSession(tmp_path / "private", (model,), project, tmp_path / "jdk")
+
+    def generate(_):
+        generated.write_text("class A {}")
+        return SimpleNamespace(succeeded=True)
+
+    try:
+        native.start(run_operation=generate)
+        assert not native.workspace_source_changes()
+        generated.unlink()
+        assert native.workspace_source_changes() == (generated,)
+        generate(None)  # The other consumer recreated the same file.
+        os.utime(generated, (100, 100))
+        assert not native.workspace_source_changes()
+        generated.write_text("class B {}")
+        os.utime(generated, (200, 200))
+        assert native.workspace_source_changes() == (generated,)
+    finally:
+        native.close()
+
+
 def test_literal_root_scoped_copy_inputs_do_not_walk_project(tmp_path, monkeypatch):
     from jolink_runtime.launch.native_compile_session import _producer_files
 

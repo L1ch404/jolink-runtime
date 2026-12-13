@@ -299,6 +299,44 @@ def test_gradle_compile_action_uses_only_selected_scopes_and_preserves_inputs(tm
         assert target["native_compile"]["tasks"] == [t for _, _, t in scopes]
 
 
+@pytest.mark.parametrize("scope", ["runtime", "test"])
+@pytest.mark.parametrize("backend", ["jdt", "gradle_native"])
+def test_preparation_tracks_source_resources_not_native_copies(tmp_path, scope, backend):
+    from jolink_runtime.launch.gradle_module_world import module_world
+
+    project, model = _model(tmp_path)
+    module = {"projectDirectory": str(project)}
+    sources, outputs = set(), set()
+    for name, task in (("main", "compileJava"), ("test", "compileTestJava")):
+        if name == "test" and scope == "runtime":
+            continue
+        # A generator may also report the Copy destination and its descendants.
+        output = project / "out" / name
+        source = output.with_name(name + "-inputs")
+        sources.add(str(source))
+        outputs.add(str(output))
+        module[name] = dict(model[name], classesTask=f":{name}Classes",
+                            languageRoots=model[name]["javaSourceDirectories"],
+                            resourceDirectories=[str(source)], preparedResourceDirectories=[str(output)],
+                            resourcePreparationInputs=[str(source), str(output)])
+        module[task] = dict(model[task], sourcePreparation={
+            "extraInputFiles": [str(output), str(output / "value.txt")],
+            "extraInputTrees": [{"directory": str(source)}, {"directory": str(output / "subdir")}],
+        })
+    model["main"]["runtimeClasspath"] = model["compileJava"]["classpath"]
+    model.update(projectDirectory=str(project), rootDirectory=str(project), exportScope=scope,
+                 modules=[module], verifiedBackend=backend)
+    _, target, _ = module_world(model)
+    inputs = set(target["preparation_inputs"])
+    trees = {tree["directory"] for tree in target["preparation_resource_sets"]}
+    if backend == "gradle_native":
+        assert inputs == trees == sources == set(target["native_compile"]["resource_inputs"])
+        assert outputs <= set(target["native_compile"]["outputs"])
+    else:
+        assert sources | outputs <= inputs
+        assert trees == sources | {str(Path(p) / "subdir") for p in outputs}
+
+
 @pytest.mark.parametrize(("args", "lombok", "native"), [
     (["-parameters", "-Afoo=bar", "-Xmaxwarns", "5"], False, False),
     (["-Xplugin:ErrorProne -XepDisableAllChecks"], False, False),

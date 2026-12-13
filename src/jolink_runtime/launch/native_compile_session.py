@@ -40,7 +40,6 @@ class NativeCompileSession:
         # these same tasks will rewrite. Test and application have separate baselines.
         produced = {Path(p) for m in modules for p in m["native_compile"].get("extraGeneratedPaths", ())}
         generated = set(self._outputs) | produced
-        self.generated_inputs = produced
         self.named_preparation_outputs = {str(p) for m in modules for p in m.get("preparation_named_outputs", ())}
         self.generated_java_roots = generated_java_roots(modules)
         self.producer_inputs = []
@@ -112,16 +111,13 @@ class NativeCompileSession:
         # owned outputs after the build, keeping the pre-build snapshot of other
         # inputs so concurrent edits remain pending. Do not stop watching a
         # source directory merely because a generator declares it as an output.
-        roots = [p for p in self.generated_inputs if any(p.is_relative_to(r) or r.is_relative_to(p)
-                                                       for r in self.workspace_source_roots())]
+        roots = self.generated_java_roots
         if not roots:
             return before
         result = {p: stamp for p, stamp in before.items() if not any(Path(p).is_relative_to(r) for r in roots)}
-        for root in roots:
-            for path in root.rglob("*") if root.is_dir() else (root,):
-                if path.suffix in LANGUAGE_SUFFIXES and path.is_file():
-                    st = path.stat()
-                    result[str(path)] = [st.st_mtime_ns, st.st_size]
+        generated = (path for root in roots for path in (root.rglob("*") if root.is_dir() else (root,))
+                     if path.suffix in LANGUAGE_SUFFIXES and path.is_file())
+        result.update(preparation_stamps(generated, baseline=before, generated_roots=roots))
         return result
 
     def start(self, *, reuse_workspace=False, run_operation=None, probe_refreshed=False):

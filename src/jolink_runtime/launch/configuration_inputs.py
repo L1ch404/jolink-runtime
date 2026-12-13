@@ -114,16 +114,23 @@ def _named_output_digest(path, observed_stat):
 
 
 def generated_java_roots(modules):
-    """Maven-registered source roots under each module's own build directory."""
-    return frozenset(
-        Path(source) for m in modules if m.get("build_directory")
-        for source in (*m.get("source_roots", ()), *m.get("test_source_roots", ()))
-        if Path(source).is_relative_to(m["build_directory"])
-    )
+    """Track generated Java by content when a sibling build can recreate it."""
+    roots = set()
+    for module in modules:
+        sources = (*module.get("source_roots", ()), *module.get("test_source_roots", ()))
+        if build := module.get("build_directory"):
+            roots.update(Path(s) for s in sources if Path(s).is_relative_to(build))
+        for output in module.get("native_compile", {}).get("extraGeneratedPaths", ()):
+            path = Path(output)
+            if any(path.is_relative_to(s) or Path(s).is_relative_to(path) for s in sources):
+                roots.add(path)
+    return frozenset(roots)
 
 
 def is_generated_java(path, source_roots):
-    return bool(source_roots) and path.suffix == ".java" and not source_roots.isdisjoint(path.parents)
+    return bool(source_roots) and path.suffix == ".java" and (
+        path in source_roots or not source_roots.isdisjoint(path.parents)
+    )
 
 
 def preparation_stamps(paths, roots=(), resource_sets=(), named_outputs=(), baseline=None, generated_roots=()):

@@ -12,7 +12,8 @@ from test_build_configuration_mcp import project_fixture
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("mode", ["maven", "maven-custom-build", "gradle-side-effect", "gradle-resource-first", "gradle-included-generator", "gradle-source-tree"])
+@pytest.mark.parametrize("mode", ["maven", "maven-custom-build", "gradle-side-effect", "gradle-resource-first",
+                                  "gradle-native-resources", "gradle-included-generator", "gradle-source-tree"])
 def test_preparation_reuse_edits_recovery_and_restart_arguments(tmp_path, mode):
     require_real_mcp_java_e2e()
     home = os.environ.get("JOLINK_TEST_JAVA17_HOME")
@@ -67,7 +68,7 @@ public class ReadyTest { @org.junit.Test public void value() throws Exception {
         if mode == "maven-custom-build":
             config.write_text(config.read_text().replace("<build>", "<build><directory>build outputs</directory>"))
     else:
-        resource_first = mode == "gradle-resource-first"
+        resource_first = mode in {"gradle-resource-first", "gradle-native-resources"}
         included = mode == "gradle-included-generator"
         producer = tmp_path/"producer" if included else root
         producer.mkdir(exist_ok=True)
@@ -98,6 +99,18 @@ compileJava.dependsOn(generate)
             if resource_first else "inputs.files(fileTree('schema') { include '**/*.txt'; exclude 'ignored/**' })")
             .replace("ORIGIN", "layout.buildDirectory.file('resources/main/value.txt').get().asFile" if resource_first else "file('schema/value.txt')")
             .replace("SIDE_EFFECT", "" if resource_first else "file('src/main/resources/value.txt').text=value"))
+        if mode == "gradle-native-resources":
+            # A native classes task can publish metadata after processResources.
+            # Record every Gradle invocation, including probes and UP-TO-DATE builds.
+            generator += """
+compileJava.doLast { logger.lifecycle('custom compiler action') }
+classes.doLast {
+ def receipt = layout.buildDirectory.file('resources/main/META-INF/receipt.txt').get().asFile
+ receipt.parentFile.mkdirs()
+ receipt.text = UUID.randomUUID().toString()
+}
+gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.join(',') + '\\n') }
+""".replace("EVENTS", json.dumps((tmp_path / "gradle-tasks.log").as_posix()))
         if mode == "gradle-source-tree":
             generator = generator.replace("layout.buildDirectory.dir('generated/source')", "layout.projectDirectory.dir('src/main/java')")\
                 .replace("outputs.dir(generated)", "outputs.file(generated.file('example/Generated.java'))")\
@@ -119,7 +132,10 @@ compileJava.dependsOn(generate)
         with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/",timeout=5) as response:
             return response.read().decode()
     def compiler_records():
-        return {str(p):p.stat().st_mtime_ns for p in (tmp_path/"cache").rglob("native-state.json")}
+        records = {str(p):p.stat().st_mtime_ns for p in (tmp_path/"cache").rglob("native-state.json")}
+        if mode == "gradle-native-resources":
+            records["gradle"] = (tmp_path / "gradle-tasks.log").read_text()
+        return records
 
     async def scenario():
         for reopen in (False, True):
@@ -138,9 +154,12 @@ compileJava.dependsOn(generate)
                         assert compiler_records() == before
                     try:
                         if reopen:
+                            before = compiler_records()
                             await warm()
                             r = await call("java_application",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
                             assert r.get("ok") and http()=="B/B|empty|none|2",r
+                            if mode == "gradle-native-resources":
+                                assert compiler_records() == before
                             continue
                         launch_first = system == "gradle"
                         if not launch_first:
@@ -151,7 +170,9 @@ compileJava.dependsOn(generate)
                         assert r.get("ok") and http()=="A/A|A|A|1",r
                         if launch_first: await run_test()
                         await warm()  # Another consumer's build must not invalidate this test session.
-                        if system == "gradle" and mode != "gradle-resource-first":
+                        if mode == "gradle-native-resources":
+                            assert (root / "build/resources/main/META-INF/receipt.txt").is_file()
+                        if system == "gradle" and not resource_first:
                             ignored = producer/"schema/ignored/notes.txt"
                             ignored.parent.mkdir(parents=True)
                             ignored.write_text("not selected by the generator")

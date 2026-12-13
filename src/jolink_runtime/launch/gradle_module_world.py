@@ -202,6 +202,18 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         for s, _ in scopes_and_tasks if s.get("resourcesDirectory")
     }
 
+    # JDT reads prepared resources directly. Native sessions publish private copies,
+    # and classes tasks can rewrite these directories after the Probe snapshot.
+    # A generator can also report the same output as a file or tree input.
+    resource_outputs = {Path(p) for s, _ in scopes_and_tasks
+                        for p in s.get("preparedResourceDirectories", ())} if native else set()
+
+    def preparation_input(path):
+        if not resource_outputs:
+            return True
+        path = Path(path)
+        return path not in resource_outputs and resource_outputs.isdisjoint(path.parents)
+
     def classpath(entries, *, runtime=False):
         paths = []
         for raw in entries:
@@ -287,11 +299,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 else [],
                 "resource_roots": main.get("preparedResourceDirectories", main["resourceDirectories"]),
                 "test_resource_roots": item.get("test", {}).get("preparedResourceDirectories", []),
-                "preparation_inputs": list(dict.fromkeys([
-                    *(p for sources in (main, item.get("test", {})) for p in sources.get("resourcePreparationInputs", ())),
-                    *(p for facts in preparations for p in facts.get("extraInputFiles", ())),
-                ])),
-                "preparation_resource_sets": [tree for facts in preparations for tree in facts.get("extraInputTrees", ())],
+                "preparation_resource_sets": [tree for facts in preparations for tree in facts.get("extraInputTrees", ())
+                                              if preparation_input(tree["directory"])],
                 **settings,
             }
         )
@@ -304,18 +313,22 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             }
             modules[-1]["test_compiler"]["module_path"] = classpath(modules[-1]["test_compiler"]["module_path"])
         if not native:
+            # JDT reads Gradle's prepared resources directly, so watch those outputs too.
+            resource_inputs = [p for s in (main, item.get("test", {})) for p in s.get("resourcePreparationInputs", ())]
             for scope, key, task in (("main", "source_patterns", compile), ("test", "test_source_patterns", test)):
                 if task and (patterns := _source_patterns(item[scope], task)):
                     modules[-1][key] = patterns
-        if native:
+        else:
             variants = list(item.get("selectedVariants", {}).values())
             scopes = [main, *variants] + ([item["test"]] if test else [])
             archives = [s["archive"] for s in scopes if "archive" in s]
             outputs = list(dict.fromkeys(p for s in scopes for p in
                            (*s["classesDirectories"], *s.get("preparedResourceDirectories", ()),
                             *s.get("extraOutputDirs", ())) if p))
-            resource_inputs = dict.fromkeys(p for s in scopes for p in
-                                            (*s["resourceDirectories"], *s.get("resourcePreparationInputs", ())))
+            resource_inputs = list(dict.fromkeys(
+                p for s in scopes for p in (*s["resourceDirectories"], *s.get("resourcePreparationInputs", ()))
+                if p not in outputs and preparation_input(p)
+            ))
             tasks = [t for s in scopes for t in (s["classesTask"], *s.get("extraOutputTasks", ()))]
             tasks.extend(s["archiveTask"] for s in scopes if "archiveTask" in s)
             modules[-1]["native_compile"] = {
@@ -323,7 +336,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 "tasks": list(dict.fromkeys(item.get("buildPath", "") + t for t in tasks)),
                 "outputs": [*outputs, *archives],
                 "archives": archives,
-                "resource_inputs": [p for p in resource_inputs if p not in outputs],
+                "resource_inputs": resource_inputs,
             }
             for source, primary, key in ((main, output, "main_patches"),
                                          (item.get("test", {}), test_output, "test_patches")):
@@ -341,6 +354,10 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             if test and item["projectDirectory"] != selected:
                 # Track upstream test outputs as producer inputs, not selectable tests.
                 modules[-1]["source_roots"].extend(modules[-1]["test_source_roots"])
+        modules[-1]["preparation_inputs"] = list(dict.fromkeys([
+            *resource_inputs,
+            *(p for facts in preparations for p in facts.get("extraInputFiles", ()) if preparation_input(p)),
+        ]))
     target = next(item for item in modules if item["module_root"] == selected)
     if native:
         target["native_compiler_reasons"] = [reason]
