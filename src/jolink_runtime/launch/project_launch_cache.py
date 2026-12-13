@@ -25,7 +25,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v24" if build_system == "gradle" else "jolink.project-launch-cache.v23"
+    return "jolink.project-launch-cache.v24"
 
 
 def _path(value: Any) -> Path:
@@ -185,7 +185,8 @@ class ProjectLaunchCache:
             baseline = raw.get("preparation_stamps", {})
             if baseline != preparation_stamps(plan_raw.get("preparation_inputs", ()), plan_raw.get("preparation_roots", ()),
                                               plan_raw.get("preparation_resource_sets", ()),
-                                              plan_raw.get("preparation_named_outputs", ()), baseline):
+                                              plan_raw.get("preparation_named_outputs", ()), baseline,
+                                              plan_raw.get("preparation_generated_roots", ())):
                 return None
             if build_system == "gradle" and plan_raw.get("modules"):
                 if raw.get("gradle_environment") != _environment_inputs(raw.get("gradle_environment", ())):
@@ -209,6 +210,7 @@ class ProjectLaunchCache:
                 add_exports=tuple(plan_raw.get("add_exports", ())),
                 preparation_inputs=_paths(plan_raw.get("preparation_inputs", ())),
                 preparation_named_outputs=_paths(plan_raw.get("preparation_named_outputs", ())),
+                preparation_generated_roots=_paths(plan_raw.get("preparation_generated_roots", ())),
                 preparation_roots=_paths(plan_raw.get("preparation_roots", ())),
                 preparation_resource_sets=tuple(plan_raw.get("preparation_resource_sets", ())),
                 lombok_entries=_paths(plan_raw["lombok_entries"]),
@@ -395,6 +397,7 @@ class ProjectLaunchCache:
                 "preparation_roots": [str(p) for p in jdt_plan.preparation_roots],
                 "preparation_resource_sets": jdt_plan.preparation_resource_sets,
                 "preparation_named_outputs": [str(p) for p in getattr(jdt_plan, "preparation_named_outputs", ())],
+                "preparation_generated_roots": [str(p) for p in getattr(jdt_plan, "preparation_generated_roots", ())],
                 "resource_fingerprint": jdt_plan.resource_fingerprint,
             },
         }

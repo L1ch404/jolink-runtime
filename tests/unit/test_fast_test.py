@@ -65,8 +65,9 @@ def test_fast_test_assets_are_locked_java8_bytecode() -> None:
     assert assets.runner_main_class.endswith(".TestRunner")
 
 
-def test_probe_packages_its_development_preparation_mapping():
-    resource = "META-INF/jolink/preparation-mapping.xml"
+@pytest.mark.parametrize("name", ["preparation-mapping.xml", "development-mapping.xml"])
+def test_probe_packages_its_development_preparation_mapping(name):
+    resource = "META-INF/jolink/" + name
     source = Path(__file__).resolve().parents[2] / "java/maven-probe/src/main/resources" / resource
     with zipfile.ZipFile(io.BytesIO(ProductMavenProbe.load().jar)) as archive:
         assert archive.read(resource).replace(b"\r\n", b"\n") == source.read_bytes().replace(b"\r\n", b"\n")

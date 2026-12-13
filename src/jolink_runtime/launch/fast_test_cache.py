@@ -23,7 +23,7 @@ from .configuration_inputs import (
 from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v29"
+    return "jolink.fast-test-world.v29" if build_system == "gradle" else "jolink.fast-test-world.v30"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -102,6 +102,7 @@ class FastTestCache:
                 JavaTestBuildWorld(
                     compilation_configuration=dict(world["compilation_configuration"]),
                     configuration_stamps=dict(raw["inputs"]),
+                    preparation_baseline=raw["preparation_stamps"],
                     build_preferences=dict(raw["build_preferences"]),
                     test_run_order=world.get("test_run_order", ""),
                     skipped_compiler_checks=tuple(world.get("skipped_compiler_checks", ())),
@@ -242,6 +243,7 @@ class FastTestCache:
         roots = list(map(str, preparation["preparation_roots"]))
         resources = list(preparation["preparation_resource_sets"])
         named = list(map(str, preparation["preparation_named_outputs"]))
+        generated = list(map(str, preparation["preparation_generated_roots"]))
         return {
             "build_preferences": dict(world.build_preferences),
             "configuration_files": [str(p) for p in _world_configuration_files(world)],
@@ -252,7 +254,9 @@ class FastTestCache:
             "preparation_roots": roots,
             "preparation_resource_sets": resources,
             "preparation_named_outputs": named,
-            "preparation_stamps": preparation_stamps(inputs, roots, resources, named),
+            "preparation_generated_roots": generated,
+            "preparation_stamps": (world.preparation_baseline if world.preparation_baseline is not None else
+                                   preparation_stamps(inputs, roots, resources, named, generated_roots=generated)),
         }
 
     @staticmethod
@@ -270,6 +274,7 @@ class FastTestCache:
                 snapshot.get("preparation_roots", ()),
                 snapshot.get("preparation_resource_sets", ()),
                 snapshot.get("preparation_named_outputs", ()), snapshot.get("preparation_stamps"),
+                snapshot.get("preparation_generated_roots", ()),
             )
             if snapshot.get("preparation_stamps") != prepared:
                 return False

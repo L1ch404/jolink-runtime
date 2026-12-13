@@ -1,5 +1,23 @@
 # Maven 源码准备与生成（2026-09-12）
 
+## 2026-12-13：避免无关的 Maven 准备失效
+
+Maven Probe `0.1.0-fasttest79`，Maven Fast Test 模型 v30、启动模型 v24。升级时
+各重新导出一次模型；准备规则不进入 JDT 编译配置，不因本次升级主动删除编译产物。
+Gradle 缓存版本不变。
+
+- 开发流程默认跳过 Checkstyle 的 `check`、Apache RAT 的 `check`、Spotless 的
+  `apply` 和 `check`。Fast Test 在 `skipped_build_steps` 列出执行项，启动在
+  `warnings` 提示。这些检查仍可由正式 Maven 构建执行。项目可显式配置 m2e
+  `execute` 恢复执行（包括可能修改源码的格式化任务）。
+- Fast Test、启动和 restart 共用准备快照。只对已跟踪、位于模块实际构建目录下
+  且属于主或测试源码根的 Java 文件按内容比较。只注册目录不会扩大扫描范围。
+  文件状态没变不读内容；同内容重写只刷新状态。增删、内容变化、模型或模板变化
+  仍触发准备。普通源码编辑由 JDT 处理，真实生成器声明的源码输入仍按原规则跟踪。
+
+回归：[缓存边界](../tests/unit/test_preparation_resource_sets.py)、
+[真实 MCP 与显式覆盖](../tests/e2e/test_maven_preparation_cache.py)。
+
 ## 2026-12-13：Fast Test 的测试编译后处理
 
 Maven Probe `0.1.0-fasttest77`，Maven 测试模型 v29。旧的测试模型重新导出一次。
@@ -28,11 +46,8 @@ Maven Probe `0.1.0-fasttest77`，Maven 测试模型 v29。旧的测试模型重�
 回归：[索引和描述符](../tests/e2e/test_maven_test_metadata.py)、
 [归档和重试](../tests/e2e/test_maven_post_test_classes.py)。
 
-仍有独立的准备阶段成本：`versions` 的 Checkstyle 把主/测试源码目录列为输入，修改
-测试方法体实测仍会触发准备。部分 Apache 插件项目交替运行应用和测试后，
-`checkstyle-cachefile`、`rat.txt` 等文件的变化也会让准备快照失效。两种情况下，
-本轮都只增量编译了一个文件、没有重跑测试后处理。后续应单独区分检查报告与生成器输入，
-不要通过忽略所有准备输入来换取缓存命中。
+当时 `versions` 的 Checkstyle 源码输入以及多个项目交替写入的 `checkstyle-cachefile`、
+`rat.txt` 和 Modello 生成源码还会触发额外准备。后续处理见上节。
 
 ## 2026-12-11：参数默认值、附件与插件依赖上下文
 
@@ -112,9 +127,9 @@ Maven Probe 为 `0.1.0-fasttest71`，Test／启动模型为 v27／v22。旧模�
 声明ignore的goal记录为`skipped_build_steps`，不执行其fork链路；仍需执行且要求
 fork生命周期的goal继续明确报告失败，不把所有fork或未知生成器一律跳过。
 
-映射优先级是有效POM中的m2e配置、插件JAR中的m2e元数据、joLink默认映射。
-支持插件坐标、版本范围、goal和参数匹配；明确execute可以覆盖ignore。当前默认映射
-只补充OpenRewrite的重写/检查goal，其余使用已有声明或原执行流程。不激活额外profile，
+映射优先级是项目和父 POM 的 m2e 指令与配置、[开发期规则](../java/maven-probe/src/main/resources/META-INF/jolink/development-mapping.xml)、
+插件 JAR 自带的 m2e 元数据、[一般默认映射](../java/maven-probe/src/main/resources/META-INF/jolink/preparation-mapping.xml)。
+支持插件坐标、版本范围、goal 和参数匹配；明确 execute 可以覆盖 ignore。不激活额外 profile，
 不运行Eclipse configurator，不宣称已复刻m2e的全部映射来源。
 
 生成器按项目配置输出文件，通常位于target下；实际写入范围仍由执行的插件决定，

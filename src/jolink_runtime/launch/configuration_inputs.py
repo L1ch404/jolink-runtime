@@ -113,24 +113,42 @@ def _named_output_digest(path, observed_stat):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def preparation_stamps(paths, roots=(), resource_sets=(), named_outputs=(), baseline=None):
-    """Stat generator inputs and selected resources without reading file contents."""
+def generated_java_roots(modules):
+    """Maven-registered source roots under each module's own build directory."""
+    return frozenset(
+        Path(source) for m in modules if m.get("build_directory")
+        for source in (*m.get("source_roots", ()), *m.get("test_source_roots", ()))
+        if Path(source).is_relative_to(m["build_directory"])
+    )
+
+
+def is_generated_java(path, source_roots):
+    return bool(source_roots) and path.suffix == ".java" and not source_roots.isdisjoint(path.parents)
+
+
+def preparation_stamps(paths, roots=(), resource_sets=(), named_outputs=(), baseline=None, generated_roots=()):
+    """Only read contents for new or restamped outputs in the existing input scan."""
     result = {}
     named = set(map(str, named_outputs))
+    generated = set(map(Path, generated_roots))
     for path in expand_configuration_inputs(dict.fromkeys(paths)):
         try:
             stat = path.stat()
             name = str(path)
-            if name in named and S_ISREG(stat.st_mode):
+            if S_ISREG(stat.st_mode) and (name in named or is_generated_java(path, generated)):
                 observed = [stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_dev, stat.st_ino]
                 old = (baseline or {}).get(name)
                 if isinstance(old, dict) and old.get("stat") == observed:
                     result[name] = old
                 else:
                     digest = _named_output_digest(path, tuple(observed))
-                    result[name] = old if isinstance(old, dict) and old.get("sha256") == digest else {
-                        "stat": observed, "sha256": digest,
-                    }
+                    if isinstance(old, dict) and old.get("sha256") == digest:
+                        # Only advance the stat hint after verifying identical bytes.
+                        # Large regenerated trees can exceed the digest LRU.
+                        old["stat"] = observed
+                        result[name] = old
+                    else:
+                        result[name] = {"stat": observed, "sha256": digest}
             else:
                 result[name] = [stat.st_mtime_ns, stat.st_size] if S_ISREG(stat.st_mode) else "directory"
         except FileNotFoundError:
@@ -151,6 +169,7 @@ def module_preparation_fields(modules):
     result = {key: tuple(dict.fromkeys(Path(p) for module in modules for p in module.get(key, ())))
               for key in ("preparation_inputs", "preparation_roots", "preparation_named_outputs")}
     result["preparation_resource_sets"] = tuple(r for module in modules for r in module.get("preparation_resource_sets", ()))
+    result["preparation_generated_roots"] = tuple(sorted(generated_java_roots(modules)))
     return result
 
 
@@ -158,4 +177,5 @@ def plan_preparation_stamps(plan):
     return preparation_stamps(
         plan.preparation_inputs, plan.preparation_roots, plan.preparation_resource_sets,
         getattr(plan, "preparation_named_outputs", ()), getattr(plan, "preparation_baseline", None),
+        getattr(plan, "preparation_generated_roots", ()),
     )

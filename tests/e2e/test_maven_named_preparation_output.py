@@ -10,7 +10,7 @@ from test_fast_test_scopes import environment
 
 
 @pytest.mark.mcp_java_e2e
-def test_rewrite_and_real_change_of_named_output_take_different_restart_paths(tmp_path):
+def test_restart_only_refreshes_preparation_for_changed_output_bytes(tmp_path):
     env = environment(tmp_path, java11=True)
     root, _, pom, java, port = project_fixture(tmp_path, "maven", False)
     pom.write_text(pom.read_text().replace("</plugins>", """<plugin><artifactId>maven-antrun-plugin</artifactId>
@@ -35,10 +35,12 @@ def test_rewrite_and_real_change_of_named_output_take_different_restart_paths(tm
                     initial = product.stat()
                     assert (await call("java_fast_test", **options, tests=["example.ReadyTest"])).get("passed")
                     assert product.read_text() == "stable" and product.stat().st_mtime_ns != initial.st_mtime_ns
+                    rewritten = product.stat().st_mtime_ns
                     old = java.read_text()
                     java.write_text(old.replace("return Character.toString", 'return "B"+Character.toString'))
                     hot = await call("java_application", action="restart", timeout=0)
                     assert hot.get("apply_method") == "hotswap" and http() == "BA", hot
+                    assert product.stat().st_mtime_ns == rewritten
                     assert (await call("java_status", action="status"))["pid"] == launch["pid"]
                     replacement = product.with_suffix(".new")
                     replacement.write_bytes(b"broken")  # same size as the saved baseline
@@ -46,7 +48,10 @@ def test_rewrite_and_real_change_of_named_output_take_different_restart_paths(tm
                     os.utime(product, ns=(initial.st_atime_ns, initial.st_mtime_ns))
                     java.write_text(old)
                     refreshed = await call("java_application", action="restart", timeout=0)
-                    assert refreshed.get("startup_state") == "ready" and refreshed["pid"] != launch["pid"], refreshed
+                    # Preparation must fix the damaged file. With an unchanged
+                    # classpath and compiler configuration the JVM stays live.
+                    assert refreshed.get("apply_method") == "hotswap", refreshed
+                    assert (await call("java_status", action="status"))["pid"] == launch["pid"]
                     assert product.read_text() == "stable" and http() == "A"
                 finally:
                     await session.call_tool("java_application", {"action":"stop"})

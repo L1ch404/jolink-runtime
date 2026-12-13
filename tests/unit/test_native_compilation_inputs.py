@@ -39,6 +39,34 @@ def test_native_compiler_uses_same_comparison_for_named_preparation_outputs(tmp_
         c.close()
 
 
+def test_native_consumer_reuses_rewritten_generated_java(tmp_path):
+    import os
+    from jolink_runtime.launch.maven_native_session import MavenNativeSession
+
+    root = tmp_path / "generated"
+    root.mkdir()
+    file = root / "Value.java"
+    file.write_text("class Value {}")
+    out = tmp_path / "classes"
+    module = dict(module_root=str(tmp_path), build_directory=str(tmp_path),
+                  source_roots=[str(root)], test_source_roots=[],
+                  output_directory=str(out), test_output_directory=str(tmp_path / "test"),
+                  native_compile=dict(build_root=str(tmp_path), outputs=[str(out)],
+                                      resource_inputs=[], maven={}))
+    compiler = MavenNativeSession(tmp_path / "private", (module,), tmp_path, tmp_path / "jdk")
+    try:
+        compiler.stamps = compiler._inputs()
+        stat = file.stat()
+        os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        assert compiler.workspace_source_changes() == ()
+        file.write_text("class Other {}")
+        assert compiler.workspace_source_changes() == (file,)
+        file.unlink()
+        assert compiler.workspace_source_changes() == (file,)
+    finally:
+        compiler.close()
+
+
 def test_generated_sources_do_not_make_warm_compilation_dirty(tmp_path):
     c, _, generated, grammar = compiler(tmp_path)
     def build(spec):

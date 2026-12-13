@@ -14,7 +14,7 @@ from .gradle_module_world import LANGUAGE_SUFFIXES
 from .source_selection import selected_files as _producer_files
 from .jdt_compile_session import JdtCompileError, JdtCompileResult
 from .process_supervisor import AttemptToken, ProcessSupervisor
-from .configuration_inputs import preparation_stamps
+from .configuration_inputs import generated_java_roots, is_generated_java, preparation_stamps
 
 
 
@@ -41,6 +41,7 @@ class NativeCompileSession:
         generated = set(self._outputs) | produced
         self.generated_inputs = produced
         self.named_preparation_outputs = {str(p) for m in modules for p in m.get("preparation_named_outputs", ())}
+        self.generated_java_roots = generated_java_roots(modules)
         self.producer_inputs = []
         for m in modules:
             plan = m["native_compile"]
@@ -75,10 +76,13 @@ class NativeCompileSession:
 
     def _inputs(self):
         result = {}
+        generated = set()
         for roots, sources in ((self.workspace_source_roots(), True), (self.resources, False)):
             for root in roots:
                 for path in (root.rglob("*") if root.is_dir() else (root,)):
                     if (not sources or path.suffix in LANGUAGE_SUFFIXES) and path.is_file():
+                        if sources and is_generated_java(path, self.generated_java_roots):
+                            generated.add(str(path))
                         stat = path.stat()
                         result[str(path)] = [stat.st_mtime_ns, stat.st_size]
         for root, spec, excluded in self.producer_inputs:
@@ -86,6 +90,7 @@ class NativeCompileSession:
                 stat = path.stat()
                 result[str(path)] = [stat.st_mtime_ns, stat.st_size]
         named = self.named_preparation_outputs & result.keys()
+        named.update(generated)
         if named:
             # Launch and tests can prepare the same generated resource. Use the
             # same content-aware comparison as their Probe caches, rather than
