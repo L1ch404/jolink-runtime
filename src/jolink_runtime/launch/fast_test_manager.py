@@ -988,6 +988,7 @@ class FastTestManager:
         command.extend(
             [
                 prepared_probe.goal.replace("export-build-world", "export-reactor-world"),
+                prepared_probe.artifact_cache_argument,
                 f"-Djolink.probe.targetDirectory={attempt.project_path}",
                 (
                     "-Djolink.probe.outputDirectory="

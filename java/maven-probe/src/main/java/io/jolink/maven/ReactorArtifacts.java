@@ -86,6 +86,16 @@ final class ReactorArtifacts {
             session.setCurrentProject(project);
             for (MojoExecution e : stages(project)) {
                 log.info("joLink reactor artifact: " + e.getGroupId()+":"+e.getArtifactId()+":"+e.getGoal()+"@"+e.getExecutionId());
+                // On a cache miss the old JAR may already have been transformed.
+                // Recreate the input before reapplying package-stage transformations.
+                if ("maven-jar-plugin".equals(e.getArtifactId()) && "jar".equals(e.getGoal())) {
+                    org.codehaus.plexus.util.xml.Xpp3Dom force = e.getConfiguration().getChild("forceCreation");
+                    if (force == null) {
+                        force = new org.codehaus.plexus.util.xml.Xpp3Dom("forceCreation");
+                        e.getConfiguration().addChild(force);
+                    }
+                    force.setValue("true");
+                }
                 Set<String> paths = new LinkedHashSet<>();
                 SourcePreparation.collectPaths(e.getConfiguration(), new PluginParameterExpressionEvaluator(session,e), project, paths, false, true);
                 Map<String,Long> before = new HashMap<>();

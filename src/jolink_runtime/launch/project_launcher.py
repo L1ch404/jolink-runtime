@@ -419,6 +419,7 @@ class ProjectLaunchPipeline:
         command = [*maven.argv_prefix, "--batch-mode", "-f", str(workspace.root_pom),
             "-s", str(prepared.settings_file), f"-Dmaven.repo.local={local_repository}",
             prepared.goal.replace("export-build-world", "export-reactor-world"),
+            prepared.artifact_cache_argument,
             f"-Djolink.probe.targetDirectory={module.directory}",
             f"-Djolink.probe.outputDirectory={prepared.output_directory}", "-Djolink.probe.scope=runtime"]
         if offline: command.append("--offline")

@@ -46,7 +46,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             }
             output.mkdirs();
             boolean postOnly = "post".equals(System.getProperty("jolink.probe.nativeCompile"));
-            if (postOnly) NativeCompilation.useCompilerOutputs(session.getProjects(), output);
+            boolean nativeBuild = System.getProperty("jolink.probe.nativeCompile") != null;
+            if (nativeBuild) NativeCompilation.usePreparedOutputs(session.getProjects(), output, postOnly);
             if (testClasses != null && !testClasses.trim().isEmpty()) {
                 selected = TestModuleSelection.select(session.getProjects(), selected, target,
                         testClasses, sourceFiles, output.toPath());
@@ -98,6 +99,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             Set<String> visited = new HashSet<>();
             Set<String> testsRequired = new HashSet<>();
             Map<MavenProject, Set<MavenProject>> required = new LinkedHashMap<>();
+            Map<MavenProject, CompilerExecutions.Scope> compilersByProject = new HashMap<>();
             if ("test".equals(scope)) testsRequired.add(selected.getId());
             while (!pending.isEmpty()) {
                 MavenProject p = pending.removeFirst();
@@ -145,6 +147,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 // Check the entire selected closure before even the first upstream
                 // compiler runs. Packaging can invoke javac during Probe itself.
                 CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans);
+                compilersByProject.put(p, compilers.main);
                 if (!postOnly && (compilers.main.patchesSources(false) || (tests && compilers.test.patchesSources(true)))) {
                     ErrorPronePatching.report(output.toPath());
                     throw new MojoExecutionException(ErrorPronePatching.MESSAGE);
@@ -165,18 +168,30 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             // Packaging/transform Mojos consume dependency artifacts, not exploded
             // class directories. Materialize their required reactor closure too.
             packaged.addAll(prepareCompile);
+            String cacheRoot = System.getProperty("jolink.probe.artifactCache");
+            // A main JAR cannot serve an upstream test-classes directory.
+            boolean share = cacheRoot != null && packaged.stream().noneMatch(p -> testsRequired.contains(p.getId()));
             for (MavenProject p : ReactorProcessorDependencies.order(session.getProjects(), required)) {
                 ReactorArtifacts.bind(p, projects, packaged);
                 if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
-                if (System.getProperty("jolink.probe.nativeCompile") != null) {
+                if (nativeBuild) {
+                    if (p.getContextValue(ReactorArtifacts.KEY) != null) continue;
                     if (postOnly && !testsRequired.contains(p.getId())) continue;
                     NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog());
                     if (!postOnly && packaged.contains(p)) production.execute(p, getLog());
                     continue;
                 }
                 new SourcePreparation(executionPlans, pluginManager, getLog()).execute(session, p, testsRequired.contains(p.getId()));
-                if (prepareCompile.contains(p)) NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog(), true);
-                if (packaged.contains(p)) production.execute(p, getLog());
+                if (packaged.contains(p)) {
+                    ReactorArtifactCache cache = share
+                            ? new ReactorArtifactCache(p, configuration, new File(cacheRoot).toPath(),
+                                    compilersByProject.get(p), production.stages(p)) : null;
+                    if (cache == null || !cache.reuse(getLog())) {
+                        NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog(), true);
+                        production.execute(p, getLog());
+                        if (cache != null) cache.save(getLog());
+                    }
+                }
                 new ExportBuildWorldMojo().exportProject(p, session, repositories, artifactResolver, repositorySession, executionPlans, pluginManager, output, configuration);
                 String key = Integer.toHexString(p.getBasedir().getCanonicalPath().hashCode());
                 try (java.io.Writer writer = java.nio.file.Files.newBufferedWriter(

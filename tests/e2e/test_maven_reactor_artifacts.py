@@ -12,10 +12,13 @@ from java_support import open_mcp_session, call_workflow, require_real_mcp_java_
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("mode", ["shade", "plugin-library", "package-resource"])
+@pytest.mark.parametrize("mode", ["shade", "shade-native", "plugin-library", "package-resource"])
 def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
     require_real_mcp_java_e2e()
     home = os.environ.get("JOLINK_TEST_JAVA17_HOME")
+    native_consumer = mode == "shade-native"
+    if native_consumer:
+        mode = "shade"
     if not home: pytest.skip("JDK17 required")
     root=tmp_path/"project";root.mkdir()
     def write(path,text):
@@ -47,12 +50,21 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
 </execution></executions></plugin></plugins></build>'''
     else:
         extra=shade if mode=='shade' else '''<build><plugins><plugin><artifactId>maven-source-plugin</artifactId><version>3.3.1</version><executions><execution><phase>package</phase><goals><goal>jar</goal></goals></execution></executions></plugin></plugins></build>'''
+    if mode == "shade":
+        # Count real packaging passes, even when javac would report "up to date".
+        extra = extra.replace('</plugins>', '''<plugin><artifactId>maven-antrun-plugin</artifactId><version>3.2.0</version>
+<executions><execution><phase>prepare-package</phase><goals><goal>run</goal></goals><configuration><target>
+<echo file="${project.build.directory}/package-count" append="true" message="x"/>
+</target></configuration></execution></executions></plugin></plugins>''')
     pom("packed",'<dependencies>'+dep("raw")+'</dependencies>'+extra)
     write("packed/src/main/java/pluginonly/Marker.java",'package pluginonly; public class Marker {}')
     pom("unused","");write("unused/src/main/java/Broken.java","not java")
     junit='<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>'
     plugin='<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><useSystemClassLoader>false</useSystemClassLoader></configuration><dependencies>'+dep("packed")+'</dependencies></plugin></plugins></build>'
-    pom("app",'<dependencies>'+junit+(dep("packed") if mode!="plugin-library" else "")+'</dependencies>'+(plugin if mode=="plugin-library" else ""))
+    native_options = ('<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>'
+                      '<configuration><implicit>none</implicit></configuration></plugin></plugins></build>')
+    pom("app",'<dependencies>'+junit+(dep("packed") if mode!="plugin-library" else "")+'</dependencies>'
+        +(plugin if mode=="plugin-library" else native_options if native_consumer else ""))
     port=reserve_local_port()
     source=write("app/src/main/java/example/App.java",'''package example; public class App {
  public static String value()throws Exception{return VALUE;}
@@ -98,11 +110,38 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
                         assert r.get('passed'),r
                         return r
                     try:
-                        await test()
+                        first = await test()
+                        assert first.get("compile_backend") == ("maven_native" if native_consumer else None), first
                         assert 'compile_ms' not in await test()
                         r=await call('java_application',**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
                         assert r.get('ok') and http()==('B' if reopen else 'A'),r
+                        assert r["fast_update"]["strategy"] == ("maven_native" if native_consumer else "jdt_incremental")
+                        count = root / "packed/target/package-count"
+                        if mode == "shade":
+                            assert count.read_text() == (before_reopen if reopen else "x")
+                            if reopen and not native_consumer:
+                                await call("java_application", action="stop")
+                                # Only remove the current test input after its JVM has stopped.
+                                world = next((tmp_path/"cache/jolink-runtime/fast-test").glob("*/build-world.json"))
+                                paths = json.loads(world.read_text())["world"]["main_dependencies"]
+                                jar = next(Path(p) for p in paths if Path(p).name == "packed-1.jar")
+                                assert jar.is_relative_to(tmp_path / "cache")
+                                jar.unlink()
+                                await test()
+                                assert jar.is_file() and count.read_text() == before_reopen + "x"
                         if reopen:continue
+                        if mode == "shade":
+                            original = source.read_text()
+                            for suffix in ("!", ""):
+                                source.write_text(original.replace("return relocated.Value.value()", f'return relocated.Value.value() + "{suffix}"'))
+                                expected.write_text("A" + suffix)
+                                changed_test = await test()
+                                if not native_consumer:
+                                    assert changed_test["compiled_source_count"] == 1
+                                assert http() != expected.read_text()
+                                changed = await call("java_application", action="restart", timeout=30)
+                                assert changed.get("apply_method") == "hotswap" and http() == expected.read_text(), changed
+                            assert count.read_text() == "x"
                         edited=producer if mode=='shade' else token if mode=='package-resource' else source
                         edited.write_text('B' if mode=='package-resource' else edited.read_text().replace('"A"','"B"'));expected.write_text('B')
                         await test();assert http()=='A'
@@ -112,12 +151,22 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
                         r=await call('java_application',action='restart',hotswap=False,timeout=30)
                         assert r.get('ok') and http()=='B',r
                         saved=edited.read_text()
+                        if mode == "shade":
+                            assert count.read_text() == "xx"
+                        if mode == "shade" and not native_consumer:
+                            producer.unlink()
+                            failed = await call("java_fast_test", **common, tests=["example.AppTest"])
+                            assert not failed["ok"] and http() == "B", failed
+                            producer.write_text(saved)
+                            await test()
                         if mode=='package-resource':edited.unlink()
                         else:edited.write_text('not java')
                         bad=await call('java_fast_test',**common,tests=['example.AppTest'])
                         assert bad.get('ok') is False,bad
                         assert http()=='B'
                         edited.write_text(saved);await test()
+                        if mode == "shade":
+                            before_reopen = count.read_text()
                         if mode=='plugin-library':
                             assert not (root/'unused/target/classes').exists()
                             bad=await call('java_fast_test',**common,tests=['example.AppIT'])

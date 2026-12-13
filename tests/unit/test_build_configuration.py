@@ -569,7 +569,9 @@ def test_launch_tracks_only_selected_settings_through_probe_and_cache(
             temporary.write_text("<settings/>")
             if edit_during_settings_copy:
                 selected.write_text("<settings><!-- changed after settings copy --></settings>")
-            return SimpleNamespace(
+            from jolink_runtime.launch.maven_probe import PreparedMavenProbe
+            return PreparedMavenProbe(
+                version="1", implementation_id="fixture", repository_id="local",
                 settings_file=temporary,
                 output_directory=directory,
                 goal="probe:export-build-world",

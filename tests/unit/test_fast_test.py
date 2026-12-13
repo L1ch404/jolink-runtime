@@ -36,7 +36,7 @@ from jolink_runtime.launch.process_supervisor import (
     OperationResult,
 )
 from jolink_runtime.launch.process_tree import TerminationReport
-from jolink_runtime.launch.maven_probe import MavenProbeError, ProductMavenProbe
+from jolink_runtime.launch.maven_probe import MavenProbeError, PreparedMavenProbe, ProductMavenProbe
 from jolink_runtime.launch.maven_compile_scope import compiler_parameters, compiler_scope
 from jolink_runtime.launch.gradle_probe import (
     ProductGradleProbe,
@@ -838,7 +838,8 @@ def test_probe_settings_are_deleted_when_maven_bootstrap_fails(
         manager._run_maven_probe_bootstrap(
             attempt=attempt,
             probe=SimpleNamespace(load_snapshot=lambda *_args, **_kwargs: {}),
-            prepared_probe=SimpleNamespace(
+            prepared_probe=PreparedMavenProbe(
+                version="1", implementation_id="fixture", repository_id="local",
                 settings_file=settings,
                 output_directory=output,
                 goal="io.jolink:probe:1:export",
@@ -918,7 +919,8 @@ def test_maven_bootstrap_timeout_is_structured_and_uses_long_budget(
         manager._run_maven_probe_bootstrap(
             attempt=attempt,
             probe=SimpleNamespace(load_snapshot=lambda *_args, **_kwargs: {}),
-            prepared_probe=SimpleNamespace(
+            prepared_probe=PreparedMavenProbe(
+                version="1", implementation_id="fixture", repository_id="local",
                 settings_file=settings,
                 output_directory=output,
                 goal="io.jolink:probe:1:export",

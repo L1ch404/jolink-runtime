@@ -26,13 +26,20 @@ final class NativeCompilation {
 
     // Set these before resolving reactor dependencies: the workspace reader
     // and the plugins must see the same JDT outputs, including upstream ones.
-    static void useCompilerOutputs(List<MavenProject> projects, File directory) throws Exception {
+    static void usePreparedOutputs(List<MavenProject> projects, File directory, boolean postOnly) throws Exception {
         Map<File, MavenProject> byRoot = new HashMap<>();
         for (MavenProject project : projects) byRoot.put(project.getBasedir().getCanonicalFile(), project);
         NodeList modules = modules(directory);
         for (int i=0; i<modules.getLength(); i++) {
             Element item = (Element) modules.item(i);
             MavenProject project = byRoot.get(new File(item.getAttribute("root")).getCanonicalFile());
+            if (item.hasAttribute("artifact")) {
+                File jar = new File(item.getAttribute("artifact"));
+                if (!jar.isFile()) throw new MojoExecutionException("Missing prepared reactor artifact: " + jar);
+                project.setContextValue(ReactorArtifacts.KEY, jar);
+                continue;
+            }
+            if (!postOnly) continue;
             project.setContextValue("jolink.original.build", project.getBuild().getDirectory());
             project.getBuild().setOutputDirectory(item.getAttribute("classes"));
             project.getBuild().setTestOutputDirectory(item.getAttribute("testClasses"));

@@ -60,6 +60,11 @@ class PreparedMavenProbe:
     version: str
     repository_id: str
 
+    @property
+    def artifact_cache_argument(self) -> str:
+        from .jdt_workspace_store import jolink_cache_root
+        return f"-Djolink.probe.artifactCache={jolink_cache_root() / 'maven-artifacts' / self.version}"
+
     def check_source_rewrite(self, *, tests: bool) -> None:
         marker = self.output_directory / "source-rewrite.txt"
         if marker.is_file():

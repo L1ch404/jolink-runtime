@@ -181,6 +181,7 @@ def load_module_worlds(
                 "post_test_outputs": snapshot.get("postTestOutputs", []),
                 "build_directory": snapshot.get("buildDirectory"),
                 "produced_artifact": snapshot.get("producedArtifact"),
+                "shared_artifact": snapshot.get("sharedArtifact", False),
                 "artifact_inputs": snapshot.get("artifactInputs", []),
                 "artifact_products": snapshot.get("artifactProducts", []),
                 "skipped_build_steps": snapshot.get("skippedPreparationExecutions", []),
@@ -245,7 +246,31 @@ def load_module_worlds(
                     and (p in local_outputs or Path(p).exists())
                 ],
             }
-    return tuple(modules)
+    return _consume_prepared_artifacts(modules, target)
+
+
+def _consume_prepared_artifacts(modules, target):
+    """Keep packaged upstreams as binary inputs, not additional JDT projects."""
+    consumers = [m for m in modules if not m["shared_artifact"]]
+    if len(consumers) == len(modules):
+        return tuple(modules)
+    selected = next(m for m in consumers if Path(m["module_root"]) == target)
+    for producer in modules:
+        if not producer["shared_artifact"]:
+            continue
+        for field in ("preparation_roots", "preparation_resource_sets", "skipped_build_steps"):
+            selected[field].extend(producer[field])
+        jar = producer["produced_artifact"]
+        selected.setdefault("prepared_artifacts", {})[producer["module_root"]] = jar
+        selected["preparation_inputs"].extend([
+            *producer["preparation_inputs"], *producer["artifact_inputs"], jar,
+        ])
+        selected["preparation_named_outputs"].extend([*producer["preparation_named_outputs"], jar])
+        selected["preparation_resource_sets"].extend(
+            {"directory": root, "includes": ["**/*.java"]}
+            for root in producer["processor_source_roots"]
+        )
+    return tuple(consumers)
 
 
 def combine_effective_poms(output: Path, destination: Path) -> None:

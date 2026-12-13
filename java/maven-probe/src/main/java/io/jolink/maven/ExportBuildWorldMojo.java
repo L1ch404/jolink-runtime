@@ -391,6 +391,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         stringList(out, "artifactInputs", contextPaths(ReactorArtifacts.INPUTS), true);
         stringList(out, "artifactProducts", contextPaths(ReactorArtifacts.PRODUCTS), true);
         Object producedArtifact = project.getContextValue(ReactorArtifacts.KEY);
+        booleanField(out, "sharedArtifact", Boolean.TRUE.equals(project.getContextValue(ReactorArtifactCache.SHARED)), true);
         if (producedArtifact instanceof File) field(out, "producedArtifact", canonical((File) producedArtifact), true);
         stringList(out, "preparationRoots", contextPaths(SourcePreparation.ROOTS), true);
         resourceInputs(out);
