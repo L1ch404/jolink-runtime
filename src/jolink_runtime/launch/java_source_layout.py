@@ -1,4 +1,4 @@
-"""Read only the Java header needed to place a source in a JavaBuilder project."""
+"""Lightweight Java tokenization for source placement and Javadoc ownership."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 _UNICODE_ESCAPE = re.compile(r"\\u+([0-9a-fA-F]{4})")
 _TOKEN = re.compile(
     r"\s+|//[^\r\n]*|/\*[\s\S]*?(?:\*/|$)"
+    r'|"""(?:\\.|(?!""")[^\\])*"""'
     r'|"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\])*\''
     r"|[\w$]+|.",
     re.DOTALL,
@@ -33,6 +34,43 @@ def _translate_unicode(text: str) -> str:
         end = match.end()
     result.append(text[end:])
     return "".join(result)
+
+
+def javadoc_declarations(content: bytes, encoding: str) -> list:
+    """Keep Javadoc with its declaration and enclosing headers, not method bodies."""
+    text = _translate_unicode(content.decode(encoding, errors="replace"))
+    if "/**" not in text:
+        return []
+    result = []
+    scopes = []
+    header = []
+    documented = False
+    parentheses = 0
+    for match in _TOKEN.finditer(text):
+        token = match[0]
+        if token.isspace() or token.startswith("//"):
+            continue
+        if token.startswith("/*"):
+            if not token.startswith("/**"):
+                continue
+            documented = True
+        # An annotation can have array-valued arguments containing braces.
+        if token == "(":
+            parentheses += 1
+        elif token == ")":
+            parentheses -= 1
+        if parentheses or token not in ("{", "}", ";"):
+            header.append(token)
+            continue
+        if documented:
+            result.append((tuple(scopes), tuple(header), token))
+        if token == "{":
+            scopes.append(tuple(header))
+        elif token == "}" and scopes:
+            scopes.pop()
+        header.clear()
+        documented = False
+    return result
 
 
 def source_relative_path(content: bytes, filename: str, encoding: str) -> Path | None:

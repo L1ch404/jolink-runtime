@@ -7,7 +7,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import shutil
 from tempfile import TemporaryDirectory
 import time
@@ -18,6 +17,7 @@ from .configuration_inputs import preparation_stamps
 from .contracts import BuildOperationSpec
 from .jdt_compile_session import JdtCompileError
 from .jdt_modules import module_name
+from .java_source_layout import javadoc_declarations
 from .jdt_workspace_store import _atomic_json
 from .maven_native_session import maven_execution_command, prepare_execution_probe
 from .toolchain import JavaToolchainResolver
@@ -65,6 +65,8 @@ class MavenTestPost:
         self.modules = world.modules
         self.tasks = {module_name(m["module_root"]): m for m in self.modules if m.get("post_test_executions")}
         self.kinds = {k for m in self.tasks.values() for k in m["post_test_kinds"]}
+        self.test_encodings = {p["name"]: p["source_encoding"] for p in compiler.projects
+                               if p.get("scope") == "test"}
         self.root = compiler.root / "post-test"
         self.state_file = self.root / "state.json"
         self.inputs = [p for m in self.tasks.values() for p in m["post_test_inputs"]]
@@ -83,10 +85,14 @@ class MavenTestPost:
         resource_paths = tuple(str(Path(r)) + os.sep for name, m in self.tasks.items()
                                if name in self.merge or "archive" in self.kinds for r in m["test_resource_roots"])
         resources = {k: v for k, v in snapshot["preparation_stamps"].items() if k.startswith(resource_paths)}
-        self.config = hashlib.sha256(json.dumps([
+        config = [
             plan, snapshot["inputs"], snapshot["environment_inputs"], resources,
             [(m["post_test_executions"], m["post_test_outputs"]) for m in self.tasks.values()],
-        ], sort_keys=True).encode()).hexdigest()
+        ]
+        if "descriptors" in self.kinds:
+            # Old comment-only signatures could already have cached stale XML.
+            config.append("javadoc-declarations-v1")
+        self.config = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
         try:
             self.state = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -105,7 +111,8 @@ class MavenTestPost:
             return _shape(path, "descriptors" in self.kinds)
         # Plexus also consumes source Javadoc, even when the class bytes are identical.
         path = self.compiler.private_project / relative
-        return _digest(re.findall(rb"/\*\*.*?\*/", path.read_bytes(), re.S))
+        encoding = self.test_encodings[relative.split("/", 1)[0]]
+        return _digest(javadoc_declarations(path.read_bytes(), encoding))
 
     def _files(self, build):
         if build is not None:

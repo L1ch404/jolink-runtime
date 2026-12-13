@@ -1,8 +1,34 @@
-"""A post step is independent of javac, but cannot override a real native requirement."""
+"""Backend selection and persisted Maven test post-processing state."""
+
+import hashlib
+import json
+from types import SimpleNamespace
 
 import pytest
 
 from jolink_runtime.launch.maven_native_session import attach_maven_native
+from jolink_runtime.launch.maven_test_post import MavenTestPost
+
+
+@pytest.mark.parametrize("kind", ["types", "descriptors", "archive"])
+def test_comment_only_cache_is_expired_only_for_plexus(tmp_path, kind):
+    # Reopening an unchanged workspace produces no source delta to repair a
+    # stale descriptor. Recreate the pre-fix cache key, not a random bad key.
+    _, target = modules(tmp_path, kind)
+    target.update(post_test_inputs=[], post_test_outputs=[], test_resource_roots=[])
+    world = SimpleNamespace(modules=(target,))
+    compiler = SimpleNamespace(root=tmp_path, projects=[])
+    snapshot = dict(inputs={}, environment_inputs={}, preparation_stamps={})
+    plan = {"scope": "test"}
+    legacy = [plan, {}, {}, {}, [(["goal"], [])]]
+    key = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+    path = tmp_path / "post-test/state.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(dict(config=key, shapes={})))
+
+    post = MavenTestPost(plan, world, compiler, snapshot)
+    assert (post.state is None) == (kind == "descriptors")
+    assert path.exists() == (kind != "descriptors")
 
 
 @pytest.mark.parametrize("kind", ["types", "descriptors", "archive"])

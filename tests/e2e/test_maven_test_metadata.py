@@ -87,8 +87,32 @@ public class ReadyTest {
                     assert ("post_test_ms" in result) == run_post, result
                     return result
 
+                async def move_plexus_tags():
+                    # Same comments in the same order, same class / field names.
+                    # Only the declaration owning each tag changes.
+                    def write(owner, field):
+                        tag = '/** @plexus.requirement role="java.lang.Runnable" */'
+                        lines = ["package example;"]
+                        for name in ("First", "Second"):
+                            lines.append(metadata if name == owner else "")
+                            lines.append(f"class {name} implements Runnable {{")
+                            for member in ("left", "right"):
+                                lines.append(tag if (name, member) == (owner, field) else "")
+                                lines.append(f"  Runnable {member};")
+                            lines.append("  public void run() {} }")
+                        component.write_text("\n".join(lines))
+
+                    for owner, field in (("First", "left"), ("Second", "left"), ("Second", "right")):
+                        write(owner, field)
+                        expected = (f"<implementation>example.{owner}</implementation>",
+                                    f"<field-name>{field}</field-name>")
+                        result = await check(True, *expected)
+                        assert result["compiled_source_count"] == 1
+                        assert (await check(False, *expected))["compiled_source_count"] == 0
+
                 if reopen:
-                    assert (await check(False))["compiled_source_count"] == 0
+                    names = () if sisu else ("example.Second", "<field-name>right</field-name>")
+                    assert (await check(False, *names))["compiled_source_count"] == 0
                     return
                 component.write_text(plain)
                 await check(True)
@@ -110,6 +134,16 @@ public class ReadyTest {
                     assert http() == b"42"
                     updated = await call("java_application", action="restart", timeout=30)
                     assert updated.get("ok") and http() == b"43", updated
+                    if not sisu:
+                        await move_plexus_tags()
+                        assert http() == b"43"
+                        main.write_text(main.read_text().replace('"43"', '"44"'))
+                        await check(False, "example.Second", "<field-name>right</field-name>")
+                        assert http() == b"43"
+                        updated = await call("java_application", action="restart", hotswap=False, timeout=30)
+                        assert updated.get("apply_method") == "restart" and http() == b"44", updated
+                        component.write_text(annotated)
+                        await check(True, "example.Demo")
                 finally:
                     await session.call_tool("java_application", {"action": "stop"})
 
@@ -141,5 +175,7 @@ public class ReadyTest {
                 component.unlink()
                 await check(True)
                 await check(False)
+                if not sisu:
+                    await move_plexus_tags()
     anyio.run(scenario, False)
     anyio.run(scenario, True)
