@@ -478,7 +478,8 @@ class ProjectLaunchPipeline:
                 *(workspace.build_root / ".mvn" / name for name in
                   ("maven.config", "jvm.config", "extensions.xml")),
             ))),
-            configuration_environment_names=(), javac_executable=build_jdk.javac_executable,
+            configuration_environment_names=(),
+            javac_executable=Path(target.get("compiler_java_home") or build_jdk.home) / "bin" / build_jdk.javac_executable.name,
             method_parameters=target["method_parameters"],
             worker_min_heap_mb=max(m["worker_min_heap_mb"] for m in modules),
             worker_max_heap_mb=max(m["worker_max_heap_mb"] for m in modules),

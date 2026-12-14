@@ -39,7 +39,7 @@ from .jdt_compilation import (
 )
 from .jdt_modules import ModuleCompileSession
 from .maven_reactor import maven_build_root
-from .maven_module_world import load_module_worlds, combine_effective_poms, skipped_preparation_steps
+from .maven_module_world import compiler_environment, load_module_worlds, combine_effective_poms, skipped_preparation_steps
 from .test_execution import execution_groups, run_test_executions
 from .test_output import TestOutputLog, read_test_output
 from .maven_compile_scope import probe_compiler_scope, compiler_parameters
@@ -1179,11 +1179,7 @@ class FastTestManager:
             effective_root, module
         )
         main_scope = probe_compiler_scope(effective_project, snapshot)
-        compiler_model = self._maven._compiler_model(
-            main_scope,
-            build_jdk=build_jdk,
-            runtime_jdk=build_jdk,
-        )
+        compiler_model, main_jdk, _ = compiler_environment(self._maven, main_scope, snapshot, build_jdk)
         if not compiler_model["native_legacy"] and (
             compiler_model["source_level"]
             != compiler_model["target_level"]
@@ -1198,7 +1194,7 @@ class FastTestManager:
                 },
             )
         test_scope = probe_compiler_scope(effective_project, snapshot, test=True)
-        test_model = self._maven._compiler_model(test_scope, build_jdk=build_jdk, runtime_jdk=build_jdk)
+        test_model, test_jdk, _ = compiler_environment(self._maven, test_scope, snapshot, build_jdk, test=True)
         if not test_model["native_legacy"] and (
             test_model["source_level"] != test_model["target_level"] or test_model["target_level"] not in SUPPORTED_JAVA_LEVELS
         ):
@@ -1281,13 +1277,17 @@ class FastTestManager:
         processor_entries, lombok = jdt_processor_paths(main_processing, main_processor_paths, local_outputs=local_outputs)
         method_parameters = compiler_parameters(main_scope)
         target_level = snapshot.get("compilerHighestTarget") or int(compiler_model["target_level"])
-        use_build_platform = (target_level <= (build_jdk.major_version or 0) if snapshot.get("compilerNativeSourcePasses")
-                              else compiler_model["native_legacy"])
-        target_java_home = build_jdk.home if use_build_platform else self._select_target_java(
-            preferences,
-            build_jdk,
-            target_level=target_level,
-        )
+        target = next((m for m in snapshot.get("moduleWorlds", ()) if Path(m["module_root"]) == module.directory), {})
+        if target.get("target_java_home"):
+            target_java_home = Path(target["target_java_home"])
+        else:
+            target_java_home = main_jdk.home if compiler_model["native_legacy"] else self._select_target_java(
+                preferences, main_jdk, target_level=target_level)
+        # A newer toolchain may produce classes the Maven JVM cannot load.
+        # Explicit Runner and Surefire choices still win in run_test_executions.
+        runner = build_jdk
+        if max(target_level, test_model["target_level"]) > (build_jdk.major_version or 0):
+            runner = max((main_jdk, test_jdk), key=lambda jdk: jdk.major_version or 0)
         dependency_keys = {
             os.path.normcase(str(path))
             for path in (*main_dependencies, *test_dependencies)
@@ -1334,7 +1334,7 @@ class FastTestManager:
             generated_source_directory=Path(snapshot["generatedSourceOutputDirectory"])
                 if snapshot.get("generatedSourceOutputDirectory") else None,
             processor_source_roots=tuple(Path(p) for p in snapshot["compileSourceRoots"]),
-            **main_module_fields(next((m for m in snapshot.get("moduleWorlds", ()) if Path(m["module_root"]) == module.directory), {})),
+            **main_module_fields(target),
             test_use_module_path=bool(snapshot.get("jpms", {}).get("main", {}).get("moduleName")) and
                 all(e.get("useModulePath", True) for e in executions),
             method_parameters=method_parameters,
@@ -1342,13 +1342,13 @@ class FastTestManager:
             **processor_settings(main_processing),
             java_agents=tuple(f"{path}=ECJ" for path in lombok),
             extra_worker_jvm_arguments=(),
-            test_java_executable=build_jdk.java_executable,
+            test_java_executable=runner.java_executable,
             test_framework=None,
             test_working_directory=module.directory,
             test_classes_directories=(test_output,),
             runner_environment={},
             test_executions=executions,
-            javac_executable=build_jdk.javac_executable,
+            javac_executable=main_jdk.javac_executable,
             configuration_inputs=tuple(dict.fromkeys((*configuration_inputs, *descriptor_inputs(snapshot.get("moduleWorlds", ()))))),
             configuration_environment_names=maven_environment_references(
                 maven_configuration_files(workspace.project_root, configuration_inputs)),

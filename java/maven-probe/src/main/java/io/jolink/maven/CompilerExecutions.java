@@ -8,10 +8,13 @@ import javax.tools.ToolProvider;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator;
 import org.apache.maven.lifecycle.internal.LifecycleTask;
+import org.apache.maven.plugin.BuildPluginManager;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.PluginParameterExpressionEvaluator;
 import org.apache.maven.project.MavenProject;
+import org.apache.maven.toolchain.Toolchain;
+import org.apache.maven.toolchain.ToolchainManager;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 
 /** Select compiler inputs from Maven's lifecycle plan without running a compiler. */
@@ -22,6 +25,7 @@ final class CompilerExecutions {
         Xpp3Dom configuration = new Xpp3Dom("configuration");
         boolean ambiguous;
         File generatedSourceDirectory;
+        String executable;
         MojoExecution execution;
         String moduleName;
         boolean strictComparison;
@@ -60,16 +64,28 @@ final class CompilerExecutions {
     final Scope test = new Scope();
 
     static CompilerExecutions resolve(MavenSession session, MavenProject project,
-            LifecycleExecutionPlanCalculator plans) throws MojoExecutionException {
+            LifecycleExecutionPlanCalculator plans, BuildPluginManager plugins,
+            ConfigurationSnapshot snapshot) throws MojoExecutionException {
         CompilerExecutions result = new CompilerExecutions();
         MavenProject previous = session.getCurrentProject();
         try {
             session.setCurrentProject(project);
             List<Object> tasks = Collections.singletonList(new LifecycleTask("test-compile"));
-            boolean toolchainInPlan = false;
+            ToolchainManager toolchains = session.getContainer().lookup(ToolchainManager.class);
             for (MojoExecution execution : plans.calculateExecutionPlan(session, project, tasks, false).getMojoExecutions()) {
                 if ("org.apache.maven.plugins".equals(execution.getGroupId())
-                        && "maven-toolchains-plugin".equals(execution.getArtifactId())) toolchainInPlan = true;
+                        && "maven-toolchains-plugin".equals(execution.getArtifactId())
+                        && ("toolchain".equals(execution.getGoal()) || "select-jdk-toolchain".equals(execution.getGoal()))) {
+                    // The Probe calls a goal directly, so validate hasn't run. Let Maven
+                    // select (including discovery), once across preflight and export.
+                    snapshot.observeToolchains(session);
+                    String key = "jolink.toolchain." + execution.getGoal() + ":" + execution.getExecutionId();
+                    if (project.getContextValue(key) == null) {
+                        plans.setupMojoExecution(session, project, execution);
+                        plugins.executeMojo(session, execution);
+                        project.setContextValue(key, true);
+                    }
+                }
                 if (!"org.apache.maven.plugins".equals(execution.getGroupId())
                         || !"maven-compiler-plugin".equals(execution.getArtifactId())) continue;
                 String goal = execution.getGoal();
@@ -129,12 +145,14 @@ final class CompilerExecutions {
                         selection.add(filter + ":" + pattern.getValue());
                 }
                 scope.selections.add(selection);
+                String executable = compilerExecutable(session, toolchains, execution, evaluator, snapshot);
+                if (scope.ids.isEmpty()) scope.executable = executable;
+                else if (!Objects.equals(scope.executable, executable)) scope.ambiguous = true;
                 // Option arity/validity below comes from the Maven JVM's javac.
                 // A fork/toolchain can use a different JDK (even with compilerId=javac).
                 scope.add(execution.getExecutionId(), selected, generated,
-                        toolchainInPlan || selected.getChild("jdkToolchain") != null
+                        executable != null
                         || !"false".equalsIgnoreCase(setting(execution, evaluator, "fork", "false"))
-                        || !setting(execution, evaluator, "executable", "").isEmpty()
                         || !"javac".equals(setting(execution, evaluator, "compilerId", "javac")));
                 if (scope.execution == null) scope.execution = execution;
             }
@@ -144,6 +162,30 @@ final class CompilerExecutions {
         } finally {
             session.setCurrentProject(previous);
         }
+    }
+
+    // Same precedence as AbstractCompilerMojo: an explicit executable suppresses
+    // toolchains, but is launched only in forked mode. A toolchain enables fork.
+    private static String compilerExecutable(MavenSession session, ToolchainManager manager,
+            MojoExecution execution, PluginParameterExpressionEvaluator evaluator,
+            ConfigurationSnapshot snapshot) throws Exception {
+        String executable = setting(execution, evaluator, "executable", "").trim();
+        if (!executable.isEmpty()) {
+            return Boolean.parseBoolean(setting(execution, evaluator, "fork", "false")) ? executable : null;
+        }
+        Toolchain selected = null;
+        Xpp3Dom config = execution.getConfiguration().getChild("jdkToolchain");
+        if (config != null) {
+            snapshot.observeToolchains(session);
+            Map<String,String> requirements = new LinkedHashMap<>();
+            for (Xpp3Dom child : config.getChildren()) {
+                requirements.put(child.getName(), Objects.toString(MojoParameters.value(child, evaluator), ""));
+            }
+            List<Toolchain> matches = manager.getToolchains(session, "jdk", requirements);
+            if (!matches.isEmpty()) selected = matches.get(0);
+        }
+        if (selected == null) selected = manager.getToolchainFromBuildContext("jdk", session);
+        return selected == null ? null : selected.findTool("javac");
     }
 
     private static void evaluate(Xpp3Dom configuration, PluginParameterExpressionEvaluator evaluator)

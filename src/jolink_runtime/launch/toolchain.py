@@ -32,6 +32,11 @@ class JavaToolchainCandidate:
     detected_major_version: int | None = None
     detected_compiler_major_version: int | None = None
 
+    @classmethod
+    def from_home(cls, home: Path, source: str):
+        home = home.resolve(strict=False)
+        return cls(home, java_executable_path(home), home / "bin" / ("javac.exe" if _IS_WINDOWS else "javac"), source)
+
     @property
     def has_runtime(self) -> bool:
         return self.java_executable.is_file()
@@ -239,17 +244,7 @@ class JavaToolchainResolver:
             if key in seen:
                 continue
             seen.add(key)
-            executable_suffix = ".exe" if _IS_WINDOWS else ""
-            candidates.append(
-                JavaToolchainCandidate(
-                    home=normalized,
-                    java_executable=java_executable_path(normalized),
-                    javac_executable=(
-                        normalized / "bin" / f"javac{executable_suffix}"
-                    ),
-                    source=source,
-                )
-            )
+            candidates.append(JavaToolchainCandidate.from_home(normalized, source))
         return tuple(candidates)
 
     @staticmethod

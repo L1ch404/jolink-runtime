@@ -39,6 +39,7 @@ final class ReactorArtifactCache {
         // The full effective model also contains unrelated test-only overrides.
         add(project.getId());
         add(compiler.configurations.toString());
+        add(String.valueOf(compiler.executable));
         for (MojoExecution stage : stages) {
             add(stage.getGroupId() + ":" + stage.getArtifactId() + ":" + stage.getVersion() + ":" + stage.getGoal());
             add(String.valueOf(stage.getConfiguration()));

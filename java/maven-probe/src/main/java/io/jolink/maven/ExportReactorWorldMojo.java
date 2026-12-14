@@ -147,7 +147,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 p.getProperties().setProperty("jolink.probe.testSourcesRequired", Boolean.toString(tests));
                 // Check the entire selected closure before even the first upstream
                 // compiler runs. Packaging can invoke javac during Probe itself.
-                CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans);
+                CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans, pluginManager, configuration);
                 compilersByProject.put(p, compilers.main);
                 if (!postOnly && (compilers.main.patchesSources(false) || (tests && compilers.test.patchesSources(true)))) {
                     ErrorPronePatching.report(output.toPath());

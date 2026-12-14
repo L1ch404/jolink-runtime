@@ -18,6 +18,25 @@ from .processor_path import jdt_processor_paths, processor_path, processor_setti
 from .module_configuration import module_configuration, unrepresented_patches
 from .lombok_capabilities import native_lombok_reason
 from .maven_compiler_policy import native_compiler_required
+from .toolchain import JavaToolchainCandidate
+
+
+def compiler_environment(maven, scope, snapshot, build_jdk, *, test=False):
+    """Maven resolves fork and toolchain precedence. Unknown launchers stay native."""
+    executable = snapshot.get("testCompilerExecutable" if test else "compilerExecutable")
+    jdk = build_jdk
+    custom = False
+    # Maven's PATH starts with build_jdk/bin. A bare javac selects that JDK.
+    if executable and executable != build_jdk.javac_executable.name:
+        path = Path(executable)
+        resolved = path.resolve()
+        candidate = JavaToolchainCandidate.from_home(resolved.parent.parent, "maven_compiler")
+        if (path.is_absolute() and resolved == candidate.javac_executable and candidate.has_runtime
+                and candidate.has_compiler and candidate.major_version):
+            jdk = candidate
+        else:
+            custom = True
+    return maven._compiler_model(scope, build_jdk=jdk, runtime_jdk=jdk), jdk, custom
 
 
 def skipped_preparation_steps(modules) -> tuple[str, ...]:
@@ -92,9 +111,7 @@ def load_module_worlds(
                              "execution_ids": snapshot.get(prefix + "ExecutionIds", [])},
                 )
         main_scope = probe_compiler_scope(root, snapshot)
-        compiler = maven._compiler_model(
-            main_scope, build_jdk=build_jdk, runtime_jdk=build_jdk
-        )
+        compiler, main_jdk, custom = compiler_environment(maven, main_scope, snapshot, build_jdk)
         plugin = maven._find_build_plugin(main_scope, "maven-compiler-plugin")
         configurations = maven._compiler_configurations(plugin)
         profile = maven._compiler_argument_profile(configurations)
@@ -104,7 +121,7 @@ def load_module_worlds(
             raise MavenProbeError("MAVEN_COMPILER_ARGUMENT_UNSUPPORTED", "External --patch-module inputs are not mapped to the JDT project.")
         minimum_heap, maximum_heap = maven._structured_compiler_heap(configurations)
         mixed_target = snapshot.get("compilerHighestTarget")
-        target_home = _platform_home(build_jdk, compiler, mixed_target)
+        target_home = _platform_home(main_jdk, compiler, mixed_target)
         classpath = []
         for raw in snapshot["compileClasspathElements"]:
             path = str(Path(raw))
@@ -167,6 +184,7 @@ def load_module_worlds(
                 "worker_min_heap_mb": max(profile.worker_min_heap_mb, minimum_heap),
                 "worker_max_heap_mb": max(profile.worker_max_heap_mb, maximum_heap),
                 "target_java_home": str(target_home),
+                "compiler_java_home": str(main_jdk.home) if not custom else None,
                 "method_parameters": compiler_parameters(main_scope),
                 "processor_entries": [str(path) for path in factories],
                 "lombok_entries": [str(path) for path in lombok],
@@ -191,7 +209,7 @@ def load_module_worlds(
                 **processor_settings(processing),
             }
         )
-        if (snapshot.get("nativeArtifactCompile") or any(str(path) in local_outputs for path in factories)
+        if (custom or snapshot.get("nativeArtifactCompile") or any(str(path) in local_outputs for path in factories)
                 or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(
                     compiler, profile, configurations, target_home, main_jpms)
                 or lombok_reason
@@ -208,14 +226,12 @@ def load_module_worlds(
             test_patterns = compiler_source_patterns(scoped, test=True)
             if test_patterns:
                 modules[-1]["test_source_patterns"] = test_patterns
-            test_model = maven._compiler_model(
-                scoped, build_jdk=build_jdk, runtime_jdk=build_jdk
-            )
+            test_model, test_jdk, custom_test = compiler_environment(maven, scoped, snapshot, build_jdk, test=True)
             test_configs = maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
             test_profile = maven._compiler_argument_profile(test_configs)
-            test_home = _platform_home(build_jdk, test_model, snapshot.get("testCompilerHighestTarget"))
+            test_home = _platform_home(test_jdk, test_model, snapshot.get("testCompilerHighestTarget"))
             test_jpms = snapshot.get("jpms", {}).get("test", {})
-            if (snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(
+            if (custom_test or snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(
                     test_model, test_profile, test_configs, test_home, test_jpms)
                     or any(p.is_relative_to(r) for p in replacements for r in snapshot["testCompileSourceRoots"])):
                 modules[-1]["native_test_compile"] = True
@@ -238,6 +254,7 @@ def load_module_worlds(
                 "generated_source_directory": snapshot.get("generatedTestSourceOutputDirectory"),
                 "source_encoding": maven._source_encoding(scoped),
                 "target_java_home": str(test_home),
+                "compiler_java_home": str(test_jdk.home) if not custom_test else None,
                 "method_parameters": compiler_parameters(scoped),
                 "processor_entries": [str(path) for path in factories],
                 "lombok_entries": [str(path) for path in lombok],

@@ -9,6 +9,8 @@ JDT_PREFERENCES = frozenset({
     "verbose", "showWarnings", "showDeprecation", "showCompilationChanges",
     "debug", "debuglevel", "optimize", "useIncrementalCompilation", "staleMillis",
     "fileExtensions", "outputFileName", "debugFileName", "compilerReuseStrategy",
+    # The Probe resolves the actual compiler separately for each execution.
+    "compilerVersion", "executable", "jdkToolchain",
 })
 
 
@@ -32,8 +34,6 @@ def native_compiler_required(configurations, profile, *, level=None, java_home=N
         for node in config:
             name = node.tag.rsplit("}", 1)[-1]
             value = (node.text or "").strip()
-            if name in {"compilerVersion", "executable", "jdkToolchain"}:
-                return True
             if name == "compilerId" and value != "javac":
                 return True
             if name in {"forceJavacCompilerUse", "forceLegacyJavacApi"} and value.lower() == "true":

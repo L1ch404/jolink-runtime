@@ -75,6 +75,16 @@ final class ConfigurationSnapshot {
         return result;
     }
 
+    void observeToolchains(org.apache.maven.execution.MavenSession session) throws IOException {
+        for (File file : new File[]{session.getRequest().getUserToolchainsFile(),
+                                    session.getRequest().getGlobalToolchainsFile()}) {
+            if (file == null) continue;
+            String path = file.getCanonicalPath();
+            if (!stamps.containsKey(path))
+                stamps.put(path, file.isFile() ? sha256(Files.readAllBytes(file.toPath())) : "missing");
+        }
+    }
+
     void appendTo(StringBuilder json) {
         json.append(",\"configurationStamps\":{");
         boolean comma = false;

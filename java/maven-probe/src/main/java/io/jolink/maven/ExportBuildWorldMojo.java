@@ -200,7 +200,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         } catch (DependencyResolutionRequiredException error) {
             throw new MojoExecutionException("Compile/test classpath is unresolved", error);
         }
-        compilerExecutions = CompilerExecutions.resolve(session, project, executionPlans);
+        compilerExecutions = CompilerExecutions.resolve(session, project, executionPlans, buildPluginManager, configurationSnapshot);
         String json = render(
             classpath,
             testClasspath,
@@ -267,6 +267,8 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         catch (Exception error) { throw new MojoExecutionException("Unable to resolve module configuration", error); }
         field(out, "compilerConfiguration", compilerExecutions.main.configuration.toString(), true);
         field(out, "testCompilerConfiguration", compilerExecutions.test.configuration.toString(), true);
+        field(out, "compilerExecutable", compilerExecutions.main.executable, true);
+        field(out, "testCompilerExecutable", compilerExecutions.test.executable, true);
         field(out, "generatedSourceOutputDirectory", compilerExecutions.main.generatedSourceDirectory == null
             ? null : canonical(compilerExecutions.main.generatedSourceDirectory), true);
         field(out, "generatedTestSourceOutputDirectory", compilerExecutions.test.generatedSourceDirectory == null

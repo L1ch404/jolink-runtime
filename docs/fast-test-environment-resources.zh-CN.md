@@ -23,7 +23,24 @@ Fast Test参数只作用于本次调用，不改机器环境，不要求重启MC
 构建选择进入现有活跃模型/磁盘缓存比较；换构建选择重新准备，不换继续复用。
 固定`build_java_home`后，只切换`java_home`不使编译缓存失效。
 省略`java_home`时仍使用项目的Surefire `jvm`或Gradle测试JavaLauncher。
-这不是完整补齐Maven `jdkToolchain`或所有CLI参数的支持。
+
+### Maven 编译 JDK（2026-12-14）
+
+Fast Test 和应用启动共用 Maven Probe 的编译器选择，每个模块的 main 和 test 分别解析。
+`build_java_home` 决定用哪个 JDK 启动 Maven，并不强制项目用它编译。
+
+- `compilerVersion` 本身不再强制走原生。非空 `executable` 按 Maven 规则优先于工具链，
+  但只在启用 fork 时执行。标准 JDK 的 javac 可以走 JDT，自定义命令仍由 Maven 运行。
+- 内联 `jdkToolchain` 交给 Maven 匹配，未匹配时查看构建上下文。空标签也可能匹配 JDK。
+  支持 `maven-toolchains-plugin` 的 `toolchain` 和 `select-jdk-toolchain`。
+- 编译 JDK、目标平台和执行 JVM 是不同选择。例如 Maven 用 11 启动、编译器选 17、
+  `release=11` 时仍按 11 的平台编译。没有显式测试 JVM 且 Maven JVM 太旧时，
+  Fast Test 优先使用可运行产物的编译 JDK。调用方 `java_home` 和 Surefire `jvm` 仍优先。
+- Maven Probe `0.1.0-fasttest89`，测试/启动模型 v37/v32。既有模型各重新导出一次。
+  使用工具链时，Maven 选择的用户与全局 toolchains 文件纳入现有缓存；无改动不重跑选择。
+  不持续扫描机器上的 JDK 安装变化。这里处理的是编译器选择，不替代其他插件自己的 JVM 配置。
+
+见[原生 Maven 与真实 MCP 交叉验证](../tests/e2e/test_maven_compiler_jdk.py)。
 
 本地仓库选择保留IDEA明确配置；否则读所选用户settings、已知Maven安装的全局settings，
 最后用`~/.m2/repository`。支持路径里的`${user.home}`和`${env.NAME}`，不会为了注入
