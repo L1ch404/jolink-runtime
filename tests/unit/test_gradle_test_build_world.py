@@ -157,6 +157,15 @@ def _convert(tmp_path: Path, model: dict):
     )
 
 
+def test_system_properties_match_gradle_bare_defines():
+    from jolink_runtime.launch.gradle_test_build_world import _runtime_options
+
+    args, _ = _runtime_options(dict(enableAssertions=True, jvmArgsPrivate=[], minHeapSize=None,
+        maxHeapSize=None, environmentOverridesPrivate={},
+        systemPropertiesPrivate={"unset": None, "empty": "", "count": "0", "bool": "false", "literal": "None"}))
+    assert args == ("-ea", "-Dunset", "-Dempty", "-Dcount=0", "-Dbool=false", "-Dliteral=None")
+
+
 def test_product_gradle_authority_preserves_test_runtime(tmp_path: Path) -> None:
     project, model = _model(tmp_path)
     working = project / "test-work"

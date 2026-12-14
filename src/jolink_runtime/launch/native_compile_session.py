@@ -40,7 +40,7 @@ class NativeCompileSession:
         # Track original inputs, not the class/resource/intermediate directories
         # these same tasks will rewrite. Test and application have separate baselines.
         produced = {Path(p) for m in modules for p in m["native_compile"].get("extraGeneratedPaths", ())}
-        generated = set(self._outputs) | produced
+        self.generated_outputs = set(self._outputs) | produced
         self.named_preparation_outputs = {str(p) for m in modules for p in m.get("preparation_named_outputs", ())}
         self.generated_java_roots = generated_java_roots(modules)
         self.producer_inputs = []
@@ -50,10 +50,7 @@ class NativeCompileSession:
             # Watch its static siblings, never its generated destination.
             for p in plan.get("extraUnownedDirs", ()):
                 self.producer_inputs.append((Path(p), {}, produced))
-            for spec in [*plan.get("extraInputTrees", ()), *({"directory": p} for p in plan.get("extraInputFiles", ()))]:
-                path = Path(spec["directory"])
-                if not any(path.is_relative_to(out) for out in generated):
-                    self.producer_inputs.append((path, spec, generated))
+            self.producer_inputs.extend(self._producer_specs(plan))
         self.output_directory = self._outputs[Path(target["output_directory"])]
         self.test_output_directory = self._outputs.get(Path(target["test_output_directory"]), self.root / "unused-test")
         self.index = self.root / "native-state.json"
@@ -75,6 +72,19 @@ class NativeCompileSession:
     def workspace_source_roots(self):
         return (*self.source_roots, *self.test_source_roots)
 
+    def _producer_specs(self, plan):
+        for spec in [*plan.get("extraInputTrees", ()), *({"directory": p} for p in plan.get("extraInputFiles", ()))]:
+            path = Path(spec["directory"])
+            if not any(path.is_relative_to(out) for out in self.generated_outputs):
+                yield path, spec, self.generated_outputs
+
+    @staticmethod
+    def _producer_stamps(specs):
+        for root, spec, excluded in specs:
+            for path in _producer_files(root, spec, excluded):
+                stat = path.stat()
+                yield str(path), [stat.st_mtime_ns, stat.st_size]
+
     def _inputs(self):
         result = {}
         generated = set()
@@ -86,10 +96,7 @@ class NativeCompileSession:
                             generated.add(str(path))
                         stat = path.stat()
                         result[str(path)] = [stat.st_mtime_ns, stat.st_size]
-        for root, spec, excluded in self.producer_inputs:
-            for path in _producer_files(root, spec, excluded):
-                stat = path.stat()
-                result[str(path)] = [stat.st_mtime_ns, stat.st_size]
+        result.update(self._producer_stamps(self.producer_inputs))
         named = self.named_preparation_outputs & result.keys()
         named.update(generated)
         if named:

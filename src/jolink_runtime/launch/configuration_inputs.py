@@ -90,6 +90,9 @@ def expand_configuration_inputs(paths, *, gradle=False):
         if path.is_dir():
             if gradle and path.name == "gradle":
                 yield from sorted(gradle_directory_files(path))
+            elif gradle and path.name == "init.d":
+                yield from sorted(item for item in path.iterdir()
+                                  if item.name.endswith((".gradle", ".gradle.kts")) and item.is_file())
             else:
                 yield from sorted(item for item in path.rglob("*") if item.is_file())
 

@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'io.jolink'
-version = '0.1.0-modules26'
+version = '0.1.0-modules27'
 
 // Package the same compiler policy in both standalone Java 8 probes.
 compileJava.source('../maven-probe/src/main/java/io/jolink/compiler/ErrorPronePatching.java')

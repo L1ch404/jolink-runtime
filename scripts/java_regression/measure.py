@@ -125,7 +125,11 @@ def native_command(case, tree, offline):
             command += ["-pl", case.module, "-am", "-Dsurefire.failIfNoSpecifiedTests=false"]
         return [*command, *case.flags, "-Dtest=" + case.test, case.phase]
     task = case.native_task or case.task or (":" + case.module.replace("/", ":") + ":test" if case.module != "." else ":test")
-    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", "--no-scan",
+    from jolink_runtime.launch.gradle_probe import gradle_arguments
+
+    # Wrapper scripts do not interpret GRADLE_ARGS. Give both lanes the same repositories.
+    user_args = gradle_arguments(project)
+    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", "--no-scan", *user_args.argv(),
             *case.flags, task, "--tests", case.test]
 
 

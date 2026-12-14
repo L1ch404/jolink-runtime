@@ -10,7 +10,7 @@ from jolink_runtime.launch.build_environment import (
     apply_build_preferences,
     maven_local_repository,
 )
-from jolink_runtime.launch.gradle_probe import ProductGradleProbe
+from jolink_runtime.launch.gradle_probe import GradleArguments, ProductGradleProbe
 from jolink_runtime.launch.idea_environment import (
     IdeaBuildPreferences,
     build_preferences_key,
@@ -84,7 +84,7 @@ def test_malformed_settings_report_a_configuration_error(tmp_path):
 def test_gradle_probe_does_not_share_an_owned_daemon(tmp_path):
     probe = ProductGradleProbe.load()
     prepared = probe.prepare(tmp_path)
-    command = probe.command(wrapper=tmp_path / "gradlew", prepared=prepared, offline=True)
+    command = probe.command(wrapper=tmp_path / "gradlew", prepared=prepared, arguments=GradleArguments(offline=True))
     assert "--no-daemon" in command
     assert "--offline" in command
     assert not {"classes", "testClasses", "test"}.intersection(command)

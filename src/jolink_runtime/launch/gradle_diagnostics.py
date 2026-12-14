@@ -39,6 +39,9 @@ def gradle_cause(lines, stage):
             cause.setdefault("gradle_reason", "tls_failure")
         elif "UnknownHostException" in line:
             cause.setdefault("gradle_reason", "unknown_host")
+        elif any(msg in line for msg in ("Username must not be null", "Password must not be null",
+                                          "credentials required for this build could not be resolved")):
+            cause.setdefault("gradle_reason", "repository_credentials_missing")
         elif "status code 401" in line or "status code 403" in line:
             cause.setdefault("gradle_reason", "repository_access_denied")
         elif any(text in line for text in ("requires JVM runtime version", "requires Java ",
@@ -57,11 +60,12 @@ def gradle_cause(lines, stage):
 def gradle_next_step(context):
     return {
         "offline_cache_miss": "Populate the missing Gradle dependency in this Gradle user home or retry with offline mode disabled.",
-        "dependency_resolution": "Check the dependency coordinate and the project's Gradle repositories.",
-        "plugin_resolution": "Check the plugin version and Gradle pluginManagement repositories.",
+        "dependency_resolution": "Check the dependency coordinate and Gradle repositories. Use GRADLE_ARGS=-I <file> for an approved repository init script.",
+        "plugin_resolution": "Check the plugin version and pluginManagement repositories. Use GRADLE_ARGS=-I <file> for an approved init script.",
         "network_timeout": "Check Gradle download access and the configured proxy before retrying.",
         "unknown_host": "Check DNS and the Gradle repository or distribution host.",
         "repository_access_denied": "Check repository permissions and the project's Gradle settings.",
+        "repository_credentials_missing": "Configure the repository credentials expected by the build in the Gradle user home or MCP process environment, then retry.",
         "tls_failure": "Check repository access and the build JDK's TLS trust configuration.",
         "wrapper_download": "Check access to the distribution URL in gradle-wrapper.properties.",
         "wrapper_lock_timeout": "Wait for the other Wrapper download in this Gradle user home, then retry.",
@@ -176,6 +180,7 @@ def run_gradle_probe(probe, prepared, spec, execute):
                 "unknown_host": "GRADLE_NETWORK_UNAVAILABLE",
                 "tls_failure": "GRADLE_TLS_FAILED",
                 "repository_access_denied": "GRADLE_REPOSITORY_ACCESS_DENIED",
+                "repository_credentials_missing": "GRADLE_REPOSITORY_CREDENTIALS_MISSING",
                 "wrapper_download": "GRADLE_WRAPPER_DOWNLOAD_FAILED",
                 "wrapper_lock_timeout": "GRADLE_WRAPPER_BUSY",
                 "target_unresolved": "GRADLE_TARGET_PROJECT_UNRESOLVED",

@@ -42,7 +42,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules26";
+    private static final String VERSION = "0.1.0-modules27";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -98,6 +98,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         // Native compilation shares task setup, but does not collect another
         // Build World or hash build-logic inputs solely for an unused export.
         if (!nativeCompilation) scriptInputs = GradleConfigurationInputs.observeScripts(gradle, outputPath());
+        else observeDeferredInputs(gradle);
         gradle.beforeProject(new Action<Project>() {
             @Override
             public void execute(final Project project) {
@@ -115,6 +116,28 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         gradle.projectsEvaluated(build -> {
             phase("task_graph");
             if (!nativeCompilation) GradleConfigurationInputs.capture(build, outputPath(), scriptInputs);
+        });
+    }
+
+    // Native execution is the first point where Gradle permits a provider
+    // mapped from another task's content to be read (also for UP-TO-DATE).
+    private void observeDeferredInputs(Gradle gradle) {
+        Map<String, Path> outputs = new LinkedHashMap<>();
+        for (int i = 0; ; i++) {
+            String task = property("jolink.gradle.deferred." + i, null);
+            if (task == null) break;
+            outputs.put(task, outputPath().resolveSibling("producer-" + i + ".json"));
+        }
+        if (outputs.isEmpty()) return;
+        gradle.getTaskGraph().afterTask(task -> {
+            Path file = outputs.get(CompositeProjects.buildPath(task.getProject()) + task.getPath());
+            if (file == null || task.getState().getFailure() != null) return;
+            Map<String, Object> facts = new LinkedHashMap<>();
+            DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
+            inputs.read(task.getInputs().getFiles());
+            inputs.exportTo(facts);
+            try { writePrivate(file, json(facts)); }
+            catch (IOException e) { throw new GradleException("Cannot record Gradle producer inputs", e); }
         });
     }
 

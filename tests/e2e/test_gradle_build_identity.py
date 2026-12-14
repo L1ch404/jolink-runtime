@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from java_support import require_real_mcp_java_e2e
-from jolink_runtime.launch.gradle_probe import ProductGradleProbe
+from jolink_runtime.launch.gradle_probe import GradleArguments, ProductGradleProbe
 from test_lombok_configuration import _write
 
 
@@ -48,7 +48,7 @@ tasks.register('lazyExec', JavaExec) {
         _write(project / "foreign/lib/src/main/java/foreign/Library.java", "package foreign; public class Library {}")
     probe = ProductGradleProbe.load()
     prepared = probe.prepare(tmp_path / "probe", scope=scope)
-    command = probe.command(wrapper=Path(gradle), prepared=prepared, offline=True,
+    command = probe.command(wrapper=Path(gradle), prepared=prepared, arguments=GradleArguments(offline=True),
                             main_class="example.App" if scope == "runtime" else None,
                             tests=("example.AppTest",) if scope == "test" else ())
     result = subprocess.run(command, cwd=project, env=os.environ, capture_output=True, text=True, timeout=180)

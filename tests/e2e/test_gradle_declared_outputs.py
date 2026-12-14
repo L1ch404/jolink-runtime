@@ -13,7 +13,7 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("layout", ["main", "upstream", "test-only", "fixture-main", "fixture-test"])
+@pytest.mark.parametrize("layout", ["main", "upstream", "test-only", "fixture-main", "fixture-test", "mapped"])
 def test_declared_gradle_outputs_follow_their_producers_and_stay_isolated(tmp_path, layout):
     require_real_mcp_java_e2e()
     gradle = os.environ.get("JOLINK_FAST_TEST_GRADLE")
@@ -86,8 +86,16 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 """.replace("SCOPE", scope)
+    if layout == "mapped":
+        script = script.replace("from(bytecode.flatMap { it.destinationDirectory }) {",
+            "from(sourceSets.named('main').flatMap { it.java.classesDirectory }.map { it.file('fixture/Encoded.class') }) {\n"
+            "        into 'fixture'").replace("include 'fixture/Encoded.class'", "include 'Encoded.class'")
+        # Both the Probe and the native task must see the user's initialization.
+        init = write(tmp_path / "init scripts/仓库.gradle", "gradle.beforeProject { it.ext.repoConfigured = true }")
+        env["GRADLE_ARGS"] = f'--offline -I "{init.as_posix()}"'
+        script += "\nassert project.repoConfigured\n"
     declaration = ("selected.output.dir(generated)\ntasks.named(selected.classesTaskName) {dependsOn assemblePayload}"
-                   if layout == "main" else "selected.output.dir([builtBy: assemblePayload], generated)")
+                   if layout in {"main", "mapped"} else "selected.output.dir([builtBy: assemblePayload], generated)")
     extra = ""
     if variant:
         extra = ("apply plugin:'java-test-fixtures'\ntestFixturesJar {from('archive-only.txt')}\n"
@@ -142,7 +150,10 @@ package fixture; public class PayloadTest {
     # Do not let the native test pre-populate the MCP project's output.
     oracle = tmp_path / "oracle"
     shutil.copytree(root, oracle)
-    native = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-daemon",
+    base_command = [str(oracle / wrapper.name), "--offline", "--no-daemon", "--no-scan"]
+    if layout == "mapped":
+        base_command.extend(["-I", str(init)])
+    native = subprocess.run([*base_command,
                              ":application:test" if multi else ":test", "--tests", "fixture.PayloadTest"],
                             cwd=oracle, env=env, capture_output=True, text=True, timeout=150)
     (tmp_path / "native.log").write_text(native.stdout + native.stderr)
@@ -151,7 +162,7 @@ package fixture; public class PayloadTest {
     # semantics on macOS/Windows too. The native copy really does include it.
     oracle_input = oracle / owner.relative_to(root) / "optional-inputs/label-new.txt"
     write(oracle_input, "fresh")
-    proof = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-daemon",
+    proof = subprocess.run([*base_command,
                             ":producer:assemblePayload" if multi else ":assemblePayload"],
                            cwd=oracle, env=env, capture_output=True, text=True, timeout=150)
     assert proof.returncode == 0, proof.stdout + proof.stderr

@@ -379,7 +379,9 @@ def _runtime_options(runtime):
         args.append("-Xms" + runtime["minHeapSize"])
     if runtime["maxHeapSize"]:
         args.append("-Xmx" + runtime["maxHeapSize"])
-    args.extend("-D" + key + "=" + str(value) for key, value in runtime["systemPropertiesPrivate"].items())
+    # Gradle emits a bare -Dkey for null and empty values (present, empty).
+    args.extend("-D" + key if value is None or value == "" else f"-D{key}={value}"
+                for key, value in runtime["systemPropertiesPrivate"].items())
     return tuple(args), dict(runtime["environmentOverridesPrivate"])
 
 

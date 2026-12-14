@@ -18,6 +18,34 @@ Fast Test、启动和原生编译使用相同的阶段记录。设 `JOLINK_LOG_L
 - 嵌套构建的 `.kotlin` 与 `.gradle`、`build` 一样，不作为整个 `gradle/` 的配置输入；
   真实脚本、源码和显式输入仍然跟踪。
 
+## 依赖、插件与仓库
+
+Gradle 仍负责解析依赖。joLink 沿用项目 settings、Gradle 用户目录中的
+`gradle.properties`、`init.gradle(.kts)` 和 `init.d`，不自动加公共镜像、移除私服、
+修改 TLS 或替换版本。若原生构建依赖额外的初始化脚本，在启动 MCP 的环境里设置
+`GRADLE_ARGS`，例如：
+
+```sh
+export GRADLE_ARGS='-I "/opt/team/gradle init/repos.gradle" --init-script=/opt/team/plugins.gradle.kts'
+```
+
+- 只使用可信的本地脚本。脚本会执行代码。路径相对 Gradle 的实际构建根目录；
+  跨项目使用时建议绝对路径。支持重复的 `-I` / `--init-script`，按指定顺序在
+  joLink 的脚本前加载；支持 `--offline` / `-o`。不是任意任务或 JVM 参数入口。
+- Fast Test、启动及其原生编译使用相同的配置。发布回归集也给原生对照传入相同脚本。
+  修改 MCP 进程的环境后要重连；脚本内容变化在下次构建时检测。别把凭据写进参数。
+- 插件解析失败先看 `pluginManagement.repositories`，普通依赖看
+  `dependencyResolutionManagement.repositories` 或项目 repositories。仅在项目里
+  添加依赖仓库不能补齐插件的传递依赖。需要归档镜像时，用 Gradle 的 content 过滤
+  限定允许访问该镜像的模块，不要将私有坐标发往未经授权的仓库。
+- `GRADLE_REPOSITORY_CREDENTIALS_MISSING` 表示 Gradle 报缺少凭据；按照构建脚本
+  在本机配置对应的属性或环境变量。若已返回 401/403，另查账号授权。
+  Wrapper 自身的发行包下载早于 init 脚本执行，不受这个仓库配置控制。
+
+已声明的额外输出可能依赖编译后才能读取的 Provider。此时 Gradle 原生任务完成后
+才采集该任务的文件和目录过滤规则，仍与同任务声明的其他输入一起参与后续复用；
+不需要为读取 Provider 提前跑一遍编译。
+
 ## 模块选择与编译
 
 项目入口使用最近的 `settings.gradle` / `settings.gradle.kts` 确认构建根目录；

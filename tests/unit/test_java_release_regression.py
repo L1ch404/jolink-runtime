@@ -62,6 +62,16 @@ def test_pinned_git_objects_and_identical_non_accumulating_edits(tmp_path):
     assert edits[0] == edits[1] and path.read_text() == "local edits"
 
 
+def test_repository_scripts_reach_both_gradle_lanes(tmp_path, monkeypatch):
+    script = tmp_path / "Gradle config.gradle"
+    script.touch()
+    monkeypatch.setenv("GRADLE_ARGS", f'-I "{script.as_posix()}"')
+    case = example(build="gradle")
+    assert str(script.resolve()) in native_command(case, tmp_path, True)
+    env = cli.environment(case, tmp_path, True)
+    assert env["GRADLE_ARGS"] == f'-I "{script.as_posix()}" --offline'
+
+
 def test_native_commands_target_selected_scope(tmp_path):
     multi = example(module="group/lib", phase="package")
     command = native_command(multi, tmp_path, False)

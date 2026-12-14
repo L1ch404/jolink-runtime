@@ -3,11 +3,54 @@ import os
 import pytest
 
 from jolink_runtime.launch.gradle_probe import (
+    GradleProbeError,
+    gradle_arguments,
     gradle_build_root,
     gradle_wrapper,
     wrapper_version,
     gradle_configuration_inputs,
 )
+
+
+def test_repository_scripts_are_ordered_and_relative_to_build_not_borrowed_wrapper(tmp_path, monkeypatch):
+    wrapper(tmp_path)
+    root = tmp_path / "nested"
+    child = root / "module"
+    child.mkdir(parents=True)
+    (root / "settings.gradle").touch()
+    scripts = [root / name for name in ("镜像 1.gradle", "b.gradle.kts", "c.gradle", "d.gradle")]
+    for file in scripts:
+        file.touch()
+    monkeypatch.setenv("GRADLE_ARGS", '-I "镜像 1.gradle" --init-script=b.gradle.kts -Ic.gradle --init-script d.gradle -o')
+    args = gradle_arguments(root)
+    assert args.offline and list(args.init_scripts) == scripts
+    assert set(scripts) <= set(gradle_configuration_inputs(child))
+
+
+@pytest.mark.parametrize("value", ["--init-script", "--init-script=", "-I --offline", "clean", '-I "bad'])
+def test_gradle_arguments_cannot_add_tasks_or_empty_scripts(tmp_path, value):
+    with pytest.raises(GradleProbeError) as error:
+        gradle_arguments(tmp_path, value)
+    assert error.value.error_code == "GRADLE_ARGUMENTS_UNSUPPORTED"
+
+
+def test_gradle_user_scripts_can_be_added_after_a_cached_probe(tmp_path, monkeypatch):
+    from jolink_runtime.launch.configuration_inputs import build_configuration_stamps
+    home = tmp_path / "user"
+    monkeypatch.setenv("GRADLE_USER_HOME", str(home))
+    inputs = gradle_configuration_inputs(tmp_path)
+    def snapshot():
+        return build_configuration_stamps(tmp_path, "gradle", inputs)
+    directory = home / "init.d"
+    directory.mkdir(parents=True)
+    initial = snapshot()
+    (directory / "notes.txt").touch()
+    assert snapshot() == initial
+    script = directory / "repos.gradle.kts"
+    script.touch()
+    assert snapshot() != initial
+    script.unlink()
+    assert snapshot() == initial
 
 
 def wrapper(root, version="9.5.1"):

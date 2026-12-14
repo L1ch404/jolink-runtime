@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import org.gradle.api.file.FileCollection;
+import org.gradle.api.InvalidUserCodeException;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.tasks.SourceSet;
@@ -95,10 +96,20 @@ final class DeclaredOutputs {
         for (Task task : builtBy) tasks.add(task.getPath());
         Inputs inputs = new Inputs();
         Set<String> generated = new LinkedHashSet<>();
+        Set<String> deferred = new LinkedHashSet<>();
         for (Task task : producers) {
             generated.addAll(paths(CompositeProjects.taskOutputs(task)));
-            inputs.add(CompositeProjects.taskInputs(task));
+            try {
+                inputs.add(CompositeProjects.taskInputs(task));
+            } catch (InvalidUserCodeException e) {
+                // e.g. Copy.from(compileJava.destinationDirectory.map(...)).
+                // Revisit the entire input collection, including sibling files.
+                if (CompositeProjects.taskDependencies(task).stream()
+                        .allMatch(parent -> parent.getState().getExecuted())) throw e;
+                deferred.add(CompositeProjects.buildPath(task.getProject()) + task.getPath());
+            }
         }
+        if (!deferred.isEmpty()) model.put("deferredInputTasks", deferred);
         model.put("extraOutputDirs", extra);
         model.put("extraOutputTasks", tasks);
         inputs.exportTo(model);

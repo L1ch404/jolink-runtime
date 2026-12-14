@@ -39,6 +39,7 @@ from jolink_runtime.launch.process_tree import TerminationReport
 from jolink_runtime.launch.maven_probe import MavenProbeError, PreparedMavenProbe, ProductMavenProbe
 from jolink_runtime.launch.maven_compile_scope import compiler_parameters, compiler_scope
 from jolink_runtime.launch.gradle_probe import (
+    GradleArguments,
     ProductGradleProbe,
     gradle_configuration_environment_names,
     gradle_configuration_inputs,
@@ -174,7 +175,7 @@ def test_product_gradle_probe_assets_are_content_checked(
 
     runtime = probe.prepare(tmp_path / "runtime-attempt", scope="runtime")
     command = probe.command(
-        wrapper=tmp_path / "gradlew", prepared=runtime, offline=True
+        wrapper=tmp_path / "gradlew", prepared=runtime, arguments=GradleArguments(offline=True)
     )
     assert "-Djolink.gradle.scope=runtime" in command
     assert "--offline" in command

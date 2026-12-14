@@ -36,6 +36,7 @@ from .idea_importer import (
 from .gradle_diagnostics import gradle_next_step, run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
+    gradle_arguments,
     ProductGradleProbe,
     gradle_configuration_environment_names,
     gradle_configuration_inputs,
@@ -660,15 +661,8 @@ class ProjectLaunchPipeline:
                 retryable=True,
                 suggested_next_step="Restore the Gradle Wrapper and retry launch.",
             )
-        gradle_args = shlex.split(os.environ.get("GRADLE_ARGS", ""))
-        if any(value not in {"-o", "--offline"} for value in gradle_args):
-            raise LaunchPipelineFailure(
-                "GRADLE_ARGUMENTS_UNSUPPORTED",
-                "Only Gradle offline mode is supported through GRADLE_ARGS.",
-                retryable=False,
-                suggested_next_step="Remove unsupported GRADLE_ARGS and retry.",
-            )
-        offline = any(value in {"-o", "--offline"} for value in gradle_args)
+        gradle_args = gradle_arguments(project)
+        offline = gradle_args.offline
         previous_inputs, choice = self._launch_cache.gradle_probe_inputs(request.project_path, imported.intent.launch_name)
         configuration = ProbeConfiguration.capture(request.project_path, "gradle", (
             *gradle_configuration_inputs(request.project_path), *previous_inputs,
@@ -698,7 +692,7 @@ class ProjectLaunchPipeline:
         source_before_ms = (time.monotonic() - manifest_started) * 1000
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
         spec = BuildOperationSpec(
-            argv=probe.command(wrapper=wrapper, prepared=prepared_probe, offline=offline,
+            argv=probe.command(wrapper=wrapper, prepared=prepared_probe, arguments=gradle_args,
                                main_class=imported.intent.main_class, target_directory=request.project_path),
             cwd=project, environment=environment, timeout_seconds=600.0,
             output_capture=build_log, max_output_bytes=16 * 1024 * 1024,

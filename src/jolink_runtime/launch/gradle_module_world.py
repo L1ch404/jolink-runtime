@@ -343,7 +343,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                 modules[-1]["native_compile"][key] = [p for p in
                     (*source.get("classesDirectories", ()), *source.get("preparedResourceDirectories", ()),
                      *source.get("extraOutputDirs", ())) if p != primary]
-            for field in ("extraInputFiles", "extraInputTrees", "extraGeneratedPaths", "extraUnownedDirs"):
+            for field in ("extraInputFiles", "extraInputTrees", "extraGeneratedPaths", "extraUnownedDirs", "deferredInputTasks"):
                 values = [v for part in (*scopes, compile, test or {},
                                          *(s.get("compileTask", {}) for s in variants),
                                          *(s.get("archiveInputs", {}) for s in scopes)) for v in part.get(field, ())]

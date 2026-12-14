@@ -1,6 +1,6 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-14。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
+更新：2026-12-15。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
 ## 100 项复测跟进：Gradle 准备阶段（P1-3）
 
@@ -11,10 +11,29 @@
 
 - JUnit Framework：使用带 Git HEAD 的工程和真实 Jupiter 选测。解决项目隔离与配置缓存
   参数冲突、嵌套 Kotlin 会话文件误失效，以及上游编译模块参数泄漏到消费方 JVM。选测 7/7。
-- 5 项仍卡在准备：scan-gradle-plugin、Mockito 的仓库 TLS，image-comparison 的
+- 首轮 5 项卡在准备（见下方复测）：scan-gradle-plugin、Mockito 的仓库 TLS，image-comparison 的
   http-builder 0.7.2，OpenRewrite 的构建插件，Caffeine 的依赖解析与外层等待超时。
 - 2 项可启动临时入口但未通过测试：BlindWatermark 缺本机 JNI，lion 缺 JUnit
   EngineDiscoveryListener。原生选测也复现对应问题。不要按 Gradle 退出码代替测试 XML。
+
+### 12 月 15 日：依赖解析和仓库复测
+
+复用上述 5 个固定提交，原生 Gradle 和真实 stdio MCP 分目录执行，使用已有依赖缓存。
+联网对照启用本机 JVM 系统代理选项；网络和缓存都在变化，不能单独归功于代理。
+支持通过 [GRADLE_ARGS 指定用户初始化脚本](gradle-modules.zh-CN.md#依赖插件与仓库)，
+不自动改仓库顺序，也不假设配置好插件仓库就能替代项目依赖仓库。
+
+| 项目 | 结果与剩余条件 |
+| --- | --- |
+| image-comparison `779aee6f` | 插件传递依赖 http-builder 0.7.2 在 Portal / Central 返回 404。显式脚本只为该模块补充归档源，原生和 MCP 选测 2/2。不是默认仓库即可下载。 |
+| Mockito `6cdb5562` | 原生和 MCP 选测 1/1。Gradle 原生编译：额外资源任务通过 Provider 读取编译后的 class，Probe 提前读取会失败，现由实际任务完成后采集。 |
+| Caffeine `9b5cd24e` | 原生和 MCP 的 Issue1970Test 1/1，另测 MCP CaffeineSpecTest 3092/3092。Fast Test 用 Gradle 编译；修正空 JVM 属性误传字符串 None。 |
+| scan-gradle-plugin `826527fc` | 原生及 MCP 均到达项目私服，缺少构建脚本要求的凭据，未验证编译和运行。 |
+| OpenRewrite `3e778fd2` | 默认构建无法解析动态版本的构建插件。仅为公开插件指定来源后，原生和 MCP 都卡在私服凭据。所选 2.27.4 插件需要 rewrite-core 8.93.11，公开 Central 同版本 POM 实测 404，未降级。 |
+
+前三项均验证无改动 Fast Test 零编译，并在隔离副本临时 HTTP 入口实测启动返回 A、
+修改源码后强制 restart 返回 B。这里只说明所选模块的运行行为，不代表完整应用或全仓测试。
+另有离线 MCP 回归覆盖同坐标切换仓库、删除脚本与恢复、延迟输入和同任务其他资源变化。
 
 ## 100 项复测跟进：Maven 编译后任务和上游依赖
 

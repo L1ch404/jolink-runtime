@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,54 @@ class GradleProbeError(RuntimeError):
         super().__init__(message)
         self.error_code = error_code
         self.context = context or {}
+
+
+@dataclass(frozen=True)
+class GradleArguments:
+    offline: bool = False
+    init_scripts: tuple[Path, ...] = ()
+
+    def argv(self):
+        for script in self.init_scripts:
+            yield "-I"
+            yield str(script)
+        if self.offline:
+            yield "--offline"
+
+
+def gradle_arguments(root: Path, value: str | None = None) -> GradleArguments:
+    """Resolve user init scripts against the same directory as the Gradle process."""
+    tokens = shlex.shlex(os.environ.get("GRADLE_ARGS", "") if value is None else value, posix=True)
+    tokens.whitespace_split = True
+    tokens.commenters = ""
+    if os.name == "nt":
+        tokens.escape = ""  # Preserve Windows path separators.
+    offline = False
+    scripts = []
+    try:
+        for token in tokens:
+            if token in ("-o", "--offline"):
+                offline = True
+                continue
+            if token in ("-I", "--init-script"):
+                path = next(tokens, "")
+            elif token.startswith("--init-script="):
+                path = token.partition("=")[2]
+            elif token.startswith("-I"):
+                path = token[2:].removeprefix("=")
+            else:
+                raise ValueError
+            if not path or path.startswith("-"):
+                raise ValueError
+            script = root / Path(path).expanduser()
+            if not script.is_file():
+                raise GradleProbeError("GRADLE_INIT_SCRIPT_UNAVAILABLE",
+                                       "A Gradle init script specified in GRADLE_ARGS is missing or not a file.")
+            scripts.append(script.resolve())
+    except ValueError:
+        raise GradleProbeError("GRADLE_ARGUMENTS_UNSUPPORTED",
+                               "Use --offline or -I/--init-script with a local file in GRADLE_ARGS.") from None
+    return GradleArguments(offline, tuple(scripts))
 
 
 @dataclass(frozen=True)
@@ -125,7 +174,7 @@ class ProductGradleProbe:
         *,
         wrapper: Path,
         prepared: PreparedGradleProbe,
-        offline: bool,
+        arguments: GradleArguments,
         scope: str | None = None,
         main_class: str | None = None,
         tests: tuple[str, ...] = (),
@@ -144,6 +193,7 @@ class ProductGradleProbe:
             "--no-scan",
             *NO_CONFIGURATION_CACHE,
             "--stacktrace",
+            *arguments.argv(),
             "-I",
             str(prepared.init_script),
             f"-Djolink.gradle.probeJar={prepared.probe_jar}",
@@ -154,8 +204,6 @@ class ProductGradleProbe:
             "-Djolink.gradle.slowCompileMillis=0",
             f"-Djolink.gradle.scope={scope}",
         ]
-        if offline:
-            command.append("--offline")
         if main_class:
             command.append(f"-Djolink.gradle.mainClass={main_class}")
         if tests:
@@ -274,6 +322,8 @@ def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:
         gradle_home / "gradle.properties",
         gradle_home / "init.gradle",
         gradle_home / "init.gradle.kts",
+        gradle_home / "init.d",
+        *gradle_arguments(root).init_scripts,
         Path(__file__).parent / "gradle-build-world-probe-lock.json",
         Path(__file__).parent / "jdt-product-candidate.json",
     ]
@@ -288,10 +338,6 @@ def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:
     candidates.extend(path for path in root.glob("*.gradle.kts") if path.is_file())
     candidates.extend(path for path in gradle_directory_files(root / "gradle")
                       if path.name.endswith((".gradle", ".gradle.kts")))
-    init_dir = gradle_home / "init.d"
-    if init_dir.is_dir():
-        candidates.extend(path for path in init_dir.rglob("*")
-                          if path.is_file() and path.name.endswith((".gradle", ".gradle.kts")))
     return tuple(dict.fromkeys(path.resolve(strict=False) for path in candidates))
 
 
@@ -300,7 +346,9 @@ def gradle_configuration_environment_names() -> tuple[str, ...]:
         sorted(
             {
                 "GRADLE_USER_HOME",
+                "GRADLE_ARGS",
                 "GRADLE_OPTS",
+                "JAVA_TOOL_OPTIONS",
                 "JAVA_OPTS",
                 *(
                     name
@@ -314,6 +362,8 @@ def gradle_configuration_environment_names() -> tuple[str, ...]:
 
 __all__ = [
     "GradleProbeError",
+    "GradleArguments",
+    "gradle_arguments",
     "PreparedGradleProbe",
     "ProductGradleProbe",
     "gradle_configuration_inputs",

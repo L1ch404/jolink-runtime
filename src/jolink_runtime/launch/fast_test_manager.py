@@ -60,6 +60,7 @@ from .maven_probe import MavenProbeError, ProductMavenProbe, REQUESTED_TEST_PROP
 from .gradle_diagnostics import gradle_next_step, run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
+    gradle_arguments,
     ProductGradleProbe,
     gradle_build_root,
     gradle_wrapper,
@@ -877,20 +878,14 @@ class FastTestManager:
                 "The Gradle Wrapper executable is unavailable.",
             )
         environment = JavaToolchainResolver.maven_environment(build_jdk)
-        gradle_args = shlex.split(os.environ.get("GRADLE_ARGS", ""))
-        if any(value not in {"-o", "--offline"} for value in gradle_args):
-            raise FastTestManagerError(
-                "GRADLE_ARGUMENTS_UNSUPPORTED",
-                "Only Gradle offline mode is supported through GRADLE_ARGS.",
-            )
-        offline = any(value in {"-o", "--offline"} for value in gradle_args)
+        gradle_args = gradle_arguments(project)
         previous_inputs, choice = self._cache.gradle_probe_inputs(attempt.project_path)
         configuration = ProbeConfiguration.capture(attempt.project_path, "gradle", (
             *gradle_configuration_inputs(attempt.project_path), *previous_inputs,
         ))
         prepared = probe.prepare(bootstrap)
         spec = BuildOperationSpec(
-            argv=probe.command(wrapper=wrapper, prepared=prepared, offline=offline,
+            argv=probe.command(wrapper=wrapper, prepared=prepared, arguments=gradle_args,
                                tests=attempt.tests, test_task=attempt.test_task,
                                target_directory=attempt.project_path),
             cwd=project, environment=environment,

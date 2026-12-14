@@ -39,6 +39,7 @@ def environment(case, home, offline):
     key = "MAVEN_ARGS" if case.build == "maven" else "GRADLE_ARGS"
     env[key] = " ".join([*case.flags, *(["--offline"] if offline else [])])
     if case.build == "gradle":
+        env[key] = (os.environ.get(key, "") + " " + env[key]).strip()
         env["GRADLE_OPTS"] = env.get("GRADLE_OPTS", "") + " -Dorg.gradle.caching=false -Dorg.gradle.daemon=false"
     return env
 

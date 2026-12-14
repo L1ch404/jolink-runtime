@@ -16,6 +16,8 @@ from jolink_runtime.launch.gradle_probe import GradleProbeError
     ("Caused by: javax.net.ssl.SSLHandshakeException: certificate", "tls_failure"),
     ("Remote host terminated the handshake", "tls_failure"),
     ("Could not GET https://host/foo status code 403", "repository_access_denied"),
+    ("Username must not be null!", "repository_credentials_missing"),
+    ("Password must not be null!", "repository_credentials_missing"),
     ("Could not resolve example:tool:1.0.", "dependency_resolution"),
     ("Plugin [id: 'example.demo', version: '1.2'] was not found in any of the following sources:", "plugin_resolution"),
     ("Unsupported class file major version 65", "java_version_or_toolchain"),

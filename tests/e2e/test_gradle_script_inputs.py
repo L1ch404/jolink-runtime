@@ -2,11 +2,13 @@
 
 import json
 import os
+import zipfile
 from pathlib import Path
 
 import anyio
 import pytest
 from java_support import (
+    call_workflow,
     open_mcp_session,
     require_real_mcp_java_e2e,
     reserve_local_port,
@@ -14,6 +16,64 @@ from java_support import (
 )
 from test_build_configuration_mcp import project_fixture
 from test_review_model_cache import response
+
+
+@pytest.mark.mcp_java_e2e
+def test_user_init_script_switches_dependency_origin_for_both_workflows(tmp_path):
+    require_real_mcp_java_e2e()
+    root, app, config, _, port = project_fixture(tmp_path, "gradle", False)
+    config.write_text(config.read_text() + """
+sourceSets.main.resources.setSrcDirs([])
+dependencies { implementation 'local.example:payload:1' }
+test { systemProperty 'optional', null }
+""")
+    test = app / "src/test/java/example/ReadyTest.java"
+    test.write_text(test.read_text().replace("org.junit.Assert.assertEquals(",
+        'org.junit.Assert.assertEquals("",System.getProperty("optional"));org.junit.Assert.assertEquals('))
+    for value in ("A", "B"):
+        module = tmp_path / value / "local/example/payload/1"
+        module.mkdir(parents=True)
+        with zipfile.ZipFile(module / "payload-1.jar", "w") as jar:
+            jar.writestr("value.txt", value)
+        (module / "payload-1.pom").write_text("<project><modelVersion>4.0.0</modelVersion>"
+            "<groupId>local.example</groupId><artifactId>payload</artifactId><version>1</version></project>")
+    script = tmp_path / "仓库 policy.gradle"
+    env = {**os.environ, "GRADLE_ARGS": f'--offline --init-script="{script.as_posix()}"',
+           "XDG_CACHE_HOME": str(tmp_path / "cache")}
+
+    def select(value):
+        script.write_text(f"""gradle.beforeProject {{ p ->
+    p.repositories.maven {{ url = '{(tmp_path / value).as_uri()}' }}
+    p.afterEvaluate {{ p.test.systemProperty 'expected', '{value}' }}
+}}
+""")
+
+    async def scenario():
+        select("A")
+        with temporary_stderr() as log:
+            async with open_mcp_session(log, environment=env) as session:
+                run = dict(project_path=str(root), tests=["example.ReadyTest"])
+                launch = dict(action="launch", project_path=str(root), launch_name="Preparation",
+                              ready_port=port, jdwp_port=reserve_local_port())
+                try:
+                    for value in ("A", "B"):
+                        if value == "B":
+                            select(value)
+                        result = await call_workflow(session, "java_fast_test", run)
+                        assert result.get("passed"), result
+                        result = await call_workflow(session, "java_application",
+                            launch if value == "A" else dict(action="restart", hotswap=False))
+                        assert result.get("startup_state") == "ready", result
+                        assert response(port) == value
+                        assert (await call_workflow(session, "java_fast_test", run))["compiled_source_count"] == 0
+                    script.unlink()
+                    result = await call_workflow(session, "java_fast_test", run)
+                    assert result.get("error_code") == "GRADLE_INIT_SCRIPT_UNAVAILABLE", result
+                    select("A")
+                    assert (await call_workflow(session, "java_fast_test", run))["passed"]
+                finally:
+                    await session.call_tool("java_application", {"action": "stop"})
+    anyio.run(scenario)
 
 
 def script_body(value, kotlin=False):

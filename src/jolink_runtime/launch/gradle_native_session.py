@@ -1,10 +1,10 @@
 """Run Gradle's configured compiler tasks."""
-import os
+import json
 from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
 from .gradle_diagnostics import GradleProgress
-from .gradle_probe import ProductGradleProbe, gradle_wrapper
+from .gradle_probe import ProductGradleProbe, gradle_arguments, gradle_wrapper
 
 
 class GradleNativeSession(NativeCompileSession):
@@ -14,6 +14,9 @@ class GradleNativeSession(NativeCompileSession):
     def __init__(self, root, modules, target_module, build_java_home):
         super().__init__(root, modules, target_module, build_java_home)
         self.modules = modules
+        self.deferred = list(dict.fromkeys(t for m in modules for t in m["native_compile"].get("deferredInputTasks", ())))
+        self.fixed_inputs = len(self.producer_inputs)
+        self._read_deferred_inputs()
         self._scopes = {}
         for module in modules:
             for label, settings in (("main", module), ("test", module.get("test_compiler"))):
@@ -53,6 +56,23 @@ class GradleNativeSession(NativeCompileSession):
                 result.update((root, packages) for root in roots)
         return result
 
+    def _read_deferred_inputs(self, *, required=False):
+        del self.producer_inputs[self.fixed_inputs:]
+        for i in range(len(self.deferred)):
+            path = self.root / "gradle-init" / f"producer-{i}.json"
+            if required or path.is_file():
+                facts = json.loads(path.read_text(encoding="utf-8"))
+                self.producer_inputs.extend(self._producer_specs(facts))
+
+    def _committed_inputs(self, before):
+        if self.deferred:
+            self._read_deferred_inputs(required=True)
+            # Capture newly discovered files without accepting concurrent edits
+            # to sources that were already known when compilation started.
+            for path, stamp in self._producer_stamps(self.producer_inputs[self.fixed_inputs:]):
+                before.setdefault(path, stamp)
+        return super()._committed_inputs(before)
+
     def _command(self, inputs):
         wrapper = gradle_wrapper(self.directory)
         # Keep the same Gradle initialization as preparation: otherwise Gradle
@@ -63,6 +83,6 @@ class GradleNativeSession(NativeCompileSession):
         self.progress = GradleProgress(prepared)
         self.rewrite_marker = prepared.output_file.with_name("source-rewrite.txt")
         self.rewrite_marker.unlink(missing_ok=True)
-        args = probe.command(wrapper=wrapper, prepared=prepared,
-            offline=bool({"--offline", "-o"}.intersection(os.environ.get("GRADLE_ARGS", "").split())))
-        return (*args[:-1], "-Djolink.gradle.nativeCompile=true", "--console=plain", *self.tasks)
+        args = probe.command(wrapper=wrapper, prepared=prepared, arguments=gradle_arguments(self.directory))
+        deferred = (f"-Djolink.gradle.deferred.{i}={task}" for i, task in enumerate(self.deferred))
+        return (*args[:-1], "-Djolink.gradle.nativeCompile=true", *deferred, "--console=plain", *self.tasks)
