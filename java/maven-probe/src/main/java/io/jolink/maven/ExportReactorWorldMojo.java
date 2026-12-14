@@ -79,7 +79,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 public File findArtifact(Artifact a) {
                     MavenProject p = projects.get(a.getGroupId()+":"+a.getArtifactId()+":"+a.getVersion());
                     if (p != null) {
-                        if ("tests".equals(a.getClassifier()) && "jar".equals(a.getExtension())) return new File(p.getBuild().getTestOutputDirectory());
+                        if ("tests".equals(a.getClassifier()) && "jar".equals(a.getExtension())) return ReactorArtifacts.tests(p);
                         if (!a.getClassifier().isEmpty()) return previous == null ? null : previous.findArtifact(a);
                         if (a.getExtension().equals("pom")) return p.getFile();
                         if (a.getExtension().equals("jar")) return packaged.contains(p) ? ReactorArtifacts.file(p) : new File(p.getBuild().getOutputDirectory());
@@ -99,7 +99,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             Set<String> visited = new HashSet<>();
             Set<String> testsRequired = new HashSet<>();
             Map<MavenProject, Set<MavenProject>> required = new LinkedHashMap<>();
-            Map<MavenProject, CompilerExecutions.Scope> compilersByProject = new HashMap<>();
+            Map<MavenProject, CompilerExecutions> compilersByProject = new HashMap<>();
             Map<MavenProject, Set<MavenProject>> processorInputs = new HashMap<>();
             if ("test".equals(scope)) testsRequired.add(selected.getId());
             while (!pending.isEmpty()) {
@@ -153,7 +153,11 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 // Check the entire selected closure before even the first upstream
                 // compiler runs. Packaging can invoke javac during Probe itself.
                 CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans, pluginManager, configuration);
-                compilersByProject.put(p, compilers.main);
+                compilersByProject.put(p, compilers);
+                // Ordinary classpath fixtures stay as live JDT projects. A
+                // modular fixture needs a binary patch view for its consumers.
+                if (tests && p != selected && ModuleConfiguration.descriptor(p.getCompileSourceRoots()) != null)
+                    packaged.add(p);
                 if (!postOnly && (compilers.main.patchesSources(false) || (tests && compilers.test.patchesSources(true)))) {
                     ErrorPronePatching.report(output.toPath());
                     throw new MojoExecutionException(ErrorPronePatching.MESSAGE);
@@ -179,6 +183,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             // class directories. Materialize their required reactor closure too.
             packaged.addAll(prepareCompile);
             String cacheRoot = System.getProperty("jolink.probe.artifactCache");
+            Set<File> requestedTestJars = ReactorTestPatches.requestedArchives(compilersByProject);
             for (MavenProject p : ReactorProcessorDependencies.order(session.getProjects(), required)) {
                 ReactorArtifacts.bind(p, projects, packaged);
                 if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
@@ -191,15 +196,20 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 }
                 new SourcePreparation(executionPlans, pluginManager, getLog()).execute(session, p, testsRequired.contains(p.getId()));
                 if (packaged.contains(p)) {
-                    // Only the producer whose test output is requested needs
-                    // more than a main JAR. Its own producers can still share.
-                    ReactorArtifactCache cache = cacheRoot != null && !testsRequired.contains(p.getId())
+                    boolean tests = testsRequired.contains(p.getId());
+                    CompilerExecutions compilers = compilersByProject.get(p);
+                    ReactorArtifactCache cache = cacheRoot != null
                             ? new ReactorArtifactCache(p, configuration, new File(cacheRoot).toPath(),
-                                    compilersByProject.get(p), production.stages(p), processorInputs.get(p)) : null;
+                                    compilers.main, production.stages(p), processorInputs.get(p)) : null;
                     if (cache == null || !cache.reuse(getLog())) {
-                        NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog(), true);
+                        NativeCompilation.execute(session, p, executionPlans, pluginManager, output, tests && cache == null, getLog(), true, null);
                         production.execute(p, getLog());
                         if (cache != null) cache.save(getLog());
+                    }
+                    if (tests && cache != null) {
+                        org.apache.maven.plugin.MojoExecution jar = production.testJar(p, requestedTestJars);
+                        cache.prepareTests(compilers.test, getLog(), jar, () -> NativeCompilation.execute(
+                                session, p, executionPlans, pluginManager, output, true, getLog(), true, jar));
                     }
                 }
                 new ExportBuildWorldMojo().exportProject(p, session, repositories, artifactResolver, repositorySession, executionPlans, pluginManager, output, configuration);

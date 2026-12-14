@@ -395,6 +395,15 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         Object producedArtifact = project.getContextValue(ReactorArtifacts.KEY);
         booleanField(out, "sharedArtifact", Boolean.TRUE.equals(project.getContextValue(ReactorArtifactCache.SHARED)), true);
         if (producedArtifact instanceof File) field(out, "producedArtifact", canonical((File) producedArtifact), true);
+        if (project.getContextValue(ReactorArtifacts.TESTS) != null)
+            field(out, "preparedTestOutput", canonical(ReactorArtifacts.tests(project)), true);
+        Object patch = project.getContextValue(ReactorArtifacts.PATCH);
+        if (patch instanceof File) field(out, "preparedTestModule", canonical((File) patch), true);
+        Object testJar = project.getContextValue(ReactorArtifacts.TEST_JAR);
+        if (testJar instanceof File) {
+            field(out, "preparedTestJar", canonical((File) testJar), true);
+            field(out, "testJarSource", canonical((File) project.getContextValue(ReactorArtifacts.TEST_JAR_SOURCE)), true);
+        }
         stringList(out, "preparationRoots", contextPaths(SourcePreparation.ROOTS), true);
         resourceInputs(out);
         stringList(out, "preparationExecutions", contextPaths(SourcePreparation.EXECUTIONS), true);
@@ -905,8 +914,12 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         out.append(']');
     }
 
-    @SuppressWarnings("unchecked")
     private List<String> contextPaths(String key) {
+        return contextPaths(project, key);
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<String> contextPaths(MavenProject project, String key) {
         Object value = project.getContextValue(key);
         return value instanceof List ? (List<String>) value : Collections.emptyList();
     }

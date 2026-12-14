@@ -121,6 +121,8 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         "profiles": list(profiles), "repository": str(local_repository), "offline": offline,
         "scope": "test" if tests else "runtime", "test_plugins": test_plugins,
         "prepared_artifacts": {root: jar for m in modules for root, jar in m.get("prepared_artifacts", {}).items()},
+        "prepared_test_outputs": {root: outputs for m in modules
+                                  for root, outputs in m.get("prepared_test_outputs", {}).items()},
     }
     kinds = {kind for m in post for kind in m.get("post_test_kinds", ())}
     test_tree = kinds <= {"intermediate", "test-tree", "test-compiler", "types", "descriptors"} and all(
@@ -156,7 +158,8 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
 
 def maven_execution_command(plan, directory, target, probe, manifest, *, post_only=False):
     for root, jar in plan.get("prepared_artifacts", {}).items():
-        ET.SubElement(manifest, "module", root=root, artifact=jar)
+        entry = ET.SubElement(manifest, "module", root=root, artifact=jar)
+        entry.attrib.update(plan.get("prepared_test_outputs", {}).get(root, {}))
     ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
     return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), "-s", str(probe.settings_file),
             *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),

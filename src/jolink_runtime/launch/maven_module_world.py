@@ -70,21 +70,34 @@ def _requires_native_compiler(compiler, profile, configurations, home, jpms):
 
 
 def _reactor_test_profile(profile, snapshot, snapshots):
-    # A reactor test-jar already compiles as a patch to its own main module.
-    # Do not reinterpret a consumer's reference to it as the consumer's patch.
+    """Keep each upstream binary patch separate from this project's source patch."""
+    views = {}
     if not profile.patch_modules:
-        return profile
+        return profile, views
     base = Path(snapshot["project"]["baseDirectory"])
     classpath = {Path(p).resolve() for p in snapshot["testClasspathElements"]}
-    patches = {Path(s["testOutputDirectory"]).resolve(): s.get("jpms", {}).get("test", {}).get("patchModule")
-               for s in snapshots if s is not snapshot and s.get("testSourcesRequired")}
+    patches = {}
+    for s in snapshots:
+        if s is snapshot or not s.get("testSourcesRequired"):
+            continue
+        patches[Path(s["testOutputDirectory"]).resolve()] = (s, s.get("preparedTestModule"))
+        if jar := s.get("preparedTestJar"):
+            patches[Path(s["testJarSource"])] = (s, str(Path(jar).with_name("jar-module")))
     remaining = []
     for patch in profile.patch_modules:
         name, _, paths = patch.partition("=")
         path = (base / paths).resolve()
-        if not name or path not in classpath or patches.get(path) != name:
+        producer, view = patches.get(path, (None, None))
+        if not name or not producer or producer.get("jpms", {}).get("test", {}).get("patchModule") != name:
             remaining.append(patch)
-    return replace(profile, patch_modules=tuple(remaining))
+            continue
+        cached = Path(producer.get("preparedTestOutput") or path).resolve()
+        if cached not in classpath:
+            remaining.append(patch)
+        elif view:
+            views[producer["producedArtifact"]] = view
+            views[str(cached)] = None  # included in the named module, not on the classpath
+    return replace(profile, patch_modules=tuple(remaining)), views
 
 
 def load_module_worlds(
@@ -222,6 +235,11 @@ def load_module_worlds(
                 "build_directory": snapshot.get("buildDirectory"),
                 "produced_artifact": snapshot.get("producedArtifact"),
                 "shared_artifact": snapshot.get("sharedArtifact", False),
+                "prepared_test_output": snapshot.get("preparedTestOutput"),
+                "prepared_test_roots": snapshot["testCompileSourceRoots"] if snapshot.get("preparedTestOutput") else (),
+                "prepared_test_module": snapshot.get("preparedTestModule"),
+                "prepared_test_jar": snapshot.get("preparedTestJar"),
+                "test_jar_source": snapshot.get("testJarSource"),
                 "artifact_inputs": snapshot.get("artifactInputs", []),
                 "artifact_products": snapshot.get("artifactProducts", []),
                 "skipped_build_steps": snapshot.get("skippedPreparationExecutions", []),
@@ -248,7 +266,7 @@ def load_module_worlds(
             test_model, test_jdk, custom_test = compiler_environment(maven, scoped, snapshot, build_jdk, test=True)
             test_configs = maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
             test_profile = maven._compiler_argument_profile(test_configs)
-            test_profile = _reactor_test_profile(test_profile, snapshot, snapshots)
+            test_profile, views = _reactor_test_profile(test_profile, snapshot, snapshots)
             test_home = _platform_home(test_jdk, test_model, snapshot.get("testCompilerHighestTarget"))
             test_jpms = snapshot.get("jpms", {}).get("test", {})
             if (custom_test or snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(
@@ -286,6 +304,10 @@ def load_module_worlds(
                     and (p in local_outputs or Path(p).exists())
                 ],
             }
+            if views:
+                settings = modules[-1]["test_compiler"]
+                for field in ("classpath", "module_path"):
+                    settings[field] = [mapped for p in settings[field] if (mapped := views.get(p, p))]
     return _consume_prepared_artifacts(modules, target)
 
 
@@ -310,6 +332,21 @@ def _consume_prepared_artifacts(modules, target):
             {"directory": root, "includes": ["**/*.java"]}
             for root in producer["processor_source_roots"]
         )
+        if tests := producer.get("prepared_test_output"):
+            prepared = {"testClasses": tests, "testClassesSource": producer["test_output_directory"]}
+            selected.setdefault("prepared_test_outputs", {})[producer["module_root"]] = prepared
+            if archive := producer.get("prepared_test_jar"):
+                prepared.update(testJar=archive, testJarSource=producer["test_jar_source"])
+                selected["preparation_inputs"].append(archive)
+                if producer["prepared_test_module"]:
+                    selected["preparation_roots"].append(str(Path(archive).with_name("jar-module")))
+            selected["preparation_roots"].append(tests)
+            if view := producer.get("prepared_test_module"):
+                selected["preparation_roots"].append(view)
+            selected["preparation_resource_sets"].extend(
+                {"directory": root, "includes": ["**/*.java"]}
+                for root in producer["prepared_test_roots"]
+            )
     return tuple(consumers)
 
 

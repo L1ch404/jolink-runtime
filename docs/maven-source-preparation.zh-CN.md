@@ -38,6 +38,20 @@ Gradle 缓存版本不变。
 回归：[缓存边界](../tests/unit/test_preparation_resource_sets.py)、
 [真实 MCP 与显式覆盖](../tests/e2e/test_maven_preparation_cache.py)。
 
+## 2026-12-14：上游测试制品
+
+消费方依赖 Reactor 内的 `test-jar` 或 `classifier=tests` 时：
+
+- 普通 classpath 模块沿用多工程 JDT。已经需要主制品加工的模块及命名模块的二进制补丁，
+  由 Maven 在 Probe 阶段按依赖顺序准备。主 JAR 与测试输出分开缓存，测试版本包含主制品、
+  测试源码、准备好的资源、测试编译配置和依赖。测试编译使用空的私有目录，不复用旧的
+  `target/test-classes`。无改动热跑不再加工。上游换版后，下游 JDT 可能需要一次 FULL。
+- 目录依赖使用完整测试输出。若编译参数明确指向 Reactor 的测试 JAR，则让项目的
+  `maven-jar-plugin:test-jar` 执行筛选。不要把该 JAR 和完整测试目录视为等价。
+- JPMS 跨模块补丁：只给测试编译器使用合并目录；运行测试时保留项目的
+  `--patch-module`，把原始路径映射到同一缓存版本。应用启动仍使用主产物，不因该补丁
+  引入测试类。见[真实 MCP 回归](../tests/e2e/test_maven_reactor_test_outputs.py)。
+
 ## 2026-12-14：Maven 执行顺序和插件的依赖范围
 
 Probe 按 Maven 的执行计划收集测试编译后的步骤，包括与 `testCompile` 同在

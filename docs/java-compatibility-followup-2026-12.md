@@ -8,12 +8,20 @@
   `EnumWithObfuscatedTest`（共 3 项）。JDT 负责 Java 编译，Maven 在私有目录依次
   复制、混淆、回拷。单独破坏混淆配置，连续两次失败均未启动 Runner，恢复配置后
   0 个 Java 文件重编，重做加工即通过。无改动不重复加工。
-- JLine `dbf69919`，JDK 25：`AutosuggestionTest` 原生和 MCP 均为 1/1。
-  上游处理插件能读取 test scope 的工具依赖；扩展生成的临时 POM 不再被误报为源码配置变化。
-  **Fast Test 仍走 Maven 原生编译**：上游同时提供主制品与测试类，测试使用跨模块补丁。
-  主 JAR 缓存已按生产模块复用，但要让这种消费者走 JDT，还需独立表示上游测试产物，
-  并验证其模块可见性、增量失效与删除。无改动复跑和重开可复用。
-- 两个库的启动均使用隔离副本中的临时 HTTP 入口，验证了 JDT 启动、强制重启、
+- JLine `dbf69919`，JDK 25：上游插件按需读取 test scope 的工具依赖，临时 POM
+  不再误报为配置变化。下游 Fast Test 已切换到 JDT。原生 Maven 与 MCP 分别验证：
+  `reader` 的 `AutosuggestionTest`、`LineReaderResizeTest` 共 13/13；
+  `builtins` 的 `TreeCompleterTest`、`OptionCompleterTest` 共 2/2。
+  前者引用上游测试目录；后者明确引用带筛选的测试 JAR，原生须跑到 package（单独 test 失败）。
+- ANTLR `f78555a0`，JDK 21：原生与 MCP 的 `TestUtils`、`TestParseTreeMatcher`
+  共 31/31，普通上游测试依赖仍走 JDT 多工程。**前置条件**：MCP 使用单独本地仓库，
+  先从同提交准备 antlr4-maven-plugin。没有预装时，同 Reactor 构建插件在执行计划解析阶段
+  仍会找不到；这与上游测试制品缓存是不同问题。
+- 上游主 JAR 与测试输出分开复用。只改消费方方法体时，以上三组均单文件重编；
+  无改动及重开均 0 编译。上游测试制品变动时可触发消费方 FULL。
+  [专项用例](../tests/e2e/test_maven_reactor_test_outputs.py)覆盖测试资源更新、删类、
+  恢复、主 JAR 复用、JPMS 及过滤附件。未验证任意 classifier、同一模块多补丁目录及自定义打包插件。
+- 启动使用隔离副本中的临时 HTTP 入口，验证了 JDT 启动、强制重启、
   HotSwap 和重开；不是仓库自带服务或全套测试。见[执行顺序与范围](maven-source-preparation.zh-CN.md)。
 
 ## 34 个曾走原生编译的项目

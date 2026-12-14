@@ -12,6 +12,10 @@ import org.apache.maven.project.MavenProject;
 /** A transformed reactor artifact is not interchangeable with its classes directory. */
 final class ReactorArtifacts {
     static final String KEY = "jolink.reactor.artifact";
+    static final String TESTS = "jolink.reactor.testOutput";
+    static final String PATCH = "jolink.reactor.testModule";
+    static final String TEST_JAR = "jolink.reactor.testJar";
+    static final String TEST_JAR_SOURCE = "jolink.reactor.testJarSource";
     static final String COMPILE = "jolink.reactor.artifact.compile";
     static final String INPUTS = "jolink.reactor.artifact.inputs";
     static final String PRODUCTS = "jolink.reactor.artifact.products";
@@ -21,6 +25,7 @@ final class ReactorArtifacts {
     private final BuildPluginManager plugins;
     private final org.apache.maven.lifecycle.internal.MojoExecutor executor;
     private final Map<MavenProject, List<MojoExecution>> stages = new HashMap<>();
+    private final Map<MavenProject, MojoExecution> testJars = new HashMap<>();
 
     ReactorArtifacts(MavenSession session, LifecycleExecutionPlanCalculator plans, BuildPluginManager plugins,
             org.apache.maven.lifecycle.internal.MojoExecutor executor) {
@@ -38,6 +43,20 @@ final class ReactorArtifacts {
                     Collections.<Object>singletonList(new LifecycleTask("package")), false).getMojoExecutions()) {
                 if (!PHASES.contains(e.getLifecyclePhase())) continue;
                 plans.setupMojoExecution(session, project, e);
+                if ("org.apache.maven.plugins".equals(e.getGroupId()) && "maven-jar-plugin".equals(e.getArtifactId())
+                        && "test-jar".equals(e.getGoal())) {
+                    PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, e);
+                    Object label = MojoParameters.value(e.getConfiguration().getChild("classifier"), evaluator);
+                    if (label == null || "tests".equals(label.toString())) {
+                        Object directory = MojoParameters.value(e.getConfiguration().getChild("outputDirectory"), evaluator);
+                        Object name = MojoParameters.value(e.getConfiguration().getChild("finalName"), evaluator);
+                        File path = new File(directory == null ? project.getBuild().getDirectory() : directory.toString(),
+                                (name == null ? project.getBuild().getFinalName() : name.toString()) + "-tests.jar");
+                        testJars.put(project, e);
+                        project.setContextValue(TEST_JAR_SOURCE, evaluator.alignToBaseDirectory(path).getCanonicalFile());
+                    }
+                    continue;
+                }
                 org.codehaus.plexus.util.xml.Xpp3Dom classifier = e.getConfiguration().getChild("classifier");
                 if (classifier != null) {
                     Object value = MojoParameters.value(classifier, new PluginParameterExpressionEvaluator(session, e));
@@ -58,6 +77,10 @@ final class ReactorArtifacts {
         return false;
     }
 
+    MojoExecution testJar(MavenProject project, Set<File> requested) {
+        return requested.contains(project.getContextValue(TEST_JAR_SOURCE)) ? testJars.get(project) : null;
+    }
+
     boolean transformed(MavenProject project) throws Exception {
         if (!"jar".equals(project.getArtifact().getArtifactHandler().getExtension())) return false;
         for (MojoExecution e : stages(project))
@@ -71,6 +94,11 @@ final class ReactorArtifacts {
                 project.getBuild().getFinalName() + "." + project.getArtifact().getArtifactHandler().getExtension());
     }
 
+    static File tests(MavenProject project) {
+        File cached = (File) project.getContextValue(TESTS);
+        return cached != null ? cached : new File(project.getBuild().getTestOutputDirectory());
+    }
+
     static void bind(MavenProject project, Map<String,MavenProject> reactor, Set<MavenProject> packaged) {
         // Direct dependencies are distinct Artifact instances in Maven. Keep
         // their files aligned with the same produced reactor JARs too.
@@ -81,7 +109,9 @@ final class ReactorArtifacts {
 
     private static void bind(org.apache.maven.artifact.Artifact artifact, Map<String,MavenProject> reactor, Set<MavenProject> packaged) {
         MavenProject producer = reactor.get(artifact.getGroupId()+":"+artifact.getArtifactId()+":"+artifact.getVersion());
-        if (producer != null && packaged.contains(producer) && !artifact.hasClassifier()) artifact.setFile(file(producer));
+        if (producer == null || !packaged.contains(producer)) return;
+        if (!artifact.hasClassifier()) artifact.setFile(file(producer));
+        else if ("tests".equals(artifact.getClassifier())) artifact.setFile(tests(producer));
     }
 
     void execute(MavenProject project, Log log) throws Exception {

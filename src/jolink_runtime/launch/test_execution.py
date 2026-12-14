@@ -375,7 +375,10 @@ def run_test_executions(runner, project, attempt, directory):
             removed = set(mapped(paths) if mapped else paths)
             dependencies = tuple(p for p in dependencies if p not in removed)
         classpath = (project.compiler.test_output_directory, project.compiler.output_directory, *dependencies)
-        post_outputs = getattr(getattr(project, "test_post", None), "test_outputs", {})
+        upstream = getattr(project, "prepared_test_outputs", ())
+        post_outputs = {Path(item[key + "Source"]): Path(item[key])
+                        for item in upstream for key in ("testClasses", "testJar") if key in item}
+        post_outputs.update(getattr(getattr(project, "test_post", None), "test_outputs", {}))
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
         arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
         agent = _mockito_agent((*classpath, *extra), arguments, options.get("environment", project.runner_environment),
@@ -398,6 +401,14 @@ def run_test_executions(runner, project, attempt, directory):
         # Provider and additional classpath entries belong to the runner.
         classpath = tuple(post_outputs.get(path, path) for path in (*modular.classpath, *extra)
                           if path not in options.get("module_path", ()))
+        if upstream and explicit:
+            # A filtered test JAR must not be bypassed by also exposing the
+            # complete reactor test output on the unnamed module.
+            patches = {p for i, arg in enumerate(arguments[:-1]) if arg == "--patch-module"
+                       for p in arguments[i + 1].partition("=")[2].split(os.pathsep)}
+            patched = {Path(item["testClasses"]) for item in upstream
+                       if item["testClasses"] in patches or item.get("testJar") in patches}
+            classpath = tuple(p for p in classpath if p not in patched)
         options["jvm_arguments"] = (*arguments, f"-javaagent:{agent}") if agent else arguments
         result = runner.run(
             **{

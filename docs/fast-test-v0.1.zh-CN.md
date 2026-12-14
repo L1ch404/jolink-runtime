@@ -156,7 +156,7 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
-Maven Probe `0.1.0-fasttest91`（Maven Fast Test 模型 v39）按 Surefire/Failsafe 各自的
+Maven Probe `0.1.0-fasttest92`（Maven Fast Test 模型 v40）按 Surefire/Failsafe 各自的
 执行配置解析 `classpathDependencyExcludes` 和 `classpathDependencyScopeExclude`。
 精确的 `groupId:artifactId` 与 scope 直接交给 Maven 核心匹配，通配符、类型或版本等
 复杂模式使用测试插件自己的匹配器，离线时需要已缓存相应插件依赖。运行每组选测时，
@@ -448,7 +448,8 @@ Maven 资源缓存按 Probe 导出的目录、includes/excludes 跟踪匹配文�
 - `-Xpkginfo:always` 已映射为 JDT 默认输出行为：空包说明、SOURCE/RUNTIME 注解均有
   package-info.class，并验证了增量修改、删除、恢复；没有统一忽略其他 javac 参数；
 - Maven Reactor已将目标和上游模块接入持久JDT工程，支持上游main源码变化，
-  也支持显式依赖上游test-jar的测试；完整流程见[多模块JDT](jdt-modules.zh-CN.md)；
+  也支持上游 test-jar。普通模块保留 JDT 工程；需要加工的上游可分别复用主 JAR 和测试产物，
+  详见[多模块 JDT](jdt-modules.zh-CN.md)和[上游测试制品](maven-source-preparation.zh-CN.md)；
 - Gradle多Project使用相同的JDT模块工程；读取解析后的api/implementation/runtimeOnly
   依赖，只构建所需模块。构建配置改变时重新Probe，普通源码修改只走增量；
 - 已接入 Maven 显式声明的源码准备阶段，验证了 ANTLR 与模板生成；protobuf/OpenAPI

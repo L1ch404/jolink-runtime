@@ -11,7 +11,7 @@ import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.project.MavenProject;
 
-/** One immutable main JAR per producer input revision, shared by test and launch. */
+/** Shared main JARs and optional, separately versioned reactor test outputs. */
 final class ReactorArtifactCache {
     static final String SHARED = "jolink.reactor.artifact.shared";
     private final MavenProject project;
@@ -56,16 +56,20 @@ final class ReactorArtifactCache {
         for (MavenProject processor : processors) add(ReactorArtifacts.file(processor).getCanonicalPath());
         boolean includeTest = ReactorArtifacts.needsTestDependencies(stages);
         for (org.apache.maven.artifact.Artifact dep : project.getArtifacts()) {
-            if ((!includeTest && "test".equals(dep.getScope())) || dep.getFile() == null) continue;
-            File file = dep.getFile().getCanonicalFile();
-            add(dep.getId());
-            add(file.getPath());
-            add(file.length() + ":" + file.lastModified());
-            dependencies.add(file.getPath());
+            if (includeTest || !"test".equals(dep.getScope())) dependency(dep);
         }
         baseKey = hex(digest.digest());
         for (String name : state.stringPropertyNames())
             if (name.startsWith("input.")) inputs.add(state.getProperty(name));
+    }
+
+    private void dependency(org.apache.maven.artifact.Artifact dep) throws IOException {
+        if (dep.getFile() == null) return;
+        File file = dep.getFile().getCanonicalFile();
+        add(dep.getId());
+        add(file.getPath());
+        add(file.length() + ":" + file.lastModified());
+        dependencies.add(file.getPath());
     }
 
     private void add(String value) {
@@ -145,6 +149,116 @@ final class ReactorArtifactCache {
         } finally { Files.deleteIfExists(temp); }
         bind(jar);
         log.info("joLink cached reactor artifact: " + project.getId());
+    }
+
+    @FunctionalInterface
+    interface CompileTests { void run() throws Exception; }
+
+    // The reactor uses the test output before package, not the filtered
+    // test-jar attachment. Give it a revision independent of the main JAR.
+    void prepareTests(CompilerExecutions.Scope compiler, Log log, MojoExecution attachment, CompileTests compile) throws Exception {
+        Path jar = ReactorArtifacts.file(project).toPath();
+        add(jar.toString());
+        if (attachment != null) add(attachment.getConfiguration().toString());
+        add(compiler.configurations.toString());
+        add(String.valueOf(compiler.executable));
+        for (String source : project.getTestCompileSourceRoots()) tree(Paths.get(source), true);
+        for (String resources : paths(ResourcePreparation.TEST)) tree(Paths.get(resources), false);
+        for (String input : paths(SourcePreparation.POST_INPUTS)) tree(Paths.get(input), false);
+        for (org.apache.maven.artifact.Artifact dep : project.getArtifacts())
+            if ("test".equals(dep.getScope())) dependency(dep);
+        Path revision = root.resolve("test-" + hex(digest.digest()));
+        Path tests = revision.resolve("test-classes");
+        Path module = revision.resolve("module");
+        String archive = attachment == null ? null : ((File) project.getContextValue(ReactorArtifacts.TEST_JAR_SOURCE)).getName();
+        boolean named = ModuleConfiguration.descriptor(project.getCompileSourceRoots()) != null;
+        if (!Files.isDirectory(tests) || (named && !Files.isDirectory(module))
+                || (archive != null && (!Files.isRegularFile(revision.resolve(archive))
+                        || named && !Files.isDirectory(revision.resolve("jar-module"))))) {
+            log.info("joLink preparing reactor test output: " + project.getId());
+            Path temp = Files.createTempDirectory(root, "test-build-");
+            try {
+                Path staged = temp.resolve("product");
+                compileTests(temp, staged, jar, named, archive, compile);
+                Files.createDirectories(revision);
+                try (DirectoryStream<Path> parts = Files.newDirectoryStream(staged)) {
+                    for (Path part : parts) {
+                        Path dest = revision.resolve(part.getFileName());
+                        if (!Files.exists(dest)) Files.move(part, dest, StandardCopyOption.ATOMIC_MOVE);
+                    }
+                }
+            } finally {
+                try (Stream<Path> paths = Files.walk(temp)) {
+                    for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator)
+                        Files.delete(p);
+                }
+            }
+        } else log.info("joLink reused reactor test output: " + project.getId());
+        project.setContextValue(ReactorArtifacts.TESTS, tests.toFile());
+        if (named) project.setContextValue(ReactorArtifacts.PATCH, module.toFile());
+        if (archive != null) project.setContextValue(ReactorArtifacts.TEST_JAR, revision.resolve(archive).toFile());
+        inputs.addAll(dependencies);
+        inputs.addAll(paths(SourcePreparation.POST_INPUTS));
+        project.setContextValue(ReactorArtifacts.INPUTS, new ArrayList<>(inputs));
+    }
+
+    private static void overlay(Path from, Path to) throws IOException {
+        try (Stream<Path> paths = Files.walk(from)) {
+            for (Path p : (Iterable<Path>) paths.filter(Files::isRegularFile)::iterator) {
+                Path dest = to.resolve(from.relativize(p));
+                Files.createDirectories(dest.getParent());
+                Files.copy(p, dest, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private static void extract(Path jar, Path main) throws IOException {
+        Files.createDirectories(main);
+        try (java.util.jar.JarFile zip = new java.util.jar.JarFile(jar.toFile())) {
+            for (java.util.jar.JarEntry entry : Collections.list(zip.entries())) {
+                if (entry.isDirectory()) continue;
+                Path file = main.resolve(entry.getName()).normalize();
+                if (!file.startsWith(main)) throw new IOException("Invalid reactor entry: " + entry.getName());
+                Files.createDirectories(file.getParent());
+                try (java.io.InputStream in = zip.getInputStream(entry)) { Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING); }
+            }
+        }
+    }
+
+    private void compileTests(Path temp, Path staged, Path jar, boolean named, String archive, CompileTests compile) throws Exception {
+        org.apache.maven.model.Build original = project.getBuild();
+        Path build = temp.resolve("build");
+        Path main = build.resolve("classes"), tests = build.resolve("test-classes");
+        // The main cache can survive a clean of the producer's target/.
+        extract(jar, main);
+        Files.createDirectories(tests);
+        for (String resources : paths(ResourcePreparation.TEST)) overlay(Paths.get(resources), tests);
+        try {
+            project.setBuild(original.clone());
+            project.setContextValue("jolink.original.build", original.getDirectory());
+            project.getBuild().setDirectory(build.toString());
+            project.getBuild().setOutputDirectory(main.toString());
+            project.getBuild().setTestOutputDirectory(tests.toString());
+            compile.run();
+        } finally {
+            project.setBuild(original);
+        }
+        Files.createDirectories(staged);
+        Files.move(tests, staged.resolve("test-classes"));
+        if (archive != null) {
+            Files.move(build.resolve(archive), staged.resolve(archive));
+            if (named) {
+                Path filtered = staged.resolve("jar-module");
+                extract(jar, filtered);
+                extract(staged.resolve(archive), filtered);
+            }
+        }
+        if (named) {
+            // JDT expects a single definition per named binary module. Only
+            // the test compiler uses this view; the JVM patches the real JAR.
+            overlay(staged.resolve("test-classes"), main);
+            Files.move(main, staged.resolve("module"));
+        }
     }
 
     private void bind(Path jar) {

@@ -42,6 +42,12 @@ final class NativeCompilation {
                 File jar = new File(item.getAttribute("artifact"));
                 if (!jar.isFile()) throw new MojoExecutionException("Missing prepared reactor artifact: " + jar);
                 project.setContextValue(ReactorArtifacts.KEY, jar);
+                if (item.hasAttribute("testClasses"))
+                    project.setContextValue(ReactorArtifacts.TESTS, new File(item.getAttribute("testClasses")));
+                if (item.hasAttribute("testJar")) {
+                    project.setContextValue(ReactorArtifacts.TEST_JAR, new File(item.getAttribute("testJar")));
+                    project.setContextValue(ReactorArtifacts.TEST_JAR_SOURCE, new File(item.getAttribute("testJarSource")));
+                }
                 continue;
             }
             if (!postOnly) continue;
@@ -54,17 +60,20 @@ final class NativeCompilation {
 
     static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
             BuildPluginManager plugins, File directory, boolean tests, Log log) throws MojoExecutionException {
-        execute(session, project, plans, plugins, directory, tests, log, false);
+        execute(session, project, plans, plugins, directory, tests, log, false, null);
     }
 
     static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
-            BuildPluginManager plugins, File directory, boolean tests, Log log, boolean preparingArtifact) throws MojoExecutionException {
+            BuildPluginManager plugins, File directory, boolean tests, Log log, boolean preparingArtifact,
+            MojoExecution testJar) throws MojoExecutionException {
         MavenProject previous = session.getCurrentProject();
         try {
             session.setCurrentProject(project);
             Set<String> post = new HashSet<>();
             Map<String, Element> refresh = new HashMap<>();
             boolean postOnly = "post".equals(System.getProperty("jolink.probe.nativeCompile"));
+            boolean testOnly = preparingArtifact && tests && project.getContextValue(ReactorArtifacts.KEY) != null;
+            if (testOnly) post.addAll(ExportBuildWorldMojo.contextPaths(project, SourcePreparation.POST_TEST));
             NodeList modules = preparingArtifact ? null : modules(directory);
             for (int i=0; modules != null && i<modules.getLength(); i++) {
                 Element module = (Element) modules.item(i);
@@ -89,11 +98,12 @@ final class NativeCompilation {
             for (MojoExecution e : plans.calculateExecutionPlan(session, project,
                     Collections.<Object>singletonList(new LifecycleTask(last)), false).getMojoExecutions()) {
                 String identity = e.getGroupId() + ":" + e.getArtifactId() + ":" + e.getGoal() + "@" + e.getExecutionId();
-                boolean compiler = !postOnly && (compilerGoal(e, "compile") || (tests && compilerGoal(e, "testCompile")));
+                boolean compiler = !postOnly && ((!testOnly && compilerGoal(e, "compile")) || (tests && compilerGoal(e, "testCompile")));
                 if (compiler || post.contains(identity)) {
                     plans.setupMojoExecution(session, project, e);
-                    if (postOnly) PostTestExecution.redirect(e.getConfiguration(),
+                    if (postOnly || testOnly) PostTestExecution.redirect(e.getConfiguration(),
                             (String) project.getContextValue("jolink.original.build"), project.getBuild().getDirectory());
+                    if (compiler && tests) ReactorTestPatches.redirect(session, project, e.getConfiguration());
                     RequestedTests.configure(project, e, e.getConfiguration());
                     if (!e.getForkedExecutions().isEmpty()) throw new MojoExecutionException("Native compilation cannot replay a fork: " + identity);
                     if (compiler && refresh.containsKey(e.getGoal()))
@@ -104,6 +114,12 @@ final class NativeCompilation {
                 }
             }
             if (!post.isEmpty()) throw new MojoExecutionException("Missing test post-processing goals: " + post);
+            if (testJar != null) {
+                PostTestExecution.redirect(testJar.getConfiguration(),
+                        (String) project.getContextValue("jolink.original.build"), project.getBuild().getDirectory());
+                testJar.getConfiguration().getChild("outputDirectory").setValue(project.getBuild().getDirectory());
+                plugins.executeMojo(session, testJar);
+            }
         } catch (Exception ex) {
             if (preparingArtifact) {
                 try {

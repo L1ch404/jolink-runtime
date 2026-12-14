@@ -123,6 +123,7 @@ class _FastTestProject:
     test_run_order: str = ""
     test_attempts: list[tuple[Path, bool]] = field(default_factory=list)
     test_use_module_path: bool = False
+    prepared_test_outputs: tuple[dict[str, str], ...] = ()
 
     def close(self) -> bool:
         settled = self.compiler.close()
@@ -1535,6 +1536,8 @@ class FastTestManager:
             runner_environment={**JavaToolchainResolver.maven_environment(build_jdk), **world.runner_environment},
             runner_jvm_arguments=world.test_jvm_arguments,
             test_use_module_path=world.test_use_module_path,
+            prepared_test_outputs=tuple(output for module in world.modules
+                                        for output in module.get("prepared_test_outputs", {}).values()),
             test_run_order=world.test_run_order,
             skipped_compiler_checks=world.skipped_compiler_checks,
             skipped_build_steps=world.skipped_build_steps,

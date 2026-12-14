@@ -15,13 +15,41 @@ def test_reactor_patch_must_match_the_producer_module_and_test_classpath(tmp_pat
     local = "example.lib=../lib/target/test-classes"
     profile = CompilerArgumentProfile(0, 0, (), patch_modules=(external, local))
     def remaining():
-        return _reactor_test_profile(profile, consumer, [consumer, upstream]).patch_modules
+        return _reactor_test_profile(profile, consumer, [consumer, upstream])[0].patch_modules
     assert remaining() == (external,)
     upstream["testSourcesRequired"] = False
     assert remaining() == profile.patch_modules
     upstream["testSourcesRequired"] = True
     consumer["testClasspathElements"] = []
     assert remaining() == profile.patch_modules
+
+
+def test_two_producer_patches_keep_the_consumer_and_main_classpath_intact(tmp_path):
+    consumer = dict(project={"baseDirectory": str(tmp_path / "app")}, testClasspathElements=[])
+    snapshots = [consumer]
+    patches = ["app=src/test/java"]
+    expected = {}
+    for name in ("one", "two"):
+        directory = tmp_path / name / "target"
+        cache = tmp_path / "cache" / name
+        main, tests = str(cache / "prod.jar"), str(cache / "test-classes")
+        upstream = dict(testSourcesRequired=True, producedArtifact=main,
+                        testOutputDirectory=str(directory / "checks"), preparedTestOutput=tests,
+                        preparedTestModule=str(cache / "module"), jpms={"test": {"patchModule": name}})
+        if name == "two":
+            upstream.update(testJarSource=str(directory / "attachments/fixture.jar"),
+                            preparedTestJar=str(cache / "fixture.jar"))
+        snapshots.append(upstream)
+        consumer["testClasspathElements"].extend([main, tests])
+        patches.append(name + "=" + upstream.get("testJarSource", upstream["testOutputDirectory"]))
+        expected[main] = str(cache / ("module" if name == "one" else "jar-module"))
+        expected[tests] = None
+    original = tuple(consumer["testClasspathElements"])
+    profile = CompilerArgumentProfile(0, 0, (), patch_modules=tuple(patches))
+    remaining, views = _reactor_test_profile(profile, consumer, snapshots)
+    assert remaining.patch_modules == ("app=src/test/java",)
+    assert views == expected
+    assert tuple(consumer["testClasspathElements"]) == original
 
 
 def test_native_module_world_preserves_roots_encoding_and_heap(tmp_path, monkeypatch):
