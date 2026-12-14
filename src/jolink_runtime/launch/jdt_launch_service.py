@@ -58,7 +58,7 @@ class JdtLaunchService:
                 directory=prepared.jvm_plan.working_directory,
                 outputs={prepared.module_output: compiler.output_directory})
         return replace(prepared.jvm_plan, classpath=modular.classpath,
-            jvm_args=compiler_vm_arguments(authority.jvm_args, modules),
+            jvm_args=compiler_vm_arguments(authority.jvm_args, modules, target=prepared.jdt_build_world_plan.module_root),
             module_name=modular.name, module_path=module_path, module_arguments=module_arguments,
             runtime_module_packages=compiler.capture_runtime_module_packages() if modular.name else {})
 
@@ -228,8 +228,13 @@ class JdtLaunchService:
             session.close(cleanup_retained=False)
             if isinstance(error, (LaunchCancelled, LaunchPipelineFailure)):
                 raise
+            details = dict(getattr(error, "context", {}) or {})
+            advice = "Inspect the JDT startup error."
+            if details.get("compile_backend") == "gradle_native":
+                from .gradle_diagnostics import gradle_next_step
+                advice = gradle_next_step(details) or "Inspect the Gradle compilation diagnostics and compile_log."
             raise LaunchPipelineFailure(
                 getattr(error, "error_code", "JDT_STARTUP_FAILED"), str(error),
-                retryable=True, suggested_next_step="Inspect the JDT startup error.",
-                context=dict(getattr(error, "context", {}) or {}),
+                retryable=True, suggested_next_step=advice,
+                context=details,
             ) from error

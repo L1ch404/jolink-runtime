@@ -42,7 +42,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules25";
+    private static final String VERSION = "0.1.0-modules26";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -50,6 +50,17 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private String exportTaskName;
     private String exportScope;
     private GradleConfigurationInputs.ObservedInputs scriptInputs;
+    private Project target;
+    private TestSelection selection;
+    private GradleModuleGraph graph;
+    private boolean reportPhases;
+
+    // Only fixed labels go to the captured Gradle log. Flush at transitions
+    // so the caller can still see the last stage when the build is stopped.
+    private void phase(String name) {
+        if (reportPhases)
+            System.out.println("jolink.phase " + requestId + " " + System.currentTimeMillis() + " " + name);
+    }
 
     private static final class BoundaryException extends RuntimeException {
         final String code;
@@ -78,6 +89,12 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                     "GRADLE_PROBE_SCOPE_INVALID: " + exportScope);
         }
         boolean nativeCompilation = Boolean.parseBoolean(property("jolink.gradle.nativeCompile", "false"));
+        // Gradle also applies init scripts to buildSrc and included builds.
+        reportPhases = gradle.getParent() == null;
+        phase("settings");
+        gradle.settingsEvaluated(settings -> phase("projects_loading"));
+        gradle.projectsLoaded(build -> phase("configuration"));
+        gradle.getTaskGraph().whenReady(ready -> phase(nativeCompilation ? "native_tasks" : "preparation_tasks"));
         // Native compilation shares task setup, but does not collect another
         // Build World or hash build-logic inputs solely for an unused export.
         if (!nativeCompilation) scriptInputs = GradleConfigurationInputs.observeScripts(gradle, outputPath());
@@ -95,8 +112,10 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                         ignored -> configureProject(project));
             }
         });
-        if (!nativeCompilation)
-            gradle.projectsEvaluated(build -> GradleConfigurationInputs.capture(build, outputPath(), scriptInputs));
+        gradle.projectsEvaluated(build -> {
+            phase("task_graph");
+            if (!nativeCompilation) GradleConfigurationInputs.capture(build, outputPath(), scriptInputs);
+        });
     }
 
     private void configureProject(final Project project) {
@@ -152,9 +171,14 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         // Resolve dependencies while Gradle builds this task's graph (under
         // project locking), not from the global projectsEvaluated listener.
         task.dependsOn((java.util.concurrent.Callable<List<Object>>) () -> {
-            Project target = selectTarget(project);
-            TestSelection selection = exportScope.equals("test") ? selectTests(target) : null;
-            GradleModuleGraph graph = new GradleModuleGraph(target, entrySet(target), selection);
+            if (graph == null) {
+                phase("target_selection");
+                target = selectTarget(project);
+                selection = exportScope.equals("test") ? selectTests(target) : null;
+                phase("dependency_resolution");
+                graph = new GradleModuleGraph(target, entrySet(target), selection);
+                phase("producer_selection");
+            }
             List<Object> resources = new ArrayList<>();
             for (Project module : graph.projects.values()) {
                 CompositeProjects.read(module, () -> {
@@ -183,6 +207,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     }
 
     private void export(Project project) {
+        phase("model_export");
         Path output = outputPath();
         Path started = output.resolveSibling(output.getFileName() + ".started");
         try {
@@ -191,6 +216,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             restrict(started);
             try {
                 writePrivate(output, render(project));
+                phase("model_exported");
             } catch (BoundaryException boundary) {
                 Map<String, Object> failure = new LinkedHashMap<>();
                 failure.put("ok", false);
@@ -239,9 +265,9 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     }
 
     private String render(Project rootProject) throws Exception {
-        Project project = selectTarget(rootProject.getRootProject());
-        TestSelection selection = exportScope.equals("test") ? selectTests(project) : null;
-        GradleModuleGraph graph = new GradleModuleGraph(project, entrySet(project), selection);
+        // Keep the selected topology, but read task values and generated files
+        // only after the preparation tasks have finished.
+        Project project = target;
         Map<String, Object> result = CompositeProjects.read(project, () -> exportScope.equals("test")
                 ? renderTest(project, project.getExtensions().getByType(SourceSetContainer.class), graph, selection)
                 : renderRuntime(project, project.getExtensions().getByType(SourceSetContainer.class), graph));

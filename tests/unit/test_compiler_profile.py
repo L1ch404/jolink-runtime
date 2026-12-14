@@ -133,6 +133,23 @@ def test_application_and_test_jvm_options_keep_scope_and_user_arguments():
     assert compiler_vm_arguments(tests, modules, tests=True) == tests
 
 
+def test_vm_roots_are_scoped_to_the_entry_module(tmp_path):
+    from jolink_runtime.launch.jpms_runtime import compiler_vm_arguments
+
+    selected = tmp_path / "app"
+    modules = [
+        {"module_root": str(tmp_path / "lib"), "add_modules": ["compile.only"], "enable_preview": True},
+        {"module_root": str(selected), "source_set": "extra", "add_modules": ["extra.only"]},
+        {"module_root": str(selected), "add_modules": ["java.sql"],
+         "test_compiler": {"add_modules": ["java.net.http"]}},
+    ]
+    user = ("--add-modules=explicit",)
+    assert compiler_vm_arguments(user, modules, target=selected) == (
+        *user, "--enable-preview", "--add-modules=java.sql")
+    assert compiler_vm_arguments(user, modules, target=selected, tests=True) == (
+        *user, "--enable-preview", "--add-modules=java.sql,java.net.http")
+
+
 def test_debug_arguments_follow_development_policy_without_changing_parameters():
     arguments = ["-g", "-g:none", "-g:lines,vars,source", "-deprecation", "-nowarn"]
     profile = classify_compiler_arguments([*arguments, "-Xplugin:Unknown"])

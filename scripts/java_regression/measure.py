@@ -125,7 +125,8 @@ def native_command(case, tree, offline):
             command += ["-pl", case.module, "-am", "-Dsurefire.failIfNoSpecifiedTests=false"]
         return [*command, *case.flags, "-Dtest=" + case.test, case.phase]
     task = case.native_task or case.task or (":" + case.module.replace("/", ":") + ":test" if case.module != "." else ":test")
-    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", *case.flags, task, "--tests", case.test]
+    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", "--no-scan",
+            *case.flags, task, "--tests", case.test]
 
 
 def xml_results(files, test):
@@ -174,7 +175,8 @@ def native(case, tree, env, log, options):
 FIELDS = ("status", "test_run_id", "passed", "passed_count", "tests", "failed_count", "skipped_count",
           "bootstrap_ms", "compile_ms", "runner_ms", "test_ms", "total_ms", "compiled_source_count",
           "compile_backend", "compile_backend_reasons", "error_code", "error", "source_changes_pending",
-          "build_world_changes_pending", "test_task")
+          "build_world_changes_pending", "test_task", "gradle_stage", "gradle_timing_ms",
+          "gradle_reason", "gradle_task", "gradle_dependency", "gradle_plugin")
 
 
 async def fast_test(session, case, tree, home, process, log, options):
@@ -186,22 +188,29 @@ async def fast_test(session, case, tree, home, process, log, options):
 
     offset = log.stat().st_size
     with Memory(process.pid) as memory:
-        async with asyncio.timeout(options.timeout):
-            start = time.monotonic()
-            result = await call(project_path=str(tree / case.root), tests=[case.test],
-                                build_system=case.build, build_java_home=str(home), timeout=30,
-                                **({"test_task": case.task} if case.task else {}))
-            if run_id := result.get("test_run_id"):
-                while True:
-                    result = await call(action="result", test_run_id=run_id)
-                    if result.get("status") not in ("starting", "bootstrapping", "compiling", "running"):
-                        break
-                    await asyncio.sleep(.3)
-            elapsed = (time.monotonic() - start) * 1000
+        start = time.monotonic()
+        try:
+            async with asyncio.timeout(options.timeout):
+                result = await call(project_path=str(tree / case.root), tests=[case.test],
+                                    build_system=case.build, build_java_home=str(home), timeout=30,
+                                    **({"test_task": case.task} if case.task else {}))
+                if run_id := result.get("test_run_id"):
+                    while True:
+                        result = await call(action="result", test_run_id=run_id)
+                        if result.get("status") not in ("starting", "bootstrapping", "compiling", "running"):
+                            break
+                        await asyncio.sleep(.3)
+        except TimeoutError:
+            result = {"status": "failed", "error_code": "REGRESSION_CALL_TIMEOUT"}
+        elapsed = (time.monotonic() - start) * 1000
     with log.open("rb") as stream:
         stream.seek(offset)
         trace = stream.read().decode("utf-8", errors="replace")
     row = {k: result[k] for k in FIELDS if k in result}
+    if row.get("error_code") == "REGRESSION_CALL_TIMEOUT":
+        stages = re.findall(r"gradle\.phase operation=(\w+) stage=(\w+)", trace)
+        if stages and stages[-1][1] != "finished":
+            row["gradle_operation"], row["gradle_stage"] = stages[-1]
     row.update(wall_ms=round(elapsed, 2), **memory.metrics(trace))
     if row.get("builds") and not row.get("compile_backend"):
         row["compile_backend"] = "jdt"

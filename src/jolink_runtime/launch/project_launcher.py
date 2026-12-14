@@ -33,6 +33,7 @@ from .idea_importer import (
     IdeaLaunchImportError,
     IdeaLaunchImporter,
 )
+from .gradle_diagnostics import gradle_next_step, run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
     ProductGradleProbe,
@@ -354,8 +355,9 @@ class ProjectLaunchPipeline:
                 raise LaunchPipelineFailure(
                     error.error_code,
                     str(error),
-                    retryable=False,
-                    suggested_next_step=("Disable in-place patching before retrying launch."
+                    context=error.context,
+                    retryable=error.error_code in {"BUILD_TIMEOUT", "GRADLE_NETWORK_TIMEOUT"},
+                    suggested_next_step=gradle_next_step(error.context) or ("Disable in-place patching before retrying launch."
                                          if error.context.get("source_rewrite") else
                                          "Correct the Gradle Wrapper/Probe input and retry launch."),
                 ) from error
@@ -695,44 +697,14 @@ class ProjectLaunchPipeline:
         resource_before = build_input_manifest((), resource_roots)
         source_before_ms = (time.monotonic() - manifest_started) * 1000
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
-        try:
-            operation = context.run_operation(
-                BuildOperationSpec(
-                    argv=probe.command(
-                        wrapper=wrapper,
-                        prepared=prepared_probe,
-                        offline=offline,
-                        main_class=imported.intent.main_class,
-                        target_directory=request.project_path,
-                    ),
-                    cwd=project,
-                    environment=environment,
-                    timeout_seconds=600.0,
-                    output_capture=build_log,
-                    max_output_bytes=16 * 1024 * 1024,
-                    operation_name="gradle_runtime_bootstrap",
-                )
-            )
-            if operation.timed_out:
-                raise LaunchPipelineFailure(
-                    LaunchErrorCode.BUILD_TIMEOUT,
-                    "The supervised Gradle Runtime Bootstrap timed out.",
-                    retryable=True,
-                    suggested_next_step="Inspect build.log_tail and retry launch.",
-                )
-            if not operation.succeeded:
-                if prepared_probe.output_file.is_file():
-                    probe.load_model(prepared_probe)
-                raise LaunchPipelineFailure(
-                    LaunchErrorCode.BUILD_FAILED,
-                    "The supervised Gradle Runtime Bootstrap failed.",
-                    retryable=True,
-                    suggested_next_step="Inspect build.log_tail and retry launch.",
-                    context={"return_code": operation.return_code},
-                )
-            model = probe.load_model(prepared_probe)
-        finally:
-            probe.cleanup(prepared_probe)
+        spec = BuildOperationSpec(
+            argv=probe.command(wrapper=wrapper, prepared=prepared_probe, offline=offline,
+                               main_class=imported.intent.main_class, target_directory=request.project_path),
+            cwd=project, environment=environment, timeout_seconds=600.0,
+            output_capture=build_log, max_output_bytes=16 * 1024 * 1024,
+            operation_name="gradle_runtime_bootstrap",
+        )
+        model = run_gradle_probe(probe, prepared_probe, spec, context.run_operation)
         model = remember_choice(model, build_jdk.home, choice)
         configuration_inputs, environment_names = self._gradle_inputs(project)
         try:

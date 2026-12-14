@@ -283,7 +283,7 @@
     "repo": "bobbylight/RSyntaxTextArea",
     "commit": "28478f9a13606117ef9a878ebcd9ebefd2db4591",
     "build": "gradle",
-    "jdk": 17,
+    "jdk": 25,
     "module": "RSyntaxTextArea",
     "test": "org.fife.io.DocumentReaderTest",
     "edit": "RSyntaxTextArea/src/main/java/org/fife/io/DocumentReader.java:59"

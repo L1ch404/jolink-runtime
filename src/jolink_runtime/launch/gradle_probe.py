@@ -15,9 +15,12 @@ from typing import Any
 from .configuration_inputs import gradle_directory_files
 from .toolchain import wrapper_argv
 
-# System properties are accepted by older wrappers too. Gradle 6.x used the
-# unsafe spelling before configuration cache became a stable option.
-NO_CONFIGURATION_CACHE = ("-Dorg.gradle.configuration-cache=false", "-Dorg.gradle.unsafe.configuration-cache=false")
+# Project isolation requires configuration caching. Disable both for these
+# cross-project inspections only; leave the project's own build unchanged.
+NO_CONFIGURATION_CACHE = (
+    "-Dorg.gradle.configuration-cache=false", "-Dorg.gradle.unsafe.configuration-cache=false",
+    "-Dorg.gradle.isolated-projects=false", "-Dorg.gradle.unsafe.isolated-projects=false",
+)
 
 
 class GradleProbeError(RuntimeError):
@@ -138,6 +141,7 @@ class ProductGradleProbe:
         command = [
             *wrapper_argv(wrapper),
             "--no-daemon",
+            "--no-scan",
             *NO_CONFIGURATION_CACHE,
             "--stacktrace",
             "-I",

@@ -1,5 +1,25 @@
 # Gradle 多模块：启动、reload 和 Fast Test
 
+## 冷准备与故障定位
+
+Fast Test、启动和原生编译使用相同的阶段记录。设 `JOLINK_LOG_LEVEL=INFO` 后看
+`mcp.log` 中的 `gradle.phase`、`gradle.task` 和 `gradle.backend.select`。每次调用按
+`operation` 区分测试准备、启动准备和原生编译；完成时的 `timing_ms` 是各阶段耗时，
+不是互相独立的任务 CPU 时间。未改动复用时可以没有 Gradle 调用。
+
+- `wrapper_startup` 包括 Wrapper、进程启动和初始化；观察到下载时记作 `wrapper_download`，
+  并非纯网络耗时。设置脚本、构建逻辑和插件下载可以交错，需结合异常和最后观察到的任务。
+- `target_selection` 选择入口与 Test 任务；`dependency_resolution` 构造所选依赖图。
+  同次导出复用这张图，在准备任务完成后读取实际文件。子构建不能覆盖主构建的阶段记录。
+- 失败时查看 `gradle_stage`、`gradle_reason` 及可用的 `gradle_dependency`、
+  `gradle_plugin`、`gradle_task`。外层回归等待超时与 joLink 自己的构建超时分别记录。
+- Probe 需要跨项目访问，故仅在其 Gradle 命令里一起关闭配置缓存和项目隔离；
+  使用 `--no-scan`，不改项目设置。项目自己的嵌套命令不一定继承这些选项。
+- 嵌套构建的 `.kotlin` 与 `.gradle`、`build` 一样，不作为整个 `gradle/` 的配置输入；
+  真实脚本、源码和显式输入仍然跟踪。
+
+## 模块选择与编译
+
 项目入口使用最近的 `settings.gradle` / `settings.gradle.kts` 确认构建根目录；
 Wrapper 另外向上查找。独立构建可以借用父目录的 Wrapper，不会因此加载父构建的
 settings。普通子模块仍使用所属构建的 settings。这一入口解析由 Fast Test、

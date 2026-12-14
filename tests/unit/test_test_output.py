@@ -179,6 +179,7 @@ def test_execution_registers_log_before_runner_failure(tmp_path):
         require_not_cancelled=lambda: None,
     )
     project = SimpleNamespace(
+        module_root=tmp_path,
         test_executions=(),
         test_java_executable=Path("java"),
         test_framework=None,

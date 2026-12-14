@@ -2,6 +2,20 @@
 
 更新：2026-12-14。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
+## 100 项复测跟进：Gradle 准备阶段（P1-3）
+
+2026-12-14，macOS ARM64；定向复测原来未到 JDT 的 19 项及 WireMock。非同机性能对照。
+按项目取有效入口，允许预热和匹配项目 JDK；不回写原云端结论。13 项 Fast Test 通过
+（6 项 JDT、7 项 Gradle 原生，复跑均为 0 编译）。15 项使用临时 HTTP 入口验证启动和
+强制 restart，不代表启动了各仓库的完整业务服务。见[阶段与日志](gradle-modules.zh-CN.md)。
+
+- JUnit Framework：使用带 Git HEAD 的工程和真实 Jupiter 选测。解决项目隔离与配置缓存
+  参数冲突、嵌套 Kotlin 会话文件误失效，以及上游编译模块参数泄漏到消费方 JVM。选测 7/7。
+- 5 项仍卡在准备：scan-gradle-plugin、Mockito 的仓库 TLS，image-comparison 的
+  http-builder 0.7.2，OpenRewrite 的构建插件，Caffeine 的依赖解析与外层等待超时。
+- 2 项可启动临时入口但未通过测试：BlindWatermark 缺本机 JNI，lion 缺 JUnit
+  EngineDiscoveryListener。原生选测也复现对应问题。不要按 Gradle 退出码代替测试 XML。
+
 ## 100 项复测跟进：Maven 编译后任务和上游依赖
 
 - Gson `b222bd63`，JDK 17：原生与真实 MCP 均通过 `SubsetTest` 和

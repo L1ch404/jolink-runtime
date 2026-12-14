@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
+from .gradle_diagnostics import GradleProgress
 from .gradle_probe import ProductGradleProbe, gradle_wrapper
 
 
@@ -59,6 +60,7 @@ class GradleNativeSession(NativeCompileSession):
         # Request only the compiler tasks, not the model export task.
         probe = ProductGradleProbe.load()
         prepared = probe.prepare(self.root / "gradle-init", scope="test" if self.test_source_roots else "runtime")
+        self.progress = GradleProgress(prepared)
         self.rewrite_marker = prepared.output_file.with_name("source-rewrite.txt")
         self.rewrite_marker.unlink(missing_ok=True)
         args = probe.command(wrapper=wrapper, prepared=prepared,

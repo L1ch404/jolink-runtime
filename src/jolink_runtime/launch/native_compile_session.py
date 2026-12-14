@@ -21,6 +21,7 @@ from .configuration_inputs import generated_java_roots, is_generated_java, prepa
 
 class NativeCompileSession:
     rewrite_marker = None
+    progress = None
     source_suffixes = LANGUAGE_SUFFIXES
     module_metadata = {}
 
@@ -147,8 +148,12 @@ class NativeCompileSession:
             output_capture=log, operation_name=self.operation_name, timeout_seconds=900,
             max_output_bytes=16 * 1024 * 1024,
         )
-        result = (run_operation(spec) if run_operation else
-                  self.supervisor.run(spec, owner=AttemptToken(uuid.uuid4().hex, 1)))
+        def execute(operation):
+            if run_operation:
+                return run_operation(operation)
+            return self.supervisor.run(operation, owner=AttemptToken(uuid.uuid4().hex, 1))
+
+        result = self.progress.run(spec, execute) if self.progress else execute(spec)
         if not result.succeeded:
             self.failed_inputs = before
             self.working_compile_state = "failed"
@@ -159,6 +164,7 @@ class NativeCompileSession:
             self.last_compile_error_count = len(self.last_compile_diagnostics)
             raise JdtCompileError(self.strategy.upper() + "_COMPILE_FAILED", message,
                                   context={"diagnostics": list(self.last_compile_diagnostics), "compile_backend": self.strategy,
+                                           **(self.progress.failure() if self.progress else {}),
                                            **({"source_rewrite": "Error Prone IN_PLACE"} if rewrite else {}),
                                            "compile_log": str(log), "return_code": result.return_code})
         # Gradle owns its task caches. Test and Runtime read separate, stable

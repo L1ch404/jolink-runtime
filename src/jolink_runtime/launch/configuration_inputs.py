@@ -76,7 +76,7 @@ def gradle_directory_files(directory):
     """Read gradle/ configuration, not a nested Gradle project's own runtime outputs."""
     for root, dirs, files in os.walk(directory):
         if not {"settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}.isdisjoint(files):
-            dirs[:] = (d for d in dirs if d not in {".gradle", "build"})
+            dirs[:] = (d for d in dirs if d not in {".gradle", ".kotlin", "build"})
         for name in files:
             file = Path(root) / name
             if file.is_file():

@@ -68,8 +68,33 @@ def test_native_commands_target_selected_scope(tmp_path):
     assert "-Dtest=pkg.AddTest" in command and command[-1] == "package"
     assert command[command.index("-pl")+1] == "group/lib" and "-am" in command
     gradle = example(build="gradle", module="group/lib")
-    assert native_command(gradle, tmp_path, True)[-3:] == [":group:lib:test", "--tests", gradle.test]
+    gradle_command = native_command(gradle, tmp_path, True)
+    assert gradle_command[-3:] == [":group:lib:test", "--tests", gradle.test]
+    assert "--no-scan" in gradle_command
     assert native_command(example(build="gradle", task="testJava25"), tmp_path, False)[-3] == "testJava25"
+
+
+def test_outer_timeout_preserves_current_gradle_stage_without_overriding_test_java(tmp_path):
+    import asyncio
+    import os
+    from types import SimpleNamespace
+    from scripts.java_regression.measure import fast_test
+
+    log = tmp_path / "mcp.log"
+    log.write_text("gradle.phase operation=old stage=settings\n")
+    class Slow:
+        async def call_tool(self, tool, args):
+            assert args["test_task"] == "testJava25" and "java_home" not in args
+            assert args["build_java_home"] == str(tmp_path)
+            with log.open("a") as f:
+                f.write("gradle.phase operation=gradle_fast_test_bootstrap stage=dependency_resolution\n")
+            await asyncio.Event().wait()
+
+    result = asyncio.run(fast_test(Slow(), example(build="gradle", task="testJava25"),
+                                   tmp_path, tmp_path, SimpleNamespace(pid=os.getpid()),
+                                   log, SimpleNamespace(timeout=0.1)))
+    assert not result["passed"] and result["error_code"] == "REGRESSION_CALL_TIMEOUT"
+    assert result["gradle_stage"] == "dependency_resolution"
 
 
 def test_no_false_green_from_empty_skipped_or_failed_reports(tmp_path):

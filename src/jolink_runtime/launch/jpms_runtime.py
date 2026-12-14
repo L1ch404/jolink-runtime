@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-def compiler_vm_arguments(arguments, modules, *, tests=False):
+def compiler_vm_arguments(arguments, modules, *, tests=False, target=None):
     """Carry preview bytecode and extra JDK roots into the consuming JVM."""
     scopes = list(modules)
     if tests:
@@ -16,6 +16,12 @@ def compiler_vm_arguments(arguments, modules, *, tests=False):
     result = list(arguments)
     if "--enable-preview" not in result and any(s.get("enable_preview") for s in scopes):
         result.append("--enable-preview")
+    # Preview bytecode can come from any dependency. Extra resolution roots
+    # belong to the selected module, not to its upstream compilers' module paths.
+    if target is not None:
+        scopes = [m for m in modules if not m.get("source_set") and Path(m["module_root"]) == target]
+        if tests:
+            scopes += [m["test_compiler"] for m in scopes if m.get("test_compiler")]
     roots = dict.fromkeys(root for s in scopes for root in s.get("add_modules", ()))
     if not roots:
         return tuple(result)

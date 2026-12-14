@@ -152,11 +152,15 @@ class ProcessSupervisor:
             cancelled = False
             timed_out = False
             output_limit_exceeded = False
+            next_progress = started_at
             while process.poll() is None:
                 handle.refresh_identity_tree()
                 if state.cancelled.wait(0.05):
                     cancelled = True
                     break
+                if spec.progress and time.monotonic() >= next_progress:
+                    spec.progress()
+                    next_progress = time.monotonic() + 1
                 if deadline is not None and time.monotonic() >= deadline:
                     timed_out = True
                     break

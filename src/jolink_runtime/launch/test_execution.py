@@ -380,7 +380,8 @@ def run_test_executions(runner, project, attempt, directory):
                         for item in upstream for key in ("testClasses", "testJar") if key in item}
         post_outputs.update(getattr(getattr(project, "test_post", None), "test_outputs", {}))
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
-        arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
+        arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True,
+                                          target=project.module_root)
         agent = _mockito_agent((*classpath, *extra), arguments, options.get("environment", project.runner_environment),
                                options.get("working_directory", project.test_working_directory))
         automatic = (execution or {}).get("useModulePath", getattr(project, "test_use_module_path", False))

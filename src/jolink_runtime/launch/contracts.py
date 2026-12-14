@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 def _utc_now() -> datetime:
@@ -237,6 +237,7 @@ class BuildOperationSpec:
     output_capture: Path | None = None
     max_output_bytes: int | None = None
     operation_name: str = "build"
+    progress: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
     def diagnostic_summary(self) -> dict[str, Any]:
         return {

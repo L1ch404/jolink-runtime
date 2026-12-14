@@ -47,7 +47,7 @@ final class GradleConfigurationInputs {
                     boolean gradleDirectory = path.endsWith("gradle");
                     Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
                         @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                            if (gradleDirectory && (dir.endsWith(".gradle") || dir.endsWith("build"))) {
+                            if (gradleDirectory && (dir.endsWith(".gradle") || dir.endsWith(".kotlin") || dir.endsWith("build"))) {
                                 for (String script : Arrays.asList("settings.gradle", "settings.gradle.kts",
                                         "build.gradle", "build.gradle.kts")) {
                                     if (Files.isRegularFile(dir.resolveSibling(script))) return FileVisitResult.SKIP_SUBTREE;

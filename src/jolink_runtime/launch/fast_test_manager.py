@@ -57,6 +57,7 @@ from .jdt_compile_session import (
 )
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
 from .maven_probe import MavenProbeError, ProductMavenProbe, REQUESTED_TEST_PROPERTIES
+from .gradle_diagnostics import gradle_next_step, run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
     ProductGradleProbe,
@@ -231,6 +232,7 @@ class TestAttempt:
                     "test_execution_ids", "not_applied_test_settings",
                     "compile_backend_reasons",
                     "test_task", "test_task_candidates",
+                    "gradle_stage", "gradle_reason", "gradle_dependency", "gradle_plugin", "gradle_task",
                     "lombok_artifacts",
                 }
             })
@@ -887,57 +889,22 @@ class FastTestManager:
             *gradle_configuration_inputs(attempt.project_path), *previous_inputs,
         ))
         prepared = probe.prepare(bootstrap)
-        try:
-            operation = self._supervisor.run(
-                BuildOperationSpec(
-                    argv=probe.command(
-                        wrapper=wrapper,
-                        prepared=prepared,
-                        offline=offline,
-                        tests=attempt.tests,
-                        test_task=attempt.test_task,
-                        target_directory=attempt.project_path,
-                    ),
-                    cwd=project,
-                    environment=environment,
-                    timeout_seconds=getattr(
-                        attempt,
-                        "bootstrap_timeout_seconds",
-                        _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
-                    ),
-                    output_capture=log,
-                    max_output_bytes=16 * 1024 * 1024,
-                    operation_name="gradle_fast_test_bootstrap",
-                ),
-                owner=attempt.owner,
-            )
+        spec = BuildOperationSpec(
+            argv=probe.command(wrapper=wrapper, prepared=prepared, offline=offline,
+                               tests=attempt.tests, test_task=attempt.test_task,
+                               target_directory=attempt.project_path),
+            cwd=project, environment=environment,
+            timeout_seconds=getattr(attempt, "bootstrap_timeout_seconds", _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS),
+            output_capture=log, max_output_bytes=16 * 1024 * 1024,
+            operation_name="gradle_fast_test_bootstrap",
+        )
+
+        def execute(operation):
+            result = self._supervisor.run(operation, owner=attempt.owner)
             attempt.require_not_cancelled()
-            if operation.timed_out:
-                raise self._bootstrap_timeout_error(
-                    operation,
-                    attempt=attempt,
-                    stage="gradle_classes_test_classes",
-                    log=log,
-                )
-            if operation.output_limit_exceeded:
-                raise FastTestManagerError(
-                    "FAST_TEST_BOOTSTRAP_OUTPUT_LIMIT_EXCEEDED",
-                    "The Gradle Fast Test Bootstrap exceeded the 16 MiB log limit.",
-                )
-            if not operation.succeeded:
-                if prepared.output_file.is_file():
-                    probe.load_model(prepared)
-                raise FastTestManagerError(
-                    "FAST_TEST_BOOTSTRAP_FAILED",
-                    "The Gradle Build World Probe failed.",
-                    context={
-                        "return_code": operation.return_code,
-                        "bootstrap_log_tail": _redacted_build_log_tail(log),
-                    },
-                )
-            model = probe.load_model(prepared)
-        finally:
-            probe.cleanup(prepared)
+            return result
+
+        model = run_gradle_probe(probe, prepared, spec, execute)
         configuration_inputs = gradle_configuration_inputs(project)
         configuration_environment_names = gradle_configuration_environment_names()
 
@@ -2021,6 +1988,8 @@ class FastTestManager:
             return "Retry test and include every edited main/test Java source_file."
         if code == "GRADLE_TEST_TASK_AMBIGUOUS":
             return "Retry the same test selection with test_task set to one of test_task_candidates."
+        if advice := gradle_next_step(getattr(error, "context", {})):
+            return advice
         if code == "LOMBOK_JDT_INCOMPATIBLE":
             return "Use the project's formal build for this Lombok version. joLink has not changed the dependency or applied an update."
         if code in {"TEST_TIMEOUT", "TEST_OUTPUT_LIMIT_EXCEEDED"}:
