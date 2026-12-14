@@ -29,6 +29,7 @@ from .build_log import redacted_build_log_tail as _redacted_build_log_tail
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import attach_maven_native
+from .maven_reactor_plugins import run_reactor_probe
 from .maven_test_post import MavenTestPost
 from .maven_compiler_policy import jdt_preference
 from .lombok_capabilities import native_compiler_warnings
@@ -1009,8 +1010,8 @@ class FastTestManager:
         if attempt.source_files:
             command.append("-Djolink.probe.sourceFiles=" + ",".join(attempt.source_files))
         try:
-            operation = self._supervisor.run(
-                BuildOperationSpec(
+            operation = run_reactor_probe(
+                prepared_probe, BuildOperationSpec(
                     argv=tuple(command),
                     cwd=workspace.build_root,
                     environment=JavaToolchainResolver.maven_environment(build_jdk),
@@ -1019,7 +1020,9 @@ class FastTestManager:
                     max_output_bytes=16 * 1024 * 1024,
                     operation_name="maven_fast_test_bootstrap",
                 ),
-                owner=attempt.owner,
+                lambda spec: self._supervisor.run(spec, owner=attempt.owner),
+                maven=maven.argv_prefix, repository=local_repository,
+                profiles=preferences.active_profiles, offline=offline,
             )
             attempt.require_not_cancelled()
             if operation.timed_out:

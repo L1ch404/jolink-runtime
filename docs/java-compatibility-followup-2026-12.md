@@ -13,10 +13,10 @@
   `reader` 的 `AutosuggestionTest`、`LineReaderResizeTest` 共 13/13；
   `builtins` 的 `TreeCompleterTest`、`OptionCompleterTest` 共 2/2。
   前者引用上游测试目录；后者明确引用带筛选的测试 JAR，原生须跑到 package（单独 test 失败）。
-- ANTLR `f78555a0`，JDK 21：原生与 MCP 的 `TestUtils`、`TestParseTreeMatcher`
-  共 31/31，普通上游测试依赖仍走 JDT 多工程。**前置条件**：MCP 使用单独本地仓库，
-  先从同提交准备 antlr4-maven-plugin。没有预装时，同 Reactor 构建插件在执行计划解析阶段
-  仍会找不到；这与上游测试制品缓存是不同问题。
+- ANTLR `f78555a0`，JDK 21、Maven 3.9.9：原生与 MCP 的 `TestUtils`、`TestParseTreeMatcher`
+  共 31/31。无需预装 antlr4-maven-plugin：在消费模块的执行计划解析前，Maven 先在
+  私有目录准备插件和它的上游，JDT 编译两个测试模块共 136 个源文件。开发机已有外部
+  依赖缓存，不代表全新机器可无网络启动。见[同 Reactor 插件回归](../tests/e2e/test_maven_reactor_plugins.py)。
 - 上游主 JAR 与测试输出分开复用。只改消费方方法体时，以上三组均单文件重编；
   无改动及重开均 0 编译。上游测试制品变动时可触发消费方 FULL。
   [专项用例](../tests/e2e/test_maven_reactor_test_outputs.py)覆盖测试资源更新、删类、

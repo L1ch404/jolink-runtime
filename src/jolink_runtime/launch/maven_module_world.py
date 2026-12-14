@@ -10,6 +10,7 @@ from pathlib import Path
 from .jdt_compile_session import select_target_system_home
 from .maven import MavenBuildSystemAdapter
 from .maven_probe import MavenProbeError
+from .maven_reactor_plugins import bind_plugin_inputs
 from .maven_compile_scope import (
     compiler_parameters,
     probe_compiler_scope,
@@ -308,6 +309,7 @@ def load_module_worlds(
                 settings = modules[-1]["test_compiler"]
                 for field in ("classpath", "module_path"):
                     settings[field] = [mapped for p in settings[field] if (mapped := views.get(p, p))]
+    bind_plugin_inputs(output, modules, target)
     return _consume_prepared_artifacts(modules, target)
 
 

@@ -140,7 +140,15 @@ def test_mojo_context_and_default_inputs_across_test_launch_restart(tmp_path,pac
                         return result
                     try:
                         first=await test()
-                        assert (first.get('compile_backend')=='maven_native') is package_goal,first
+                        # Maven packages only the producer; the app stays on JDT.
+                        assert not first.get('compile_backend'), first
+                        world = next((tmp_path / "cache/jolink-runtime/fast-test").glob("*/build-world.json"))
+                        modules = json.loads(world.read_text())["world"]["modules"]
+                        artifacts = next(m for m in modules if Path(m["module_root"]) == app).get("prepared_artifacts", {})
+                        assert (str(lib) in artifacts) == package_goal
+                        if package_goal:
+                            with zipfile.ZipFile(artifacts[str(lib)]) as jar:
+                                assert "context.txt" in jar.namelist()
                         warm=await test();assert warm.get('compiled_source_count')==0,warm
                         launch=await call('java_application',**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get('ok') and http()==('B' if reopened else 'A'),launch

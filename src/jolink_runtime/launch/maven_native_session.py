@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from .native_compile_session import NativeCompileSession
 from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
+from .maven_reactor_plugins import add_local_fallback, repository_arguments
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
 from .configuration_inputs import preparation_stamps
@@ -120,6 +121,7 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         "command": list(maven_argv), "settings": str(settings) if settings else None,
         "profiles": list(profiles), "repository": str(local_repository), "offline": offline,
         "scope": "test" if tests else "runtime", "test_plugins": test_plugins,
+        "plugin_repository": next((m["plugin_repository"] for m in modules if m.get("plugin_repository")), None),
         "prepared_artifacts": {root: jar for m in modules for root, jar in m.get("prepared_artifacts", {}).items()},
         "prepared_test_outputs": {root: outputs for m in modules
                                   for root, outputs in m.get("prepared_test_outputs", {}).items()},
@@ -164,7 +166,8 @@ def maven_execution_command(plan, directory, target, probe, manifest, *, post_on
     return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), "-s", str(probe.settings_file),
             *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
             *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
-            "-Dmaven.repo.local=" + plan["repository"], *(("--offline",) if plan["offline"] else ()),
+            *repository_arguments(plan["repository"], **(plan.get("plugin_repository") or {})),
+            *(("--offline",) if plan["offline"] else ()),
             *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
             probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=" + ("post" if post_only else "true"),
             "-Djolink.probe.scope=" + plan["scope"], "-Djolink.probe.targetDirectory=" + str(target),
@@ -172,9 +175,12 @@ def maven_execution_command(plan, directory, target, probe, manifest, *, post_on
 
 
 def prepare_execution_probe(plan, directory):
-    return ProductMavenProbe.load().prepare(attempt_directory=directory,
+    prepared = ProductMavenProbe.load().prepare(attempt_directory=directory,
         source_settings=Path(plan["settings"]) if plan["settings"] else None,
         local_repository=Path(plan["repository"]), offline=plan["offline"])
+    if (plan.get("plugin_repository") or {}).get("legacy"):
+        add_local_fallback(prepared.settings_file, plan["repository"])
+    return prepared
 
 
 class MavenNativeSession(NativeCompileSession):

@@ -1,5 +1,24 @@
 # Maven 源码准备与生成（2026-09-12）
 
+## 2026-12-14：同一个 Reactor 中的构建插件
+
+Maven Probe `0.1.0-fasttest93`，Fast Test 模型 v41、启动模型 v34。没有新增 MCP 参数。
+Maven 在确定无显式 phase 的 goal 的默认阶段时就要读取插件描述符。因此先用当前会话中的
+有效项目和依赖图，找出所选模块及上游构建步骤使用的本地插件和本地插件依赖。
+只在 pluginManagement 声明、未被使用的插件不需要构建。Surefire/Failsafe 的测试
+Provider 仍按所选执行项独立处理。
+
+有这种依赖时，先在临时目录中按 Reactor 布局准备 POM、插件及上游源文件和资源，
+再用项目 Maven、构建 JDK 和 profiles 对所需模块执行 `-pl … -am -DskipTests install`。
+写入 joLink 的 `maven-plugins` 私有仓库，重新进入 Probe。不要用手动修改用户 POM 或
+安装 SNAPSHOT 到默认仓库代替。Maven 3.9+ 通过 chained local repository 复用原仓库；
+旧版本用临时 settings 加入本机文件源。离线时仍需本机已备妥外部依赖。
+
+Fast Test、启动与重启共用插件产物。普通消费方 Java 编辑仍由 JDT 处理；输入变更或
+私有制品丢失时再准备。插件构建失败返回 `MAVEN_PLUGIN_BOOTSTRAP_FAILED`，不运行旧测试。
+这不是完整源码树副本；插件依赖未声明的外部文件、Git 元数据、特殊打包方式、
+更早加载的 Maven Core Extension 等情形没有完整覆盖。见[真实 MCP 回归](../tests/e2e/test_maven_reactor_plugins.py)。
+
 ## 2026-12-14：开发时保留源码原样
 
 Maven Probe `0.1.0-fasttest88`，Fast Test 模型 v36、启动模型 v31。两个入口各刷新一次

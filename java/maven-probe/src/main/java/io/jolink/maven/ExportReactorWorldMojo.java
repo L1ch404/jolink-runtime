@@ -53,6 +53,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                         testClasses, sourceFiles, output.toPath());
             }
             if (selected == null) throw new MojoExecutionException("Target module is not in this reactor");
+            if (!nativeBuild && ReactorPluginBootstrap.request(session, selected, projects, output.toPath())) return;
             java.nio.file.Files.write(output.toPath().resolve("selected-module.txt"),
                     selected.getBasedir().getCanonicalPath().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             String selectedPlugins = System.getProperty("jolink.probe.testPlugins");

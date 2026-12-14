@@ -242,13 +242,14 @@ class ProductMavenProbe:
                 hashlib.sha1(data).hexdigest().encode("ascii"),
             )
 
+    @staticmethod
     def _create_settings(
-        self,
         *,
         source_settings: Path | None,
         destination: Path,
         repository_root: Path,
         repository_id: str,
+        local_dependencies: bool = False,
     ) -> None:
         if source_settings is not None:
             data = source_settings.expanduser().resolve(strict=True).read_bytes()
@@ -324,7 +325,11 @@ class ProductMavenProbe:
         ET.SubElement(releases, tag("enabled")).text = "true"
         ET.SubElement(releases, tag("updatePolicy")).text = "never"
         snapshots = ET.SubElement(repository, tag("snapshots"))
-        ET.SubElement(snapshots, tag("enabled")).text = "false"
+        ET.SubElement(snapshots, tag("enabled")).text = "true" if local_dependencies else "false"
+        if local_dependencies:
+            ET.SubElement(snapshots, tag("updatePolicy")).text = "never"
+            normal = ET.SubElement(ET.SubElement(profile, tag("repositories")), tag("repository"))
+            normal.extend(repository)
         active = child(root, "activeProfiles")
         ET.SubElement(active, tag("activeProfile")).text = repository_id
         _write_atomic(

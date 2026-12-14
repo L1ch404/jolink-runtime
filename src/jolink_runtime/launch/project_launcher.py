@@ -78,6 +78,7 @@ from .toolchain import (
 from .test_build_world import build_input_manifest
 from .build_environment import apply_build_preferences, maven_local_repository
 from .maven_native_session import attach_maven_native
+from .maven_reactor_plugins import run_reactor_probe
 from .lombok_capabilities import native_compiler_warnings
 
 
@@ -429,9 +430,11 @@ class ProjectLaunchPipeline:
             compile_required=False))
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
         try:
-            result = context.run_operation(BuildOperationSpec(argv=tuple(command),
+            result = run_reactor_probe(prepared, BuildOperationSpec(argv=tuple(command),
                 cwd=workspace.build_root, environment=self._java.maven_environment(build_jdk),
-                timeout_seconds=900, output_capture=log, operation_name="maven_module_probe"))
+                timeout_seconds=900, output_capture=log, operation_name="maven_module_probe"),
+                context.run_operation, maven=maven.argv_prefix, repository=local_repository,
+                profiles=preferences.active_profiles, offline=offline)
             if not result.succeeded:
                 prepared.check_failure(tests=False, log=log)
                 raise LaunchPipelineFailure("MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.",
