@@ -28,13 +28,21 @@ final class ConfigurationSnapshot {
     final Set<String> changes = new LinkedHashSet<>();
     final Set<String> modelMismatches = new LinkedHashSet<>();
 
+    // Lifecycle extensions can replace the active POM with an interpolated
+    // file that is removed at session end. Track the source of the raw model.
+    static File sourcePom(MavenProject project) {
+        Model original = project.getOriginalModel();
+        File source = original == null ? null : original.getPomFile();
+        return source == null ? project.getFile() : source;
+    }
+
     static ConfigurationSnapshot capture(Iterable<MavenProject> projects, ModelProcessor reader) throws IOException {
         ConfigurationSnapshot result = new ConfigurationSnapshot();
         Map<String, String> currentModels = new LinkedHashMap<>();
         Set<MavenProject> seen = Collections.newSetFromMap(new IdentityHashMap<MavenProject, Boolean>());
         for (MavenProject project : projects) {
             for (MavenProject item = project; item != null && seen.add(item); item = item.getParent()) {
-                File file = item.getFile();
+                File file = sourcePom(item);
                 if (file == null) continue; // Maven's synthetic super model has no local POM.
                 String path = file.getCanonicalPath();
                 if (!result.stamps.containsKey(path)) {

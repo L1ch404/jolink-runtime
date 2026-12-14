@@ -106,10 +106,15 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 MavenProject p = pending.removeFirst();
                 final boolean tests = testsRequired.contains(p.getId());
                 if (!visited.add(p.getId()+":"+tests)) continue;
+                // A production Mojo may load tools from test scope without
+                // compiling or publishing this producer's test sources.
+                boolean pluginInputs = !tests && !postOnly && p != selected && p.getContextValue(ReactorArtifacts.KEY) == null
+                        && ReactorArtifacts.needsTestDependencies(production.stages(p));
+                final boolean testDependencies = tests || pluginInputs;
                 Set<MavenProject> upstream = required.computeIfAbsent(p, key -> new LinkedHashSet<>());
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(p, repositorySession);
                 org.eclipse.aether.graph.DependencyFilter filter = (node, parents) -> node.getDependency() == null
-                        || tests || !"test".equals(node.getDependency().getScope());
+                        || testDependencies || !"test".equals(node.getDependency().getScope());
                 request.setResolutionFilter(filter);
                 DependencyResolutionResult resolved = resolver.resolve(request);
                 Set<org.apache.maven.artifact.Artifact> artifacts = new LinkedHashSet<>();
@@ -117,7 +122,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                     RepositoryUtils.toArtifacts(artifacts, resolved.getDependencyGraph().getChildren(),
                             Collections.singletonList(p.getArtifact().getId()), filter);
                 for (Dependency dependency : resolved.getDependencies()) {
-                    if (!tests && "test".equals(dependency.getScope())) continue;
+                    if (!testDependencies && "test".equals(dependency.getScope())) continue;
                     Artifact a = dependency.getArtifact();
                     MavenProject local = projects.get(a.getGroupId()+":"+a.getArtifactId()+":"+a.getVersion());
                     if (local != null && (a.getClassifier().isEmpty() || "tests".equals(a.getClassifier())) && !"pom".equals(local.getPackaging())) {
@@ -174,8 +179,6 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             // class directories. Materialize their required reactor closure too.
             packaged.addAll(prepareCompile);
             String cacheRoot = System.getProperty("jolink.probe.artifactCache");
-            // A main JAR cannot serve an upstream test-classes directory.
-            boolean share = cacheRoot != null && packaged.stream().noneMatch(p -> testsRequired.contains(p.getId()));
             for (MavenProject p : ReactorProcessorDependencies.order(session.getProjects(), required)) {
                 ReactorArtifacts.bind(p, projects, packaged);
                 if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
@@ -188,7 +191,9 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 }
                 new SourcePreparation(executionPlans, pluginManager, getLog()).execute(session, p, testsRequired.contains(p.getId()));
                 if (packaged.contains(p)) {
-                    ReactorArtifactCache cache = share
+                    // Only the producer whose test output is requested needs
+                    // more than a main JAR. Its own producers can still share.
+                    ReactorArtifactCache cache = cacheRoot != null && !testsRequired.contains(p.getId())
                             ? new ReactorArtifactCache(p, configuration, new File(cacheRoot).toPath(),
                                     compilersByProject.get(p), production.stages(p), processorInputs.get(p)) : null;
                     if (cache == null || !cache.reuse(getLog())) {

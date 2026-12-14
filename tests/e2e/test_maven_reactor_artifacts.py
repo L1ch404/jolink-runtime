@@ -46,7 +46,10 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
     if mode=="package-resource":
         token=write('packed/assembly-value.txt','A')
         extra='''<build><plugins><plugin><artifactId>maven-antrun-plugin</artifactId><version>3.2.0</version><executions><execution>
-<phase>prepare-package</phase><goals><goal>run</goal></goals><configuration><target><copy file="${project.basedir}/assembly-value.txt" tofile="${project.build.outputDirectory}/artifact-value.txt" overwrite="true"/></target></configuration>
+<phase>prepare-package</phase><goals><goal>run</goal></goals><configuration><target>
+<available classname="org.junit.Test" classpathref="maven.test.classpath" property="has.test.tool"/>
+<fail unless="has.test.tool" message="Producer Mojo cannot resolve test scope"/>
+<copy file="${project.basedir}/assembly-value.txt" tofile="${project.build.outputDirectory}/artifact-value.txt" overwrite="true"/></target></configuration>
 </execution></executions></plugin></plugins></build>'''
     else:
         extra=shade if mode=='shade' else '''<build><plugins><plugin><artifactId>maven-source-plugin</artifactId><version>3.3.1</version><executions><execution><phase>package</phase><goals><goal>jar</goal></goals></execution></executions></plugin></plugins></build>'''
@@ -56,7 +59,7 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
 <executions><execution><phase>prepare-package</phase><goals><goal>run</goal></goals><configuration><target>
 <echo file="${project.build.directory}/package-count" append="true" message="x"/>
 </target></configuration></execution></executions></plugin></plugins>''')
-    pom("packed",'<dependencies>'+dep("raw")+'</dependencies>'+extra)
+    pom("packed",'<dependencies>'+dep("raw")+(junit if mode=="package-resource" else "")+'</dependencies>'+extra)
     write("packed/src/main/java/pluginonly/Marker.java",'package pluginonly; public class Marker {}')
     pom("unused","");write("unused/src/main/java/Broken.java","not java")
     junit='<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>'
@@ -69,6 +72,8 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
     source=write("app/src/main/java/example/App.java",'''package example; public class App {
  public static String value()throws Exception{return VALUE;}
  public static void main(String[] args)throws Exception {
+  try { Class.forName("org.junit.Test"); throw new AssertionError("Test dependency leaked into application"); }
+  catch (ClassNotFoundException expected) {}
   com.sun.net.httpserver.HttpServer server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",PORT),0);
   server.createContext("/",e->{try{byte[] b=value().getBytes("UTF-8");e.sendResponseHeaders(200,b.length);e.getResponseBody().write(b);e.close();}catch(Exception x){throw new RuntimeException(x);}});server.start();
  }

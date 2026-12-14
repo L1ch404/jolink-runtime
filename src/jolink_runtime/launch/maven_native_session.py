@@ -123,7 +123,11 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         "prepared_artifacts": {root: jar for m in modules for root, jar in m.get("prepared_artifacts", {}).items()},
     }
     kinds = {kind for m in post for kind in m.get("post_test_kinds", ())}
-    if (not native and kinds and (kinds <= {"types", "descriptors"} or kinds == {"archive"})
+    test_tree = kinds <= {"intermediate", "test-tree", "test-compiler", "types", "descriptors"} and all(
+        [k for k in m.get("post_test_kinds", ()) if k not in {"types", "descriptors"}][-1:]
+        in (["test-tree"], ["test-compiler"]) for m in post
+    )
+    if (not native and kinds and (kinds <= {"types", "descriptors"} or kinds == {"archive"} or test_tree)
             and all(len(m.get("post_test_kinds", ())) == len(m["post_test_executions"]) for m in post)):
         selected = next(m for m in modules if Path(m["module_root"]) == target)
         selected["maven_post"] = dict(plan, build_root=str(build_root))

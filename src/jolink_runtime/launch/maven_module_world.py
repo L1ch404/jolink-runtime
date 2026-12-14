@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
 
 from .jdt_compile_session import select_target_system_home
@@ -66,6 +67,24 @@ def _requires_native_compiler(compiler, profile, configurations, home, jpms):
     return compiler["native_legacy"] or native_compiler_required(
         configurations, profile, level=compiler["target_level"], java_home=home, jpms=jpms
     )
+
+
+def _reactor_test_profile(profile, snapshot, snapshots):
+    # A reactor test-jar already compiles as a patch to its own main module.
+    # Do not reinterpret a consumer's reference to it as the consumer's patch.
+    if not profile.patch_modules:
+        return profile
+    base = Path(snapshot["project"]["baseDirectory"])
+    classpath = {Path(p).resolve() for p in snapshot["testClasspathElements"]}
+    patches = {Path(s["testOutputDirectory"]).resolve(): s.get("jpms", {}).get("test", {}).get("patchModule")
+               for s in snapshots if s is not snapshot and s.get("testSourcesRequired")}
+    remaining = []
+    for patch in profile.patch_modules:
+        name, _, paths = patch.partition("=")
+        path = (base / paths).resolve()
+        if not name or path not in classpath or patches.get(path) != name:
+            remaining.append(patch)
+    return replace(profile, patch_modules=tuple(remaining))
 
 
 def load_module_worlds(
@@ -229,6 +248,7 @@ def load_module_worlds(
             test_model, test_jdk, custom_test = compiler_environment(maven, scoped, snapshot, build_jdk, test=True)
             test_configs = maven._compiler_configurations(maven._find_build_plugin(scoped, "maven-compiler-plugin"))
             test_profile = maven._compiler_argument_profile(test_configs)
+            test_profile = _reactor_test_profile(test_profile, snapshot, snapshots)
             test_home = _platform_home(test_jdk, test_model, snapshot.get("testCompilerHighestTarget"))
             test_jpms = snapshot.get("jpms", {}).get("test", {})
             if (custom_test or snapshot.get("testCompilerNativeSourcePasses") or _requires_native_compiler(

@@ -141,3 +141,66 @@ public class ArtifactTest {
                     await session.call_tool("java_application", {"action":"stop"})
     anyio.run(scenario)
     anyio.run(scenario, True)
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("native", [False, True])
+def test_same_phase_copy_then_publish_to_test_output(tmp_path, native):
+    """A post-compiler goal in test-compile feeds a later process-test-classes goal."""
+    env = environment(tmp_path, java11=True)
+    project = tmp_path / "project"
+    src = project / "src/test/java/example"
+    src.mkdir(parents=True)
+    compiler = "<configuration><implicit>none</implicit></configuration>" if native else ""
+    (project / "pom.xml").write_text("""<project><modelVersion>4.0.0</modelVersion>
+<groupId>example</groupId><artifactId>pipeline</artifactId><version>1</version>
+<properties><maven.compiler.release>11</maven.compiler.release></properties>
+<dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version>
+<scope>test</scope></dependency></dependencies>
+<build><plugins>
+<plugin><artifactId>maven-compiler-plugin</artifactId><version>3.11.0</version>COMPILER</plugin>
+<plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version><executions>
+<execution><id>first</id><phase>test-compile</phase><goals><goal>copy-resources</goal></goals>
+<configuration><outputDirectory>${project.build.directory}/middle</outputDirectory>
+<resources><resource><directory>${project.build.testOutputDirectory}</directory>
+<includes><include>example/Marker.class</include></includes></resource></resources></configuration></execution>
+<execution><id>second</id><phase>process-test-classes</phase><goals><goal>copy-resources</goal></goals>
+<configuration><outputDirectory>${project.build.testOutputDirectory}/published</outputDirectory>
+<resources><resource><directory>${project.build.directory}/middle</directory></resource></resources>
+</configuration></execution></executions></plugin>
+<plugin><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin>
+</plugins></build></project>""".replace("COMPILER", compiler))
+    marker = src / "Marker.java"
+    marker.write_text('package example; class Marker { String value() { return "first-value"; } }')
+    (src / "PipelineTest.java").write_text("""package example;
+public class PipelineTest {
+ @org.junit.Test public void current() throws Exception {
+   try (java.io.InputStream in = getClass().getResourceAsStream("/published/example/Marker.class")) {
+     org.junit.Assert.assertNotNull(in);
+     org.junit.Assert.assertTrue(new String(in.readAllBytes(), "ISO-8859-1").contains(new Marker().value()));
+   }
+ }
+}""")
+    args = dict(project_path=str(project), tests=["example.PipelineTest"], timeout=30)
+    if env.get("JOLINK_TEST_MAVEN_SETTINGS"):
+        args["maven_settings"] = env["JOLINK_TEST_MAVEN_SETTINGS"]
+
+    async def run():
+        for reopen in (False, True):
+            with temporary_stderr() as log:
+                async with open_mcp_session(log, environment=env) as session:
+                    async def check(changed):
+                        result = await call_workflow(session, "java_fast_test", args)
+                        assert result.get("passed") and result["tests"] == 1, result
+                        assert result.get("compile_backend") == ("maven_native" if native else None)
+                        assert ("post_test_ms" in result) == (changed and not native), result
+                        if not changed:
+                            assert result["compiled_source_count"] == 0
+                    await check(not reopen)
+                    if not reopen:
+                        await check(False)
+                        marker.write_text(marker.read_text().replace("first-value", "next-value"))
+                        await check(True)
+                    if not native:
+                        assert not (project / "target/middle").exists()
+    anyio.run(run)

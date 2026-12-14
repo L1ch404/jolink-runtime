@@ -45,8 +45,8 @@ def _shape(path, descriptors):
     return _digest(shape)
 
 
-def _resources(module, destination):
-    for root in module.get("test_resource_roots", ()):
+def _resources(module, destination, field="test_resource_roots"):
+    for root in module.get(field, ()):
         if Path(root).is_dir():
             shutil.copytree(root, destination, dirs_exist_ok=True)
 
@@ -65,9 +65,13 @@ class MavenTestPost:
         self.modules = world.modules
         self.tasks = {module_name(m["module_root"]): m for m in self.modules if m.get("post_test_executions")}
         self.kinds = {k for m in self.tasks.values() for k in m["post_test_kinds"]}
+        self.root = compiler.root / "post-test"
+        self.test_outputs = {
+            compiler.private_project / (name + "_test") / "bin": self.root / name / "classes"
+            for name, m in self.tasks.items() if {"test-tree", "test-compiler"}.intersection(m["post_test_kinds"])
+        }
         self.test_encodings = {p["name"]: p["source_encoding"] for p in compiler.projects
                                if p.get("scope") == "test"}
-        self.root = compiler.root / "post-test"
         self.state_file = self.root / "state.json"
         self.inputs = [p for m in self.tasks.values() for p in m["post_test_inputs"]]
         self.resources = {}
@@ -76,14 +80,16 @@ class MavenTestPost:
             tests = Path(module["test_output_directory"])
             for output in map(Path, module["post_test_outputs"]):
                 if output.is_relative_to(tests):
-                    self.resources[name] = self.root / name / "resources"
+                    self.resources[name] = self.root / name / ("classes" if self.test_outputs else "resources")
                     relative = output.relative_to(tests)
                     if any((Path(r) / relative).is_file() for r in module["test_resource_roots"]):
                         self.merge.add(name)
-        # Only archives and same-name resource merges consume the prepared tree.
+        # Only full test trees, archives and same-name merges consume prepared resources.
         # Use its existing snapshot, not an extra scan or unrelated plugin logs.
         resource_paths = tuple(str(Path(r)) + os.sep for name, m in self.tasks.items()
-                               if name in self.merge or "archive" in self.kinds for r in m["test_resource_roots"])
+                               if self.test_outputs or name in self.merge or "archive" in self.kinds for r in m["test_resource_roots"])
+        if self.test_outputs:
+            resource_paths += tuple(str(Path(r)) + os.sep for m in self.tasks.values() for r in m["resource_roots"])
         resources = {k: v for k, v in snapshot["preparation_stamps"].items() if k.startswith(resource_paths)}
         config = [
             plan, snapshot["inputs"], snapshot["environment_inputs"], resources,
@@ -138,7 +144,10 @@ class MavenTestPost:
             self.shapes = None
             self.invalidate()
             return
-        if self.kinds == {"archive"}:
+        if self.test_outputs:
+            # A transformer can read both main and test bytecode, including method bodies.
+            changed = bool(build.changed_classes or build.deleted_classes or build.changed_resources or build.deleted_resources)
+        elif self.kinds == {"archive"}:
             # Only archive executions that consume test outputs are detached.
             # A main edit matters when it actually changes a test output.
             prefixes = tuple(name + "_test/" for name in self.tasks)
@@ -169,6 +178,7 @@ class MavenTestPost:
     def ensure(self, project, attempt, supervisor):
         inputs = preparation_stamps(self.inputs)
         if (self.state is not None and self.state["inputs"] == inputs and
+                all(path.is_dir() for path in self.test_outputs.values()) and
                 self.state["outputs"] == preparation_stamps(self._outputs())):
             return
         self.invalidate()
@@ -177,8 +187,11 @@ class MavenTestPost:
         self.root.mkdir(exist_ok=True)
         with TemporaryDirectory(dir=self.root) as temp:
             self._execute(Path(temp), project, attempt, supervisor)
+        if self.test_outputs:
+            # A Mojo can change more than the JDT delta.
+            project.merged_test_module = None
         if self.shapes is None:
-            self.shapes = {} if self.kinds == {"archive"} else {p: self._signature(p) for p in self._files(None)}
+            self.shapes = {} if self.test_outputs or self.kinds == {"archive"} else {p: self._signature(p) for p in self._files(None)}
         state = {"config": self.config, "inputs": inputs, "outputs": preparation_stamps(self._outputs()),
                  "shapes": self.shapes}
         _atomic_json(self.state_file, state)
@@ -202,7 +215,15 @@ class MavenTestPost:
                 # Never merge stale plugin products from a previous invocation.
                 staged = build / tests.relative_to(original)
                 staged.mkdir(parents=True)
-                if name in self.merge or "archive" in self.kinds:
+                if self.test_outputs:
+                    # Plugins may refer to either build.directory/classes or
+                    # outputDirectory. Keep both in the same private build.
+                    main = build / Path(module["output_directory"]).relative_to(original)
+                    _resources(module, main, "resource_roots")
+                    if classes.is_dir():
+                        shutil.copytree(classes, main, dirs_exist_ok=True)
+                    classes = main
+                if self.test_outputs or name in self.merge or "archive" in self.kinds:
                     _resources(module, staged)
                 if test_classes.is_dir():
                     shutil.copytree(test_classes, staged, dirs_exist_ok=True)
@@ -231,6 +252,14 @@ class MavenTestPost:
             self._publish(directory / name, name, module)
 
     def _publish(self, build, name, module):
+        if self.test_outputs:
+            staged = build / Path(module["test_output_directory"]).relative_to(module["build_directory"])
+            dest = self.test_outputs[self.compiler.private_project / (name + "_test") / "bin"]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                shutil.rmtree(dest)
+            staged.rename(dest)
+            return
         resources = self.resources.get(name)
         if resources:
             if resources.exists():
@@ -257,6 +286,10 @@ class MavenTestPost:
 
     def classpath(self, entries):
         result = list(entries)
+        if self.test_outputs:
+            # The staged tree already contains the module's prepared resources.
+            roots = {Path(r) for module in self.tasks.values() for r in module["test_resource_roots"]}
+            return tuple(p for p in result if p not in roots)
         for name, path in self.resources.items():
             module = self.tasks[name]
             roots = {Path(r) for r in module["test_resource_roots"]}

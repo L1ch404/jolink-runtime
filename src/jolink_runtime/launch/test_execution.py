@@ -375,6 +375,7 @@ def run_test_executions(runner, project, attempt, directory):
             removed = set(mapped(paths) if mapped else paths)
             dependencies = tuple(p for p in dependencies if p not in removed)
         classpath = (project.compiler.test_output_directory, project.compiler.output_directory, *dependencies)
+        post_outputs = getattr(getattr(project, "test_post", None), "test_outputs", {})
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
         arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
         agent = _mockito_agent((*classpath, *extra), arguments, options.get("environment", project.runner_environment),
@@ -385,16 +386,18 @@ def run_test_executions(runner, project, attempt, directory):
                                  enabled=automatic or explicit, test_access=automatic)
         if modular.name or explicit:
             arguments, module_path = module_vm_arguments(arguments, modular, project.compiler,
-                directory=options.get("working_directory", project.test_working_directory))
+                directory=options.get("working_directory", project.test_working_directory), outputs=post_outputs)
             if modular.merge_test_output:
                 if project.merged_test_module is None:
-                    project.merged_test_module = MergedTestModule(project.session_root, project.compiler)
+                    project.merged_test_module = MergedTestModule(project.session_root, project.compiler,
+                        post_outputs.get(project.compiler.test_output_directory))
                 module_path = project.merged_test_module.materialize(module_path)
             if module_path:
                 arguments = (*arguments, "--module-path", os.pathsep.join(map(str, module_path)))
             options["module_path"] = module_path
         # Provider and additional classpath entries belong to the runner.
-        classpath = tuple(path for path in (*modular.classpath, *extra) if path not in options.get("module_path", ()))
+        classpath = tuple(post_outputs.get(path, path) for path in (*modular.classpath, *extra)
+                          if path not in options.get("module_path", ()))
         options["jvm_arguments"] = (*arguments, f"-javaagent:{agent}") if agent else arguments
         result = runner.run(
             **{

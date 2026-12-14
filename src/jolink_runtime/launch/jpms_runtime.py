@@ -43,10 +43,10 @@ class ModuleRuntime:
 class MergedTestModule:
     """One exploded module with the test descriptor and test-first class lookup."""
 
-    def __init__(self, root, compiler):
+    def __init__(self, root, compiler, test_output=None):
         self.directory = root / "merged-test-module"
         self.compiler = compiler
-        self.outputs = (compiler.test_output_directory, compiler.output_directory)
+        self.outputs = (test_output or compiler.test_output_directory, compiler.output_directory)
         self.changed = None
 
     def observe(self, build):
@@ -157,8 +157,11 @@ def module_vm_arguments(arguments, layout, compiler, *, directory, outputs=None)
     archives = getattr(compiler, "archives", ())
     mapping = {str(Path(k).resolve()): Path(v) / Path(k).name if Path(k) in archives else Path(v)
                for k, v in getattr(compiler, "_outputs", {}).items()}
-    mapping.update({str(Path(k).resolve()): Path(v) for k, v in (outputs or {}).items()})
-    module_paths = list(layout.module_path)
+    # Explicit outputs can override a compiler path (post-processed tests)
+    # as well as a native path. Both forms must reach the same JVM input.
+    outputs = outputs or {}
+    mapping.update({str(Path(k).resolve()): Path(v) for k, v in outputs.items()})
+    module_paths = [outputs.get(p, p) for p in layout.module_path]
     patches = {}
     kept = []
 
@@ -170,7 +173,8 @@ def module_vm_arguments(arguments, layout, compiler, *, directory, outputs=None)
             path = Path(raw)
             if not path.is_absolute():
                 path = Path(directory) / path
-            result.append(mapping.get(str(path.resolve()), path))
+            mapped = mapping.get(str(path.resolve()), path)
+            result.append(outputs.get(mapped, mapped))
         return result
 
     values = list(arguments) + list(layout.arguments)

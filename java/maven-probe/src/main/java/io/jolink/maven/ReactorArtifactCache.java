@@ -45,7 +45,8 @@ final class ReactorArtifactCache {
             add(String.valueOf(stage.getConfiguration()));
         }
         for (MavenProject p = project; p != null; p = p.getParent()) {
-            if (p.getFile() != null) add(configuration.stamps.get(p.getFile().getCanonicalPath()));
+            File pom = ConfigurationSnapshot.sourcePom(p);
+            if (pom != null) add(configuration.stamps.get(pom.getCanonicalPath()));
             p.getActiveProfiles().forEach(profile -> add(profile.getId()));
         }
         for (String source : project.getCompileSourceRoots()) tree(Paths.get(source), true);
@@ -53,8 +54,9 @@ final class ReactorArtifactCache {
         // A producer may itself use a processor absent from its ordinary classpath.
         // The prepared JAR path includes that processor's entire input revision.
         for (MavenProject processor : processors) add(ReactorArtifacts.file(processor).getCanonicalPath());
+        boolean includeTest = ReactorArtifacts.needsTestDependencies(stages);
         for (org.apache.maven.artifact.Artifact dep : project.getArtifacts()) {
-            if ("test".equals(dep.getScope()) || dep.getFile() == null) continue;
+            if ((!includeTest && "test".equals(dep.getScope())) || dep.getFile() == null) continue;
             File file = dep.getFile().getCanonicalFile();
             add(dep.getId());
             add(file.getPath());

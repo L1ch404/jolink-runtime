@@ -18,6 +18,11 @@ import org.w3c.dom.NodeList;
 /** Execute only the compiler and the selected post-test executions. The Probe already
  * ran source/resource preparation; do not replay unrelated lifecycle side effects. */
 final class NativeCompilation {
+    static boolean compilerGoal(MojoExecution execution, String goal) {
+        return goal.equals(execution.getGoal()) && "maven-compiler-plugin".equals(execution.getArtifactId())
+                && "org.apache.maven.plugins".equals(execution.getGroupId());
+    }
+
     private static NodeList modules(File directory) throws Exception {
         DocumentBuilderFactory xml = DocumentBuilderFactory.newInstance();
         xml.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -84,9 +89,8 @@ final class NativeCompilation {
             for (MojoExecution e : plans.calculateExecutionPlan(session, project,
                     Collections.<Object>singletonList(new LifecycleTask(last)), false).getMojoExecutions()) {
                 String identity = e.getGroupId() + ":" + e.getArtifactId() + ":" + e.getGoal() + "@" + e.getExecutionId();
-                boolean compiler = !postOnly && "org.apache.maven.plugins".equals(e.getGroupId()) && "maven-compiler-plugin".equals(e.getArtifactId())
-                    && ("compile".equals(e.getGoal()) || (tests && "testCompile".equals(e.getGoal())));
-                if (compiler || ("process-test-classes".equals(e.getLifecyclePhase()) && post.contains(identity))) {
+                boolean compiler = !postOnly && (compilerGoal(e, "compile") || (tests && compilerGoal(e, "testCompile")));
+                if (compiler || post.contains(identity)) {
                     plans.setupMojoExecution(session, project, e);
                     if (postOnly) PostTestExecution.redirect(e.getConfiguration(),
                             (String) project.getContextValue("jolink.original.build"), project.getBuild().getDirectory());
@@ -96,10 +100,10 @@ final class NativeCompilation {
                         refreshCompilerInputs(session, project, e, refresh.get(e.getGoal()), directory, log);
                     log.info((postOnly ? "joLink test post-processing: " : "joLink native compilation: ") + identity);
                     plugins.executeMojo(session, e);
-                    if (postOnly) post.remove(identity);
+                    post.remove(identity);
                 }
             }
-            if (postOnly && !post.isEmpty()) throw new MojoExecutionException("Missing test post-processing goals: " + post);
+            if (!post.isEmpty()) throw new MojoExecutionException("Missing test post-processing goals: " + post);
         } catch (Exception ex) {
             if (preparingArtifact) {
                 try {

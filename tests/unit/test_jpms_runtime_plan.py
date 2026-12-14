@@ -129,6 +129,20 @@ def test_nonmodule_compiler_needs_no_module_methods(tmp_path):
     assert module_runtime(SimpleNamespace(), entries).classpath == entries
 
 
+def test_test_product_replaces_native_and_compiler_paths_in_module_arguments(tmp_path):
+    compiler, entries, output, _, _ = fixture(tmp_path)
+    staged = tmp_path / "post-test/classes"
+    plan = module_runtime(compiler, entries, tests=True)
+    arguments, _ = module_vm_arguments(("--patch-module=demo.app=target/test-classes",), plan, compiler,
+                                       directory=tmp_path, outputs={output["test"]: staged})
+    patch = next(arg for arg in arguments if arg.startswith("demo.app=") and str(staged) in arg)
+    assert str(output["test"]) not in patch and patch.count(str(staged)) == 1
+    compiler.module_metadata["test"] = {"module_name": "demo.tests"}
+    named = module_runtime(compiler, entries, tests=True)
+    _, path = module_vm_arguments((), named, compiler, directory=tmp_path, outputs={output["test"]: staged})
+    assert path[0] == staged and output["test"] not in path
+
+
 def test_application_classpath_policy_is_independent_of_module_compilation(tmp_path):
     compiler, entries, *_ = fixture(tmp_path)
     plan = module_runtime(compiler, entries, enabled=False)

@@ -43,6 +43,21 @@ def test_post_only_does_not_change_application_or_require_javac(tmp_path, kind):
     assert target["skipped_compiler_checks"] == ["check"]
 
 
+@pytest.mark.parametrize(("kinds", "detached"), [
+    (["intermediate", "intermediate", "test-tree"], True),
+    (["test-compiler", "descriptors"], True),
+    (["test-tree", "intermediate"], False),
+    (["intermediate"], False),
+    (["test-tree", "native"], False),
+])
+def test_detach_only_chains_with_a_runner_visible_result(tmp_path, kinds, detached):
+    upstream, target = modules(tmp_path, "test-tree")
+    target.update(post_test_kinds=kinds, post_test_executions=[str(i) for i in range(len(kinds))])
+    attach(tmp_path, [upstream, target], tests=True)
+    assert ("maven_post" in target) == detached
+    assert ("native_compile" in target) != detached
+
+
 @pytest.mark.parametrize("reason", ["native_main_compile", "native_test_compile", "unknown", "missing"])
 def test_post_goal_does_not_override_native_constraints(tmp_path, reason):
     upstream, target = modules(tmp_path, "types")

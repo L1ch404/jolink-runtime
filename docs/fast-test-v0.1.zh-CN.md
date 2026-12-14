@@ -156,7 +156,7 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
-Maven Probe `0.1.0-fasttest90`（Maven Fast Test 模型 v38）按 Surefire/Failsafe 各自的
+Maven Probe `0.1.0-fasttest91`（Maven Fast Test 模型 v39）按 Surefire/Failsafe 各自的
 执行配置解析 `classpathDependencyExcludes` 和 `classpathDependencyScopeExclude`。
 精确的 `groupId:artifactId` 与 scope 直接交给 Maven 核心匹配，通配符、类型或版本等
 复杂模式使用测试插件自己的匹配器，离线时需要已缓存相应插件依赖。运行每组选测时，

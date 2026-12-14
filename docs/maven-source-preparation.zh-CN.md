@@ -38,6 +38,21 @@ Gradle 缓存版本不变。
 回归：[缓存边界](../tests/unit/test_preparation_resource_sets.py)、
 [真实 MCP 与显式覆盖](../tests/e2e/test_maven_preparation_cache.py)。
 
+## 2026-12-14：Maven 执行顺序和插件的依赖范围
+
+Probe 按 Maven 的执行计划收集测试编译后的步骤，包括与 `testCompile` 同在
+`test-compile` 阶段但排在它之后的任务。原生编译与 JDT 后处理使用同一份任务清单，
+执行时仍按 Maven 顺序，不能按插件名称分组或仅按阶段名过滤。
+
+- 复制到中间目录、输入/输出归档转换、再写回测试目录的链路，以及显式声明
+  `testSources` 和测试输出目录的附加编译步骤，可在私有目录消费 JDT 输出。
+  Runner 使用加工完成的测试目录，不修改 JDT 的 bin。主/测试字节码变化或附加输入
+  失效时重新加工；无改动复用。输出无法映射的链路仍使用 Maven 原生编译。
+- 上游生产插件声明需要 `test` 依赖时，按其描述符解析并计入制品缓存，不因此编译
+  上游测试或把测试依赖加入应用 classpath。请求上游测试类时，不能只复用其主 JAR；
+  其他只需主 JAR 的生产模块仍能共享缓存。Maven 扩展替换活动 POM 时，以原始模型
+  记录的源 POM 做配置快照。
+
 ## 2026-12-13：Fast Test 的测试编译后处理
 
 Maven Probe `0.1.0-fasttest77`，Maven 测试模型 v29。旧的测试模型重新导出一次。

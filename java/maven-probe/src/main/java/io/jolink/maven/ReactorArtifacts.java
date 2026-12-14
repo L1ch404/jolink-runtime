@@ -52,6 +52,12 @@ final class ReactorArtifacts {
         } finally { session.setCurrentProject(previous); }
     }
 
+    static boolean needsTestDependencies(List<MojoExecution> stages) {
+        for (MojoExecution e : stages)
+            if ("test".equals(e.getMojoDescriptor().getDependencyResolutionRequired())) return true;
+        return false;
+    }
+
     boolean transformed(MavenProject project) throws Exception {
         if (!"jar".equals(project.getArtifact().getArtifactHandler().getExtension())) return false;
         for (MojoExecution e : stages(project))

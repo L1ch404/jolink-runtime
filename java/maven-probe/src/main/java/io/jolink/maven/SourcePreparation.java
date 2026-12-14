@@ -61,10 +61,18 @@ final class SourcePreparation {
             PreparationMapping mapping = new PreparationMapping();
             List<Object> tasks = Collections.singletonList(new LifecycleTask(front != null ? "prepare-package" :
                     tests ? "process-test-classes" : "process-resources"));
+            boolean compiledTests = false;
             for (MojoExecution execution : plans.calculateExecutionPlan(session, project, tasks, false).getMojoExecutions()) {
                 String phase = execution.getLifecyclePhase();
+                if (tests && NativeCompilation.compilerGoal(execution, "testCompile")) {
+                    compiledTests = true;
+                    continue;
+                }
                 boolean resource = ResourcePreparation.handles(execution);
-                boolean afterCompile = tests && "process-test-classes".equals(phase);
+                // Maven orders goals within a phase. A later goal in test-compile
+                // can already consume bytecode produced by testCompile.
+                boolean afterCompile = tests && ("process-test-classes".equals(phase)
+                        || (compiledTests && "test-compile".equals(phase)));
                 boolean lateFrontend = front != null && (front.builds(execution) || front.copies(execution));
                 if ((!MAIN.contains(phase) && !(tests && TEST.contains(phase)) && !afterCompile && !lateFrontend) ||
                         !(resource || isDeclared(project, execution))) continue;
@@ -95,7 +103,10 @@ final class SourcePreparation {
                 if (afterCompile) {
                     post.add(identity);
                     PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
-                    postKinds.add(PostTestExecution.kind(execution, evaluator, project, postOutputs));
+                    String kind = PostTestExecution.kind(execution, evaluator, project, postOutputs);
+                    postKinds.add(kind);
+                    if ("test-compiler".equals(kind) && execution.getConfiguration().getChild("testSources") == null)
+                        postInputs.add(new File(project.getBasedir(), "src/test").getCanonicalPath());
                     collectPaths(execution.getConfiguration(), evaluator, project, postInputs, false, true);
                     continue; // Its input is compiled bytecode, not just prepared source.
                 }

@@ -33,6 +33,34 @@ final class PostTestExecution {
         Path build = new File(project.getBuild().getDirectory()).getCanonicalFile().toPath();
         Path tests = new File(project.getBuild().getTestOutputDirectory()).getCanonicalFile().toPath();
         if (!tests.startsWith(build) || tests.equals(build)) return "native";
+        Path main = new File(project.getBuild().getOutputDirectory()).getCanonicalFile().toPath();
+        boolean isolated = main.startsWith(build) && !main.startsWith(tests) && !tests.startsWith(main);
+        // Additional language compilers can run after javac in test-compile.
+        // Only stage those that explicitly consume test sources and write to
+        // this project's test output, not arbitrary plugin working directories.
+        Xpp3Dom testOutput = config.getChild("testOutputDirectory");
+        if (isolated && "test-compile".equals(execution.getLifecyclePhase()) && testOutput != null
+                && execution.getMojoDescriptor().getParameterMap().containsKey("testSources")
+                && tests.toString().equals(String.valueOf(MojoParameters.value(testOutput, evaluator))))
+            return "test-compiler";
+        // Ordered bytecode pipelines often copy from test-classes to a private
+        // intermediate directory, transform it, then copy back. Only detach
+        // such a chain if its final output is the test tree we can publish.
+        Xpp3Dom outputDirectory = config.getChild("outputDirectory");
+        if (isolated && outputDirectory != null) {
+            Object value = MojoParameters.value(outputDirectory, evaluator);
+            if (inBuild(value, build)) {
+                Path dir = new File(value.toString()).getCanonicalFile().toPath();
+                if ("org.apache.maven.plugins:maven-resources-plugin:copy-resources".equals(goal)) {
+                    if (dir.startsWith(tests)) return "test-tree";
+                    if (!dir.equals(build)) return "intermediate";
+                }
+                if (config.getChild("injar") != null && config.getChild("outjar") != null
+                        && inDirectory(config.getChild("injar"), evaluator, dir)
+                        && inDirectory(config.getChild("outjar"), evaluator, dir))
+                    return dir.startsWith(tests) ? "test-tree" : "intermediate";
+            }
+        }
         if ("org.eclipse.sisu:sisu-maven-plugin:test-index".equals(goal)) {
             outputs.add(tests.resolve("META-INF/sisu/javax.inject.Named").toString());
             return "types";
@@ -80,6 +108,12 @@ final class PostTestExecution {
             if (archive) return "archive";
         }
         return "native";
+    }
+
+    private static boolean inDirectory(Xpp3Dom parameter, PluginParameterExpressionEvaluator evaluator, Path dir)
+            throws Exception {
+        Object path = MojoParameters.value(parameter, evaluator);
+        return path != null && dir.resolve(path.toString()).normalize().startsWith(dir);
     }
 
     private static boolean inBuild(Object value, Path build) throws Exception {

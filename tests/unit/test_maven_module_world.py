@@ -2,7 +2,26 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from jolink_runtime.launch.maven_module_world import load_module_worlds
+from jolink_runtime.launch.compiler_profile import CompilerArgumentProfile
+from jolink_runtime.launch.maven_module_world import _reactor_test_profile, load_module_worlds
+
+
+def test_reactor_patch_must_match_the_producer_module_and_test_classpath(tmp_path):
+    output = tmp_path / "lib/target/test-classes"
+    upstream = dict(testSourcesRequired=True, testOutputDirectory=str(output),
+                    jpms={"test": {"patchModule": "example.lib"}})
+    consumer = dict(project={"baseDirectory": str(tmp_path / "app")}, testClasspathElements=[str(output)])
+    external = "other=../lib/target/test-classes"
+    local = "example.lib=../lib/target/test-classes"
+    profile = CompilerArgumentProfile(0, 0, (), patch_modules=(external, local))
+    def remaining():
+        return _reactor_test_profile(profile, consumer, [consumer, upstream]).patch_modules
+    assert remaining() == (external,)
+    upstream["testSourcesRequired"] = False
+    assert remaining() == profile.patch_modules
+    upstream["testSourcesRequired"] = True
+    consumer["testClasspathElements"] = []
+    assert remaining() == profile.patch_modules
 
 
 def test_native_module_world_preserves_roots_encoding_and_heap(tmp_path, monkeypatch):
