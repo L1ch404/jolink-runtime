@@ -41,6 +41,7 @@ from .jdt_modules import ModuleCompileSession
 from .maven_reactor import maven_build_root
 from .maven_module_world import compiler_environment, load_module_worlds, combine_effective_poms, skipped_preparation_steps
 from .test_execution import execution_groups, run_test_executions
+from .jpms_runtime import MergedTestModule
 from .test_output import TestOutputLog, read_test_output
 from .maven_compile_scope import probe_compiler_scope, compiler_parameters
 from .module_configuration import main_module_fields, descriptor_inputs
@@ -113,6 +114,7 @@ class _FastTestProject:
     session_root: Path
     workspace_lease: Any
     test_post: MavenTestPost | None = None
+    merged_test_module: MergedTestModule | None = None
     configuration_snapshot: dict[str, Any] = field(default_factory=dict)
     skipped_compiler_checks: tuple[str, ...] = ()
     skipped_build_steps: tuple[str, ...] = ()
@@ -459,6 +461,8 @@ class FastTestManager:
                     attempt.state = "compiling"
                     attempt.require_not_cancelled()
                     compiled = project.compiler.compile(selected_sources)
+                    if getattr(project, "merged_test_module", None):
+                        project.merged_test_module.observe(compiled)
                     if getattr(project, "test_post", None):
                         project.test_post.observe(compiled)
                     attempt.require_not_cancelled()

@@ -22,6 +22,7 @@ import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ModuleDeclaration;
+import org.eclipse.jdt.core.dom.RequiresDirective;
 
 /** Translate resolved module inputs into the Java Builder's native attributes. */
 final class JavaModuleSupport {
@@ -44,9 +45,26 @@ final class JavaModuleSupport {
         additionalRoots = lines(rootsFile);
     }
 
-    void prepare(IProject project) {
+    void prepare(IProject project) throws Exception {
         moduleMode = !modulePath.isEmpty() || patchModule != null || !reads.isEmpty() || !exports.isEmpty() || !additionalRoots.isEmpty()
                 || Files.isRegularFile(project.getLocation().toFile().toPath().resolve("src/module-info.java"));
+        if (patchModule != null || modulePath.stream().noneMatch(e -> e.startsWith("project:"))) return;
+        ModuleDeclaration descriptor = sourceModule(project);
+        if (descriptor == null) return;
+        String name = descriptor.getName().getFullyQualifiedName();
+        // JDT's incremental NameEnvironment registers the prerequisite first.
+        // When a test descriptor has the same name, keep its own requires edges
+        // on this project's classpath without changing the main project.
+        for (String entry : modulePath) {
+            if (!entry.startsWith("project:") || !name.equals(moduleName(entry, project))) continue;
+            Set<String> edges = new LinkedHashSet<>(reads);
+            for (Object directive : descriptor.moduleStatements()) {
+                if (directive instanceof RequiresDirective requires)
+                    edges.add(name + "=" + requires.getName().getFullyQualifiedName());
+            }
+            reads = List.copyOf(edges);
+            break;
+        }
     }
 
     IClasspathAttribute[] attributes(String entry, IProject project, IClasspathAttribute... existing) throws Exception {
@@ -99,6 +117,11 @@ final class JavaModuleSupport {
     }
 
     static String sourceModuleName(IProject project) throws Exception {
+        ModuleDeclaration module = sourceModule(project);
+        return module == null ? null : module.getName().getFullyQualifiedName();
+    }
+
+    private static ModuleDeclaration sourceModule(IProject project) throws Exception {
         Path descriptor = project.getLocation().toFile().toPath().resolve("src/module-info.java");
         if (!Files.isRegularFile(descriptor)) return null;
         Charset encoding = Charset.forName(project.getFolder("src").getDefaultCharset(true));
@@ -109,8 +132,7 @@ final class JavaModuleSupport {
         JavaCore.setComplianceOptions(JavaCore.VERSION_9, options);
         parser.setCompilerOptions(options);
         parser.setSource(Files.readString(descriptor, encoding).toCharArray());
-        ModuleDeclaration module = ((CompilationUnit) parser.createAST(null)).getModule();
-        return module == null ? null : module.getName().getFullyQualifiedName();
+        return ((CompilationUnit) parser.createAST(null)).getModule();
     }
 
     private static List<String> lines(String file) throws Exception {

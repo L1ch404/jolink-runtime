@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +37,48 @@ class ModuleRuntime:
     classpath: tuple[Path, ...]
     module_path: tuple[Path, ...] = ()
     arguments: tuple[str, ...] = ()
+    merge_test_output: bool = False
+
+
+class MergedTestModule:
+    """One exploded module with the test descriptor and test-first class lookup."""
+
+    def __init__(self, root, compiler):
+        self.directory = root / "merged-test-module"
+        self.compiler = compiler
+        self.outputs = (compiler.test_output_directory, compiler.output_directory)
+        self.changed = None
+
+    def observe(self, build):
+        if not build.compile_ok or build.actual_build_kind != "INCREMENTAL":
+            self.changed = None
+        elif self.changed is not None:
+            for key in (*build.changed_classes, *build.deleted_classes,
+                        *build.changed_resources, *build.deleted_resources):
+                relative, path = self.compiler.class_file(key)
+                if any(path.is_relative_to(root) for root in self.outputs):
+                    self.changed.add(relative)
+
+    def materialize(self, module_path):
+        # The JVM validates packages before --patch-module is applied. Keep
+        # compiler outputs intact, including both original module-info files.
+        if self.changed is None:
+            if self.directory.exists():
+                shutil.rmtree(self.directory)
+            files = {p.relative_to(root) for root in self.outputs for p in root.rglob("*") if p.is_file()}
+        else:
+            files = self.changed
+        for relative in files:
+            dest = self.directory / relative
+            dest.unlink(missing_ok=True)
+            for root in self.outputs:
+                source = root / relative
+                if source.is_file():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, dest)
+                    break
+        self.changed = set()
+        return tuple(dict.fromkeys(self.directory if p in self.outputs else p for p in module_path))
 
 
 def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=True, test_access=True,
@@ -49,11 +92,21 @@ def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=Tr
     scopes = compiler.module_runtime_scopes()
     target = next((key for key, value in scopes.items()
                    if value["output"] == compiler.output_directory), None)
-    name = runtime_name or metadata.get(target, {}).get("module_name")
+    test_target = None
+    if tests and test_access:
+        test_target = next((key for key, scope in scopes.items()
+                            if scope["scope"] == "test" and scope["output"] == compiler.test_output_directory), None)
+    test_name = metadata.get(test_target, {}).get("module_name")
+    main_name = runtime_name or metadata.get(target, {}).get("module_name")
+    name = main_name or test_name
     if not name:
         return ModuleRuntime(None, entries)
     modular_entries = ({Path(p) for scope in scopes.values() for p in scope["module_path"]}
                        if runtime_module_path is None else set(map(Path, runtime_module_path)))
+    if test_name and runtime_module_path is None:
+        # A named test suite also resolves runtime-only dependencies (e.g.
+        # test engines), not just the modules required at compile time.
+        modular_entries.update(p for p in entries if p.suffix.lower() == ".jar")
     patches = {}
     excluded = set()
     for key, scope in scopes.items():
@@ -72,7 +125,11 @@ def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=Tr
             if patched:
                 paths.insert(0, scope["output"])
             if paths:
-                patches.setdefault(owner, []).extend(paths)
+                # Mirror test-classes before classes when resources overlap.
+                if key == test_target:
+                    patches.setdefault(owner, [])[:0] = paths
+                else:
+                    patches.setdefault(owner, []).extend(paths)
                 excluded.update(paths)
     module_path = tuple(p for p in entries if p in modular_entries and p not in excluded)
     cp = tuple(p for p in entries if p not in modular_entries and p not in excluded)
@@ -80,7 +137,7 @@ def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=Tr
     for owner, paths in patches.items():
         arguments.extend(("--patch-module", owner + "=" + os.pathsep.join(str(p) for p in dict.fromkeys(paths))))
     if tests and test_access:
-        arguments.extend(("--add-modules", name))
+        arguments.extend(("--add-modules", "ALL-MODULE-PATH" if test_name else name))
         for key, scope in scopes.items():
             owner = metadata.get(key, {}).get("patched_module_name")
             if not owner:
@@ -92,7 +149,7 @@ def module_runtime(compiler, classpath, *, resources=(), tests=False, enabled=Tr
                          for p in compiler._source_map.values() if p.is_relative_to(source_root)})
             for package in sorted(packages - {"."}):
                 arguments.extend(("--add-opens", owner + "/" + package + "=ALL-UNNAMED"))
-    return ModuleRuntime(name, cp, module_path, tuple(arguments))
+    return ModuleRuntime(name, cp, module_path, tuple(arguments), bool(test_name and test_name == main_name))
 
 
 def module_vm_arguments(arguments, layout, compiler, *, directory, outputs=None):

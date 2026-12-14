@@ -104,7 +104,7 @@
 - **构建输入（U10/U12/U13）**：远端脚本、内存脚本、插件隐式 I/O、条件文件首次出现、构建中并发编辑不属于完整快照保证。Java 热扫描依赖 mtime/大小，刻意同时保持两者可能漏检。共享 JAR 尚无历史清理策略；缓存 JAR 丢失恢复后，JDT 可能因 classpath 变化重编目标模块。
 - **Gradle（U14）**：常见混编、已声明额外输出、常规 included build 已有实现；仍需覆盖复杂自定义任务/变体、Android、混编 JPMS、未声明副作用及 Test 任务额外的发布/fixture 依赖。见 [Gradle 多模块](gradle-modules.zh-CN.md)。
 - **测试运行**：自定义 Provider / ClassLoader、复杂 suite XML、迟绑定参数和 CLI 属性的完整传递、并行/重试/多 fork、完整 CI 矩阵和外部服务编排。已有开发调度提示，不承诺复刻原生执行顺序。
-- **JPMS / APT（U16/U18）**：独立测试模块、复杂自动模块与服务加载、多重或外部 patch、模块版本元数据、`processor-module-path`、归档隐式 Java 编译及任意文件管理器行为仍有限制。不能用已验证的 SOURCE_PATH 资源读取代替这些验证。
+- **JPMS / APT（U16/U18）**：已覆盖测试有独立描述符的两种布局：[真实 MCP 用例](../tests/e2e/test_jpms_test_modules.py)检查模块身份、同名资源优先级、增量编辑、重开和应用隔离。JDK 17 下 Jackson Core `63005e3d`（异名）和 Jackson XML `b9826c87`（同名）的原选测分别为 1/1、2/2；应用验证使用隔离副本中的临时 HTTP 入口。复杂自动模块与服务加载、多重或外部 patch、模块版本元数据、`processor-module-path`、归档隐式 Java 编译及任意文件管理器行为仍有限制。
 - **分发与平台**：补新版 Windows/Linux、不同 JDK 与 Maven/Gradle/处理器组合的真实运行，关注历史 ACL、国内镜像 403 和低带宽。Worker 使用的 Java 版本不是目标应用或测试 JVM 的版本。
 - **后续能力**：跨 MCP 常驻 Worker、Test Runner 保活、受控 Spring DevTools 重启尚未实现；与现有磁盘恢复、HotSwap 分开评估。
 

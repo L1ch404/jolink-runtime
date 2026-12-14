@@ -1,7 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from jolink_runtime.launch.jpms_runtime import module_runtime, module_vm_arguments
+from jolink_runtime.launch.jpms_runtime import MergedTestModule, module_runtime, module_vm_arguments
 
 
 def fixture(tmp_path):
@@ -12,7 +12,7 @@ def fixture(tmp_path):
     scopes = {name: {"output": output, "module_path": (outputs["lib"],),
                      "resources": (resources[name],), "scope": "test" if name == "test" else "main"}
               for name, output in outputs.items()}
-    compiler = SimpleNamespace(output_directory=outputs["main"],
+    compiler = SimpleNamespace(output_directory=outputs["main"], test_output_directory=outputs["test"],
         module_metadata={"main": {"module_name": "demo.app"}, "lib": {"module_name": "demo.lib"},
                          "test": {"module_name": None, "patched_module_name": "demo.app"}},
         module_runtime_scopes=lambda: scopes,
@@ -40,6 +40,64 @@ def test_native_classpath_test_policy_is_not_forced_to_named(tmp_path):
     plan = module_runtime(compiler, entries, tests=True, enabled=False)
     assert plan.name is None and plan.classpath == entries
     assert not plan.module_path and not plan.arguments
+
+
+def test_named_test_roots_do_not_change_application_or_explicit_classpath(tmp_path):
+    compiler, entries, outputs, resources, junit = fixture(tmp_path)
+    compiler.module_metadata["test"] = {"module_name": "demo.tests"}
+    separate = module_runtime(compiler, entries, tests=True)
+    assert separate.module_path == (outputs["test"], outputs["main"], outputs["lib"], junit)
+    assert "ALL-MODULE-PATH" in separate.arguments
+    assert not separate.merge_test_output
+    compiler.module_metadata["test"] = {"module_name": "demo.app"}
+    same = module_runtime(compiler, entries, tests=True)
+    assert same.merge_test_output
+    patch = next(arg for arg in same.arguments if arg.startswith("demo.app="))
+    assert patch.index(str(resources["test"])) < patch.index(str(resources["main"]))
+    plain = module_runtime(compiler, entries, tests=True, enabled=False)
+    assert plain.classpath == entries and not plain.merge_test_output
+    app = module_runtime(compiler, (outputs["main"], resources["main"], junit))
+    assert app.module_path == (outputs["main"],) and app.classpath == (junit,)
+    assert not app.merge_test_output and "ALL-MODULE-PATH" not in app.arguments
+    assert str(resources["test"]) not in " ".join(app.arguments)
+
+
+def test_merged_module_refreshes_only_dirty_paths_and_recovers_from_failure(tmp_path):
+    compiler, _, outputs, _, junit = fixture(tmp_path)
+    main, test = outputs["main"], outputs["test"]
+    compiler.class_file = lambda key: (key[1], outputs[key[0]] / key[1])
+    for root in (main, test):
+        root.mkdir(parents=True)
+        (root / "module-info.class").write_bytes(root.parent.name.encode())
+        (root / "shared.txt").write_text(root.parent.name)
+    (main / "A.class").write_bytes(b"v1")
+    (test / "Removed.class").write_bytes(b"test")
+    view = MergedTestModule(tmp_path, compiler)
+    paths = (test, main, junit)
+    merged = view.directory
+    assert view.materialize(paths) == (merged, junit)
+    assert (merged / "shared.txt").read_text() == "test"
+    assert (merged / "module-info.class").read_bytes() == b"test"
+    (main / "A.class").write_bytes(b"v2")
+    (test / "shared.txt").unlink()
+    (test / "Removed.class").unlink()
+    view.materialize(paths)
+    assert (merged / "A.class").read_bytes() == b"v1"  # no scan without a build
+    result = SimpleNamespace(compile_ok=True, actual_build_kind="INCREMENTAL",
+                             changed_classes=(("main", "A.class"), ("lib", "A.class")),
+                             deleted_classes=(("test", "Removed.class"),),
+                             changed_resources=(), deleted_resources=(("test", "shared.txt"),))
+    view.observe(result)
+    view.materialize(paths)
+    assert (merged / "A.class").read_bytes() == b"v2"
+    assert (merged / "shared.txt").read_text() == "main"
+    assert not (merged / "Removed.class").exists()
+    assert (main / "module-info.class").read_bytes() == b"main"
+    result.compile_ok = False
+    view.observe(result)
+    (main / "A.class").unlink()
+    view.materialize(paths)
+    assert not (merged / "A.class").exists()
 
 
 def test_explicit_test_module_arguments_do_not_gain_automatic_access(tmp_path):

@@ -204,16 +204,16 @@
     "symbolic_name": "net.jolink.runtime.jdt.worker",
     "version": "0.1.0",
     "origin_url": "workspace://java/jdt-worker",
-    "sha256": "c0b9685c14c27770affffb2cc2f9f1b511abe43ba57d587fd861b9825283aa46",
+    "sha256": "68a05109c95049d8df86626545a3b316e86e332d7cf1b72305b0a3e8125d28ac",
     "license_identity": "MIT AND EPL-2.0",
-    "compressed_bytes": 110966,
-    "installed_bytes": 110966,
+    "compressed_bytes": 111316,
+    "installed_bytes": 111316,
     "bundle_start_level": 4,
     "activation_policy": "lazy",
     "filename": "net.jolink.runtime.jdt.worker_0.1.0.jar"
   },
   "worker_build": {
-    "source_fingerprint": "0b2b810cd5bd0e5db6dc32a47756223635e9048af2f2af0f36e4e194598c6555",
+    "source_fingerprint": "a178997bd1356ae6a33c69e26cc9372b7d4178e0389a61c50c41e216eb094cf5",
     "java_home_identity": {
       "java_binary_sha256": "0045ae168ee132bbf469a26fb17dac6d1dee431c9b7826474f3b6ee574a997c9",
       "javac_binary_sha256": "7be7937fc6bae0ca89f0866f9ce94fc40a935dfb87806d3c701eca3402cfb90a"

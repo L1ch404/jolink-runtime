@@ -14,7 +14,7 @@ from .fast_test import FastTestError
 from .source_selection import ant_pattern
 from .test_output import TestOutputLog
 from .toolchain import java_executable_path
-from .jpms_runtime import compiler_vm_arguments, module_runtime, module_vm_arguments
+from .jpms_runtime import MergedTestModule, compiler_vm_arguments, module_runtime, module_vm_arguments
 
 # Maven owns batch scheduling/reporting; explicit development runs use one disposable Runner.
 _SCHEDULING = {
@@ -374,10 +374,11 @@ def run_test_executions(runner, project, attempt, directory):
             mapped = getattr(project.compiler, "runtime_classpath", None)
             removed = set(mapped(paths) if mapped else paths)
             dependencies = tuple(p for p in dependencies if p not in removed)
-        classpath = (project.compiler.test_output_directory, project.compiler.output_directory,
-                     *dependencies, *extra)
+        classpath = (project.compiler.test_output_directory, project.compiler.output_directory, *dependencies)
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
         arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
+        agent = _mockito_agent((*classpath, *extra), arguments, options.get("environment", project.runner_environment),
+                               options.get("working_directory", project.test_working_directory))
         automatic = (execution or {}).get("useModulePath", getattr(project, "test_use_module_path", False))
         explicit = any(arg.partition("=")[0] in {"--module-path", "-p", "--patch-module"} for arg in arguments)
         modular = module_runtime(project.compiler, classpath, tests=True,
@@ -385,12 +386,15 @@ def run_test_executions(runner, project, attempt, directory):
         if modular.name or explicit:
             arguments, module_path = module_vm_arguments(arguments, modular, project.compiler,
                 directory=options.get("working_directory", project.test_working_directory))
+            if modular.merge_test_output:
+                if project.merged_test_module is None:
+                    project.merged_test_module = MergedTestModule(project.session_root, project.compiler)
+                module_path = project.merged_test_module.materialize(module_path)
             if module_path:
                 arguments = (*arguments, "--module-path", os.pathsep.join(map(str, module_path)))
             options["module_path"] = module_path
-            classpath = tuple(path for path in modular.classpath if path not in module_path)
-        agent = _mockito_agent(classpath, arguments, options.get("environment", project.runner_environment),
-                               options.get("working_directory", project.test_working_directory))
+        # Provider and additional classpath entries belong to the runner.
+        classpath = tuple(path for path in (*modular.classpath, *extra) if path not in options.get("module_path", ()))
         options["jvm_arguments"] = (*arguments, f"-javaagent:{agent}") if agent else arguments
         result = runner.run(
             **{
