@@ -1,0 +1,523 @@
+[
+  {
+    "repo": "zalando/problem",
+    "commit": "16bd7a4b584777d52b58e89c86ad4c07d7c041c7",
+    "build": "maven",
+    "jdk": 17,
+    "module": "problem",
+    "test": "org.zalando.problem.GenericProblemsTest",
+    "edit": "problem/src/main/java/org/zalando/problem/GenericProblems.java:9"
+  },
+  {
+    "repo": "kawhii/sso",
+    "commit": "3f163a3c1a8afcd1045642d195551105330faa97",
+    "build": "maven",
+    "jdk": 8,
+    "module": "sso-server",
+    "test": "com.carl.auth.sso.server.PasswordSaltTest",
+    "edit": "sso-server/src/test/java/com/carl/auth/sso/server/PasswordSaltTest.java:25"
+  },
+  {
+    "repo": "mojohaus/flatten-maven-plugin",
+    "commit": "6568bd568a955553f993e4f1678fd5f6561d46b5",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.codehaus.mojo.flatten.FlattenModeTest",
+    "edit": "src/main/java/org/codehaus/mojo/flatten/FlattenMode.java:94"
+  },
+  {
+    "repo": "MitchTalmadge/ASCII-Data",
+    "commit": "8d92bf165a1b833c5ebfa816f3d1fb05fc20f110",
+    "build": "maven",
+    "jdk": 8,
+    "test": "com.mitchtalmadge.asciidata.graph.util.SeriesUtilsTest",
+    "edit": "src/main/java/com/mitchtalmadge/asciidata/graph/util/SeriesUtils.java:14"
+  },
+  {
+    "repo": "apache/maven-assembly-plugin",
+    "commit": "35f3bf0d06dbf9d7db2f46297fb28792f236190c",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.maven.plugins.assembly.archive.phase.AssemblyArchiverPhaseComparatorTest",
+    "edit": "src/main/java/org/apache/maven/plugins/assembly/archive/phase/AssemblyArchiverPhaseComparator.java:28"
+  },
+  {
+    "repo": "sonatype/scan-gradle-plugin",
+    "commit": "826527fca0a689c09fad7eb915fdec917cea1568",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "org.sonatype.gradle.plugins.scan.nexus.iq.client.scan.ScanResultTest",
+    "edit": "src/main/java/org/sonatype/gradle/plugins/scan/nexus/iq/client/scan/ScanResult.java:43"
+  },
+  {
+    "repo": "jkazama/sample-boot-jpa",
+    "commit": "8f663e8a05d781656fff1c01a13ed76392da7b6f",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "sample.context.ResourceBundleHandlerTest",
+    "edit": "src/main/java/sample/context/support/ResourceBundleHandler.java:33"
+  },
+  {
+    "repo": "huseynovvusal/spring-blog-api",
+    "commit": "840d997872d5eeb9e60f1904fac6f11da8032822",
+    "build": "gradle",
+    "jdk": 24,
+    "test": "com.huseynovvusal.springblogapi.mapper.BlogMapperTest",
+    "edit": "src/main/java/com/huseynovvusal/springblogapi/mapper/BlogMapper.java:21"
+  },
+  {
+    "repo": "seehiong/micronaut-llama3",
+    "commit": "dc05e27c0ad680597fdbf4283e24bede62c0edb6",
+    "build": "gradle",
+    "jdk": 23,
+    "test": "example.micronaut.Llama3Test",
+    "edit": "src/main/java/example/micronaut/model/Llama.java:5"
+  },
+  {
+    "repo": "SpongePowered/VanillaGradle",
+    "commit": "a0e494227b9dbaa83f1c0accf8bf319da1876539",
+    "build": "gradle",
+    "jdk": 25,
+    "test": "org.spongepowered.gradle.vanilla.model.rule.OperatingSystemRuleTest",
+    "edit": "src/main/java/org/spongepowered/gradle/vanilla/internal/model/rule/OperatingSystemRule.java:54"
+  },
+  {
+    "repo": "OWASP/www-project-csrfguard",
+    "commit": "d31cd34878fe58a9b2c272ba35d4324576937bda",
+    "build": "maven",
+    "jdk": 17,
+    "module": "csrfguard",
+    "test": "org.owasp.csrfguard.token.transferobject.TokenTOTest",
+    "edit": "csrfguard/src/main/java/org/owasp/csrfguard/token/transferobject/TokenTO.java:56"
+  },
+  {
+    "repo": "mthmulders/mcs",
+    "commit": "b879cca393bc859e0e1396c28d6c6969a2c486a7",
+    "build": "maven",
+    "jdk": 25,
+    "test": "it.mulders.mcs.cli.ClasspathVersionProviderTest",
+    "edit": "src/main/java/it/mulders/mcs/cli/ClasspathVersionProvider.java:12"
+  },
+  {
+    "repo": "apache/maven-archetype",
+    "commit": "473725b0be8ee293017e874568d25009e5af2134",
+    "build": "maven",
+    "jdk": 17,
+    "module": "archetype-common",
+    "test": "org.apache.maven.archetype.common.util.TestXMLOutputter",
+    "edit": "archetype-common/src/main/java/org/apache/maven/archetype/common/util/XMLOutputter.java:204"
+  },
+  {
+    "repo": "apache/maven-jar-plugin",
+    "commit": "e21cb5fb03ecb9046d61e4e277cc9733b46deebd",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.maven.plugins.jar.ToolchainsJdkVersionTest",
+    "edit": "src/main/java/org/apache/maven/plugins/jar/ToolchainsJdkSpecification.java:52"
+  },
+  {
+    "repo": "reficio/p2-maven-plugin",
+    "commit": "d50955afadd8c6a00b2b850872ff73d8cfeafdde",
+    "build": "maven",
+    "jdk": 21,
+    "test": "org.reficio.p2.bundler.P2ArtifactMapTest",
+    "edit": "src/main/java/org/reficio/p2/bundler/P2ArtifactMap.java:28"
+  },
+  {
+    "repo": "elide-dev/gradle",
+    "commit": "0a9a716095af13ff8bcdf492c66d6b356fa3a7d0",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "elide-gradle-plugin",
+    "test": "dev.elide.gradle.ElidePlatformTest",
+    "edit": "elide-gradle-plugin/src/main/java/dev/elide/gradle/ElidePlatform.java:7"
+  },
+  {
+    "repo": "danijelaskov/microjava-compiler",
+    "commit": "38f2591f0b9aab4cc15f4758d175752c0ccdd8bf",
+    "build": "gradle",
+    "jdk": 25,
+    "test": "dev.askov.mjcompiler.ParserTest",
+    "edit": "src/main/java/dev/askov/mjcompiler/Compiler.java:44"
+  },
+  {
+    "repo": "romankh3/image-comparison",
+    "commit": "779aee6fc2b03ab069d4071a6551ca08202c7ab4",
+    "build": "gradle",
+    "jdk": 11,
+    "test": "com.github.romankh3.image.comparison.model.ExcludedAreasUnitTest",
+    "edit": "src/main/java/com/github/romankh3/image/comparison/model/ExcludedAreas.java:41"
+  },
+  {
+    "repo": "huangsam/photohaul",
+    "commit": "d43c93f53eed7f94d95f761043252d9e1fb43fe7",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "io.huangsam.photohaul.traversal.TestPathWalker",
+    "edit": "src/main/java/io/huangsam/photohaul/traversal/PathWalker.java:26"
+  },
+  {
+    "repo": "mfvanek/pg-index-health",
+    "commit": "c38796db6233c8958988ab12d542a1fd76bacb18",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "pg-index-health-core",
+    "test": "io.github.mfvanek.pg.core.checks.extractors.ColumnExtractorTest",
+    "edit": "pg-index-health-core/src/main/java/io/github/mfvanek/pg/core/checks/extractors/ColumnExtractor.java:41"
+  },
+  {
+    "repo": "ZHENFENG13/perfect-ssm",
+    "commit": "c0e5a729e8a6c08df6ff7f377aa0cc3c2917d6db",
+    "build": "maven",
+    "jdk": 8,
+    "test": "test.simpleTest",
+    "edit": "src/main/java/com/ssm/promotion/core/util/MD5Util.java:12",
+    "flags": [
+      "-Dmaven.test.skip=false",
+      "-DskipTests=false"
+    ]
+  },
+  {
+    "repo": "ZHENFENG13/ssm-demo",
+    "commit": "79ec97288d3740626ce62213a1d196133df1506c",
+    "build": "maven",
+    "jdk": 8,
+    "root": "ssm-maven",
+    "test": "test.simpleTest",
+    "edit": "ssm-maven/src/main/java/com/ssm/maven/core/util/MD5Util.java:12",
+    "flags": [
+      "-Dmaven.test.skip=false",
+      "-DskipTests=false"
+    ]
+  },
+  {
+    "repo": "Humsen/highdsa",
+    "commit": "ec97827d95fcd118535050a5e96efb6735d11499",
+    "build": "maven",
+    "jdk": 8,
+    "module": "highdsa-common-parent/highdsa-common-utility",
+    "test": "pers.husen.highdsa.common.utility.encrypt.EncryptTest",
+    "edit": "highdsa-common-parent/highdsa-common-utility/src/main/java/pers/husen/highdsa/common/encrypt/AesEncrypt.java:42"
+  },
+  {
+    "repo": "apache/maven-surefire",
+    "commit": "f5560edb4e3be1e4997cf4c12d0041f49ec32471",
+    "build": "maven",
+    "jdk": 17,
+    "module": "surefire-providers/common-java5",
+    "test": "org.apache.maven.surefire.report.ClassMethodIndexerTest",
+    "edit": "surefire-providers/common-java5/src/main/java/org/apache/maven/surefire/report/ClassMethodIndexer.java:39",
+    "phase": "package"
+  },
+  {
+    "repo": "Cosium/git-code-format-maven-plugin",
+    "commit": "b812bfa58f4eeb4dd849056720008b9f5dd32358",
+    "build": "maven",
+    "jdk": 21,
+    "module": "core",
+    "test": "com.cosium.code.format.maven.MavenExecutablesTest",
+    "edit": "core/src/main/java/com/cosium/code/format/maven/MavenExecutables.java:43"
+  },
+  {
+    "repo": "antkaynak/Keyist-Ecommerce",
+    "commit": "f917539a4559f302a23c3100e19478692a6857bc",
+    "build": "maven",
+    "jdk": 11,
+    "root": "resource_server",
+    "test": "com.commerce.backend.api.ProductControllerTest",
+    "edit": "resource_server/src/main/java/com/commerce/backend/api/ProductController.java:59"
+  },
+  {
+    "repo": "mojohaus/versions",
+    "commit": "e6220a78eb8bb3ccb847065a3685b9d02de1a320",
+    "build": "maven",
+    "jdk": 17,
+    "module": "versions-common",
+    "test": "org.codehaus.mojo.versions.utils.SegmentUtilsTest",
+    "edit": "versions-common/src/main/java/org/codehaus/mojo/versions/api/Segment.java:52"
+  },
+  {
+    "repo": "apache/maven-compiler-plugin",
+    "commit": "07c34c77b0df2ab3a750b46f93ca9c7ae3602500",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.maven.plugin.compiler.DependencyStateTest",
+    "edit": "src/main/java/org/apache/maven/plugin/compiler/DependencyState.java:139"
+  },
+  {
+    "repo": "revelc/formatter-maven-plugin",
+    "commit": "67f210a09ae4e258700ba362a8dba4ef166cc662",
+    "build": "maven",
+    "jdk": 17,
+    "test": "net.revelc.code.formatter.model.ConfigReaderTest",
+    "edit": "src/main/java/net/revelc/code/formatter/model/ConfigReader.java:45"
+  },
+  {
+    "repo": "git-commit-id/git-commit-id-maven-plugin",
+    "commit": "bf0d37e0a21288db15d3d35a19dfc693224f5c01",
+    "build": "maven",
+    "jdk": 17,
+    "test": "pl.project13.maven.git.PropertiesReplacerTest",
+    "edit": "src/main/java/pl/project13/maven/git/PropertiesReplacer.java:133"
+  },
+  {
+    "repo": "CycloneDX/cyclonedx-gradle-plugin",
+    "commit": "83c4d1db7727e5dd0867b1571a4f92b510ce8e03",
+    "build": "gradle",
+    "jdk": 25,
+    "test": "org.cyclonedx.gradle.model.SchemaVersionMapperTest",
+    "edit": "src/main/java/org/cyclonedx/gradle/model/SchemaVersionMapper.java:45",
+    "task": "testJava25"
+  },
+  {
+    "repo": "CodelyTV/java-ddd-example",
+    "commit": "3a58e3294da6230472e2c6337417a9e6f796d46b",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "src/mooc",
+    "test": "tv.codely.mooc.courses.application.create.CreateCourseCommandHandlerShould",
+    "edit": "src/mooc/main/tv/codely/mooc/courses/application/create/CreateCourseCommandHandler.java:18",
+    "native_task": ":mooc:test"
+  },
+  {
+    "repo": "freefair/gradle-plugins",
+    "commit": "bbefeb55be8b90704844f9ae6ecf65fb24e74b0f",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "compress-plugin",
+    "test": "io.freefair.gradle.plugins.compress.CpioPluginTest",
+    "edit": "compress-plugin/src/main/java/io/freefair/gradle/plugins/compress/CpioPlugin.java:12"
+  },
+  {
+    "repo": "ww23/BlindWatermark",
+    "commit": "f9958238e5e451eb6262ac7132b250028aff0ab1",
+    "build": "gradle",
+    "jdk": 11,
+    "test": "dev.ww23.image.BlindWatermarkTest",
+    "edit": "src/main/java/dev/ww23/image/BlindWatermark.java:40"
+  },
+  {
+    "repo": "micyo202/lion",
+    "commit": "3e19958b813f5439d98e8ba7cd5642c7b3fda82b",
+    "build": "gradle",
+    "jdk": 8,
+    "module": "lion-demo/lion-demo-consumer",
+    "test": "com.lion.demo.consumer.alg.AlgTests",
+    "edit": "lion-demo/lion-demo-consumer/src/main/java/com/lion/demo/consumer/ConsumerDemoApplication.java:42"
+  },
+  {
+    "repo": "sofn/ArchForge",
+    "commit": "f9b21a0d4924cb8dc34b78c7fbc36634961afab2",
+    "build": "gradle",
+    "jdk": 25,
+    "module": "archforge-common/archforge-common-base",
+    "test": "com.lesofn.archforge.common.utils.URLUtilsTest",
+    "edit": "archforge-common/archforge-common-base/src/main/java/com/lesofn/archforge/common/utils/URLUtils.java:20"
+  },
+  {
+    "repo": "jjohannes/idiomatic-gradle",
+    "commit": "d761dfda6db1fa86e149d8a823692748c1798d74",
+    "build": "gradle",
+    "jdk": 21,
+    "root": "engine",
+    "module": "javarca-model",
+    "test": "com.example.idiomatic.gradle.javarca.model.test.ActorTest",
+    "edit": "engine/javarca-model/src/test/java/com/example/idiomatic/gradle/javarca/model/test/ActorTest.java:18"
+  },
+  {
+    "repo": "StubbornJava/StubbornJava",
+    "commit": "7f5af272fac514582e77089759e0ac01405c1d42",
+    "build": "gradle",
+    "jdk": 15,
+    "module": "stubbornjava-common",
+    "test": "com.stubbornjava.common.JsonTest",
+    "edit": "stubbornjava-common/src/main/java/com/stubbornjava/common/Json.java:49"
+  },
+  {
+    "repo": "graalvm/native-build-tools",
+    "commit": "d332c36b0fd21228afd879155d1d68e61b23efae",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "common/utils",
+    "test": "org.graalvm.buildtools.utils.ClassPathEntryAnalyzerTest",
+    "edit": "common/utils/src/main/java/org/graalvm/buildtools/model/resources/ClassPathEntryAnalyzer.java:53",
+    "native_task": ":utils:test"
+  },
+  {
+    "repo": "michel-kraemer/gradle-download-task",
+    "commit": "3ebf29f8affab5842532a54e948461da3d9496b9",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "de.undercouch.gradle.tasks.download.TempAndMoveTest",
+    "edit": "src/main/java/de/undercouch/gradle/tasks/download/Download.java:78"
+  },
+  {
+    "repo": "jenkinsci/java-client-api",
+    "commit": "ddf6a850beacf79480280c0c3c067bf73d84bca5",
+    "build": "maven",
+    "jdk": 8,
+    "module": "jenkins-client",
+    "test": "com.offbytwo.jenkins.client.util.EncodingUtilsTest",
+    "edit": "jenkins-client/src/main/java/com/offbytwo/jenkins/client/util/EncodingUtils.java:24"
+  },
+  {
+    "repo": "cowtowncoder/java-uuid-generator",
+    "commit": "12d0258f20b951299be94d589b4935bd791757db",
+    "build": "maven",
+    "jdk": 21,
+    "test": "com.fasterxml.uuid.UUIDComparatorTest",
+    "edit": "src/main/java/com/fasterxml/uuid/UUIDComparator.java:58"
+  },
+  {
+    "repo": "uber/uReplicator",
+    "commit": "693dd091133684badc8d1f31add82a057ac46574",
+    "build": "maven",
+    "jdk": 8,
+    "module": "uReplicator-Common",
+    "test": "com.uber.stream.ureplicator.common.KafkaClusterObserverTest",
+    "edit": "uReplicator-Common/src/main/java/com/uber/stream/ureplicator/common/KafkaClusterObserver.java:99"
+  },
+  {
+    "repo": "logamee/lin-cms-spring-boot",
+    "commit": "3fc25bd8c10c73db2e7230809b322127eac554e3",
+    "build": "maven",
+    "jdk": 8,
+    "test": "Jackson2Test",
+    "edit": "src/main/java/io/github/talelin/latticy/controller/cms/AdminController.java:46"
+  },
+  {
+    "repo": "abel533/Mybatis-Spring",
+    "commit": "8accac2019ce3e4b1ddc227948db1437bcc39264",
+    "build": "maven",
+    "jdk": 8,
+    "test": "com.isea533.mybatis.test.PageMapperTest",
+    "edit": "src/main/java/com/isea533/mybatis/model/Country.java:30"
+  },
+  {
+    "repo": "someok/gradle-multi-project-example",
+    "commit": "3982a0d1a60732c5bc193b2b5f07e98060dfe765",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "modules/shared/utils",
+    "test": "com.example.shared.utils.HelloUtilsTest",
+    "edit": "modules/shared/utils/src/main/java/com/example/shared/utils/HelloUtils.java:11"
+  },
+  {
+    "repo": "laech/java-stacksrc",
+    "commit": "78f5d41a2faa0852770a977f1d8e018b397d9cbb",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "core",
+    "test": "nz.lae.stacksrc.CauseTest",
+    "edit": "core/src/main/java/nz/lae/stacksrc/StackTraceDecorator.java:29"
+  },
+  {
+    "repo": "intisy/docker-java",
+    "commit": "b107e6b702eb1bd303b2f4129126f25c88dc6959",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "io.github.intisy.docker.unit.DigestsTest",
+    "edit": "src/main/java/io/github/intisy/docker/registry/Digests.java:15"
+  },
+  {
+    "repo": "intisy/github-gradle",
+    "commit": "2fe2fd26835d7cf6ea6cc320fe5ecfd88684f8f9",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "io.github.intisy.gradle.github.api.config.TestGitHubConfigBuilder",
+    "edit": "src/main/java/io/github/intisy/gradle/github/api/config/GitHubConfig.java:35"
+  },
+  {
+    "repo": "spacecodee/springboot-security-open-template",
+    "commit": "70ce3df7d2452583d83ed4023a2779ff51c40644",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "com.spacecodee.springbootsecurityopentemplate.SpringbootSecurityOpenTemplateApplicationTests",
+    "edit": "src/main/java/com/spacecodee/springbootsecurityopentemplate/SpringbootSecurityOpenTemplateApplication.java:9"
+  },
+  {
+    "repo": "Idean/sonar-swift",
+    "commit": "a5e219515cd39701aa5c8d93f954a64acff3aa82",
+    "build": "maven",
+    "jdk": 8,
+    "module": "swiftlang",
+    "test": "com.backelite.sonarqube.swift.lang.lexer.SwiftLexerTest",
+    "edit": "swiftlang/src/main/java/com/backelite/sonarqube/swift/lang/lexer/SwiftLexer.java:35"
+  },
+  {
+    "repo": "paulc4/microservices-demo",
+    "commit": "28c97bee927c7b3eec1a74a0ce4c1ecdd3318edd",
+    "build": "maven",
+    "jdk": 8,
+    "test": "io.pivotal.microservices.accounts.AccountsControllerTests",
+    "edit": "src/main/java/io/pivotal/microservices/accounts/AccountsController.java:49"
+  },
+  {
+    "repo": "prometheus/cloudwatch_exporter",
+    "commit": "0cfedc5a59e2e8ff3172fb528fc8a8b2e9567e47",
+    "build": "maven",
+    "jdk": 17,
+    "test": "io.prometheus.cloudwatch.CachingDimensionExpiryTest",
+    "edit": "src/main/java/io/prometheus/cloudwatch/CachingDimensionSource.java:35"
+  },
+  {
+    "repo": "Randgalt/record-builder",
+    "commit": "d9c81ac67840e939a80266972c2f336bff696222",
+    "build": "maven",
+    "jdk": 17,
+    "module": "record-builder-test",
+    "test": "io.soabase.recordbuilder.test.TestCollections",
+    "edit": "record-builder-test/src/main/java/io/soabase/recordbuilder/test/CollectionRecord.java:30"
+  },
+  {
+    "repo": "TogetherOS/cicada",
+    "commit": "b5a99af98ad85d0f9af715e997a46c7bfc1de9a9",
+    "build": "maven",
+    "jdk": 8,
+    "module": "cicada-core",
+    "test": "top.crossoverjie.cicada.server.reflect.ClassScannerTest",
+    "edit": "cicada-core/src/main/java/top/crossoverjie/cicada/server/reflect/ClassScanner.java:64"
+  },
+  {
+    "repo": "TechMentors-LLC/charity_hub",
+    "commit": "45a7798ed0b39daed2208ed8fdc955b3b49011b1",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "com.charity_hub.ModularityTest",
+    "edit": "src/main/java/com/charity_hub/CharityHubApplication.java:12"
+  },
+  {
+    "repo": "ahmsay/Solidvessel",
+    "commit": "e744cffc41c21807ca73fd7227a3499fd78c8ba2",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "account/domain",
+    "test": "com.solidvessel.account.address.model.AddressTest",
+    "edit": "account/domain/src/main/java/com/solidvessel/account/address/model/Address.java:21"
+  },
+  {
+    "repo": "jfrog/artifactory-gradle-plugin",
+    "commit": "37a7c9486136a87e33c54ed491d5bdb634f19f2c",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "org.jfrog.gradle.plugin.artifactory.utils.PluginUtilsTest",
+    "edit": "src/main/java/org/jfrog/gradle/plugin/artifactory/utils/PluginUtils.java:26"
+  },
+  {
+    "repo": "bancolombia/scaffold-clean-architecture",
+    "commit": "7ad2d2110f6b76c0b55c2f3439449d9cbf8f4c1a",
+    "build": "gradle",
+    "jdk": 25,
+    "test": "co.com.bancolombia.factory.ModuleBuilderTest",
+    "edit": "src/main/java/co/com/bancolombia/factory/ModuleBuilder.java:93"
+  },
+  {
+    "repo": "gestalt-config/gestalt",
+    "commit": "f4fb49a7d8c6966ee5b06b905ac400884e6f846b",
+    "build": "gradle",
+    "jdk": 25,
+    "module": "gestalt-core",
+    "test": "org.github.gestalt.config.builder.GestaltBuilderTest",
+    "edit": "gestalt-core/src/main/java/org/github/gestalt/config/builder/GestaltBuilder.java:179"
+  }
+]

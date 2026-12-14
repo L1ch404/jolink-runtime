@@ -1,0 +1,153 @@
+"""Offline guardrails for the release harness, not for upstream project behavior."""
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.java_regression import __main__ as cli
+from scripts.java_regression.cases import Case, apply_edit, cases, checkout, git, has_marker
+from scripts.java_regression.measure import Memory, native_command, xml_results
+from scripts.java_regression.report import classify, summarize
+
+
+def example(**kwargs):
+    base = dict(suite="local", repo="org/lib", commit="a"*40, build="maven", jdk=17,
+                test="pkg.AddTest", edit="src/Add.java:2")
+    return Case(**{**base, **kwargs})
+
+
+def test_release_suites_keep_original_cohorts_and_support_additions():
+    all_cases = cases()
+    for name, size in (("jre-40", 40), ("jre-60", 60)):
+        cohort = [c for c in all_cases if c.suite == name]
+        assert len({c.repo for c in cohort}) == size
+        assert len({c.commit for c in cohort}) == size
+    assert len({c.repo for c in cases(suites=["jre-40", "jre-60"])}) == 100
+    assert cases(projects=["spring-guides/gs-rest-service"], suites=["jre-40"])[0].root == "complete"
+
+
+@pytest.mark.parametrize("change", [{"commit": "main"}, {"commit": "abc123"}, {"root":"../other"},
+                                     {"edit":"/tmp/X.java:1"}, {"edit":"A.java:0"}])
+def test_bad_pins_and_escaping_edits_fail_before_execution(change):
+    with pytest.raises(ValueError):
+        example(**change)
+
+
+def test_pinned_git_objects_and_identical_non_accumulating_edits(tmp_path):
+    mirror = tmp_path / "sources/org/lib"
+    mirror.mkdir(parents=True)
+    git(mirror, "init", "-q")
+    path = mirror / "src/Add.java"
+    path.parent.mkdir()
+    path.write_bytes(b"class Add {\n  int add() {\n    return 1;\n  }\n}\n")
+    git(mirror, "add", ".")
+    git(mirror, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "pin")
+    case = example(commit=git(mirror, "rev-parse", "HEAD"))
+    path.write_text("local edits")
+    edits = []
+    for run in ("native", "mcp"):
+        tree = tmp_path / run
+        checkout(case, tree, tmp_path / "sources")
+        first = apply_edit(case, tree, 1)
+        second = apply_edit(case, tree, 2)
+        text = (tree / "src/Add.java").read_text()
+        assert text.count(second) == 1 and first not in text
+        edits.append(text)
+        assert not has_marker(tree, case, second)
+        (tree / "Add$Inner.class").write_bytes(second.encode())
+        assert has_marker(tree, case, second) and not has_marker(tree, case, first)
+    assert edits[0] == edits[1] and path.read_text() == "local edits"
+
+
+def test_native_commands_target_selected_scope(tmp_path):
+    multi = example(module="group/lib", phase="package")
+    command = native_command(multi, tmp_path, False)
+    assert "-Dtest=pkg.AddTest" in command and command[-1] == "package"
+    assert command[command.index("-pl")+1] == "group/lib" and "-am" in command
+    gradle = example(build="gradle", module="group/lib")
+    assert native_command(gradle, tmp_path, True)[-3:] == [":group:lib:test", "--tests", gradle.test]
+    assert native_command(example(build="gradle", task="testJava25"), tmp_path, False)[-3] == "testJava25"
+
+
+def test_no_false_green_from_empty_skipped_or_failed_reports(tmp_path):
+    report = tmp_path / "TEST-pkg.AddTest.xml"
+    report.write_text('<testsuite><testcase classname="other.A"/><testcase classname="pkg.AddTest">'
+                      '<skipped/></testcase><testcase classname="pkg.AddTest"><error/></testcase></testsuite>')
+    assert xml_results([report], "pkg.AddTest") == dict(tests=2, passed_count=0, failed_count=1, skipped_count=1)
+    assert xml_results([], "pkg.AddTest")["tests"] == 0
+
+
+def test_jdt_rss_excludes_test_jvm_and_unobserved_builds():
+    start = datetime(2026, 12, 10).timestamp()
+    memory = Memory(1)
+    memory.samples = [(start + .01, {7: 99}), (start + .24, {7: 8, 8: 16}), (start + .6, {7: 999})]
+    trace = ("2026-12-10 00:00:00,100 INFO jdt.build.started build_id=abc worker_pid=7\n"
+             "2026-12-10 00:00:00,300 INFO jdt.build.finished build_id=abc actual=INCREMENTAL errors=0\n")
+    assert memory.metrics(trace)["jdt_peak_rss_bytes"] == 8
+    assert memory.metrics(trace)["tree_peak_rss_bytes"] == 999
+    assert memory.metrics(trace.replace("errors=0", "errors=1"))["jdt_peak_rss_bytes"] is None
+    memory.samples = []
+    assert memory.metrics(trace)["jdt_peak_rss_bytes"] is None
+
+
+@pytest.mark.parametrize("delta", [{"marker_verified": False}, {"passed":False},
+                                    {"tests": 5}, {"builds":[{"actual":"FULL"}]}])
+def test_only_comparable_pairs_have_ratios(delta):
+    from dataclasses import asdict
+    ok = dict(passed=True, tests=1, passed_count=1, marker_verified=True, wall_ms=50)
+    result = dict(case=asdict(example()), native={"cold":ok, "edit-1":ok},
+                  jolink={"cold":ok, "warm":dict(ok, compiled_source_count=0),
+                          "edit-1":dict(ok, wall_ms=25)})
+    assert not classify(result, 1)
+    assert summarize(dict(result, status="pass", problems=[]))["edit_speedup"] == 2
+    result["jolink"]["edit-1"].update(delta)
+    assert classify(result, 1)
+    assert summarize(dict(result, status="failed", problems=classify(result, 1)))["edit_speedup"] is None
+
+
+@pytest.mark.parametrize("args", [
+    [], ["--run"], ["--suite", "jre-40"], ["--project", "zalando/problem"],
+    ["--resume", "--retry-failed"], ["--list", "--run-release"],
+])
+def test_project_runs_require_explicit_release_opt_in(args, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "cases", lambda **kw: pytest.fail("must stop before loading projects"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*args, "--out", str(tmp_path / "results")])
+    assert exc.value.code == 2
+    assert not (tmp_path / "results").exists()
+
+
+def test_listing_never_starts_a_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "execute", lambda *args: pytest.fail("must not build anything"))
+    assert cli.main(["--list", "--project", "zalando/problem", "--out", str(tmp_path / "results")]) == 0
+    assert "zalando/problem" in capsys.readouterr().out
+    assert not (tmp_path / "results").exists()
+
+
+def test_resume_retries_only_failures_and_reports_each_project_once(tmp_path, monkeypatch):
+    runs = []
+    cases = [example(repo="first/repo"), example(repo="second/repo")]
+    monkeypatch.setattr(cli, "cases", lambda **kw: cases)
+    monkeypatch.setattr(cli, "git", lambda *args: "revision")
+
+    def run(case, out, opts):
+        from dataclasses import asdict
+        (out / case.key).mkdir(parents=True)
+        runs.append(case.repo)
+        status = "blocked" if len(runs) == 1 else "pass"
+        return dict(case=asdict(case), native={}, jolink={}, errors={}, status=status, problems=[])
+
+    monkeypatch.setattr(cli, "execute", run)
+    cmd = ["--run-release", "--out", str(tmp_path)]
+    assert cli.main(cmd) == 1
+    assert cli.main(cmd + ["--resume"]) == 1
+    assert cli.main(cmd + ["--resume", "--retry-failed"]) == 0
+    assert runs == ["first/repo", "second/repo", "first/repo"]
+    assert "2/2" in (tmp_path / "index.md").read_text()
+    assert len((tmp_path / "summary.csv").read_text().splitlines()) == 3
+    assert json.loads(next((tmp_path / "previous").rglob("result.json")).read_text())["status"] == "blocked"
+    with pytest.raises(SystemExit):
+        cli.main(cmd + ["--resume", "--rounds", "1"])

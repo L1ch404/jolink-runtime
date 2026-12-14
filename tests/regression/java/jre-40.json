@@ -1,0 +1,342 @@
+[
+  {
+    "repo": "spring-projects/spring-petclinic",
+    "commit": "1a87d2987d2cb7bd4247859db286b068cad1c40c",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.springframework.samples.petclinic.owner.OwnerTests",
+    "edit": "src/main/java/org/springframework/samples/petclinic/owner/Owner.java:72"
+  },
+  {
+    "repo": "spring-petclinic/spring-petclinic-rest",
+    "commit": "476026ae8bc519b197bc70d55f936b3c6449972d",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.springframework.validation.PetAgeValidatorTest",
+    "edit": "src/main/java/org/springframework/samples/petclinic/rest/validation/PetAgeValidator.java:11"
+  },
+  {
+    "repo": "spring-guides/gs-rest-service",
+    "commit": "331517b6d0d187f470523a4386d3ad915cdd5408",
+    "build": "maven",
+    "jdk": 17,
+    "root": "complete",
+    "test": "com.example.restservice.GreetingControllerTests",
+    "edit": "complete/src/main/java/com/example/restservice/GreetingController.java:16"
+  },
+  {
+    "repo": "spring-guides/gs-scheduling-tasks",
+    "commit": "f60278baec6aff7d008fc364fc3cfdbadb9fa49b",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "com.example.schedulingtasks.ScheduledTasksTest",
+    "edit": "src/main/java/com/example/schedulingtasks/ScheduledTasks.java:35"
+  },
+  {
+    "repo": "spring-guides/gs-validating-form-input",
+    "commit": "1bde007f44727f3c21a9882f1c3435ea51de95ad",
+    "build": "maven",
+    "jdk": 17,
+    "root": "complete",
+    "test": "com.example.validatingforminput.ApplicationMockMvcTests",
+    "edit": "complete/src/main/java/com/example/validatingforminput/WebController.java:22"
+  },
+  {
+    "repo": "spring-guides/gs-actuator-service",
+    "commit": "788012e6cb679cb36bfd15c4debc3eeb88554dc1",
+    "build": "maven",
+    "jdk": 17,
+    "root": "complete",
+    "test": "com.example.actuatorservice.ActuatorServiceApplicationTests",
+    "edit": "complete/src/main/java/com/example/actuatorservice/HelloWorldApplication.java:9"
+  },
+  {
+    "repo": "spring-guides/gs-serving-web-content",
+    "commit": "0f15686e569dd80a0629e3666c619e67e1ee6599",
+    "build": "maven",
+    "jdk": 17,
+    "root": "complete",
+    "test": "com.example.servingwebcontent.ServingWebContentApplicationTest",
+    "edit": "complete/src/main/java/com/example/servingwebcontent/GreetingController.java:12"
+  },
+  {
+    "repo": "spring-guides/gs-messaging-rabbitmq",
+    "commit": "9e29b1e784948cc3fc86a02dab5b45f9b3ad9940",
+    "build": "maven",
+    "jdk": 17,
+    "root": "complete",
+    "test": "com.example.messagingrabbitmq.MessagingRabbitmqApplicationTest",
+    "edit": "complete/src/main/java/com/example/messagingrabbitmq/Receiver.java:11"
+  },
+  {
+    "repo": "sqshq/piggymetrics",
+    "commit": "6bb2cf9ddbca980b664d3edbb6ff775d75369278",
+    "build": "maven",
+    "jdk": 17,
+    "module": "account-service",
+    "test": "com.piggymetrics.account.client.StatisticsServiceClientFallbackTest",
+    "edit": "account-service/src/main/java/com/piggymetrics/account/client/StatisticsServiceClientFallback.java:15"
+  },
+  {
+    "repo": "javalin/javalin",
+    "commit": "8718275150171fcc38dfeb3f3abc962cb18e1ae7",
+    "build": "maven",
+    "jdk": 17,
+    "module": "javalin",
+    "test": "io.javalin.http.HttpStatusCodeTest",
+    "edit": "javalin/src/main/java/io/javalin/Javalin.java:39"
+  },
+  {
+    "repo": "picocli/picocli",
+    "commit": "3c49ad0663d739667c1ae9945bce8413bbf3e116",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "picocli-codegen",
+    "test": "picocli.codegen.aot.graalvm.DynamicProxyConfigGeneratorTest",
+    "edit": "picocli-codegen/src/main/java/picocli/codegen/aot/graalvm/DynamicProxyConfigGenerator.java:87"
+  },
+  {
+    "repo": "junit-team/junit4",
+    "commit": "890f3c972647de378f25e7271d8fbbd9d3456b79",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.junit.tests.description.AnnotatedDescriptionTest",
+    "edit": "src/main/java/org/junit/runner/Description.java:44"
+  },
+  {
+    "repo": "jhy/jsoup",
+    "commit": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.jsoup.nodes.TextNodeTest",
+    "edit": "src/main/java/org/jsoup/nodes/TextNode.java:32"
+  },
+  {
+    "repo": "apache/commons-lang",
+    "commit": "30975d5750c33b38b6bf19d7c2d129360416fff5",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.lang3.ArchUtilsTest",
+    "edit": "src/main/java/org/apache/commons/lang3/ArchUtils.java:49"
+  },
+  {
+    "repo": "apache/commons-csv",
+    "commit": "a8e8154e2a6deeeac20d9d2ca0938f6eda53d5c2",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.csv.CSVFormatTest",
+    "edit": "src/main/java/org/apache/commons/csv/CSVFormat.java:219"
+  },
+  {
+    "repo": "apache/commons-codec",
+    "commit": "7198d700eb9770b82fc5f339e79a82d00199e9d3",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.codec.DecoderExceptionTest",
+    "edit": "src/main/java/org/apache/commons/codec/Charsets.java:166"
+  },
+  {
+    "repo": "apache/commons-text",
+    "commit": "e11ec46d5cd8731e5f02568cdbaf752503a47204",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.text.CaseUtilsTest",
+    "edit": "src/main/java/org/apache/commons/text/CaseUtils.java:75"
+  },
+  {
+    "repo": "apache/commons-io",
+    "commit": "6fffc0f82397219f7902ff7b126bd42c8ac793e2",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.io.ByteOrderMarkTest",
+    "edit": "src/main/java/org/apache/commons/io/ByteOrderMark.java:157"
+  },
+  {
+    "repo": "apache/commons-pool",
+    "commit": "c326e5e98362a633b6da3d5d388731f8cb1160c3",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.pool3.impl.NoOpCallStackTest",
+    "edit": "src/main/java/org/apache/commons/pool3/impl/NoOpCallStack.java:41"
+  },
+  {
+    "repo": "jfree/jfreechart",
+    "commit": "c5c7130c82b6352feb825fbb60e5837fd61bba96",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.jfree.data.RangeTest",
+    "edit": "src/main/java/org/jfree/data/Range.java:81"
+  },
+  {
+    "repo": "google/gson",
+    "commit": "b222bd63834fe33649c621ecf25b8b1d1f9b0640",
+    "build": "maven",
+    "jdk": 17,
+    "module": "gson",
+    "test": "com.google.gson.JsonPrimitiveTest",
+    "edit": "gson/src/main/java/com/google/gson/JsonPrimitive.java:108"
+  },
+  {
+    "repo": "google/truth",
+    "commit": "d14afb50ac7301e34e61eb3cc5a7ae05e648fdd2",
+    "build": "maven",
+    "jdk": 17,
+    "module": "core",
+    "test": "com.google.common.truth.BooleanSubjectTest",
+    "edit": "core/src/main/java/com/google/common/truth/BooleanSubject.java:32"
+  },
+  {
+    "repo": "FasterXML/jackson-annotations",
+    "commit": "49a97e38beb06a70c233c815cfac53b2d449b0ed",
+    "build": "maven",
+    "jdk": 17,
+    "test": "com.fasterxml.jackson.annotation.JsonFormatTest",
+    "edit": "src/main/java/com/fasterxml/jackson/annotation/JsonFormat.java:288"
+  },
+  {
+    "repo": "FasterXML/jackson-core",
+    "commit": "63005e3d129ff8b4d82993e61aa99e69d6486374",
+    "build": "maven",
+    "jdk": 17,
+    "test": "tools.jackson.core.unittest.util.CharTypesTest",
+    "edit": "src/main/java/tools/jackson/core/io/CharTypes.java:225"
+  },
+  {
+    "repo": "FasterXML/jackson-dataformat-xml",
+    "commit": "b9826c873a88d0d8cb8e4868848a98d84b78eacd",
+    "build": "maven",
+    "jdk": 17,
+    "test": "tools.jackson.dataformat.xml.FeatureDefaultsTest",
+    "edit": "src/main/java/tools/jackson/dataformat/xml/XmlFactory.java:162"
+  },
+  {
+    "repo": "awaitility/awaitility",
+    "commit": "de1b9cde1bb52360089403130ec0f6c7b8966155",
+    "build": "maven",
+    "jdk": 17,
+    "module": "awaitility",
+    "test": "org.awaitility.AwaitilityDefaultGettersTest",
+    "edit": "awaitility/src/main/java/org/awaitility/Awaitility.java:144"
+  },
+  {
+    "repo": "ben-manes/caffeine",
+    "commit": "9b5cd24e755280672fc78c110a021f2f3e7db54f",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "caffeine",
+    "test": "com.github.benmanes.caffeine.cache.CaffeineSpecTest",
+    "edit": "caffeine/src/main/java/com/github/benmanes/caffeine/cache/CaffeineSpec.java:106"
+  },
+  {
+    "repo": "jline/jline3",
+    "commit": "dbf6991951f16222cd0d9c5b993b4bb40a04ee74",
+    "build": "maven",
+    "jdk": 25,
+    "module": "reader",
+    "test": "org.jline.keymap.KeyMapTest",
+    "edit": "reader/src/main/java/org/jline/keymap/KeyMap.java:88"
+  },
+  {
+    "repo": "junit-team/junit-framework",
+    "commit": "b6e22608df0857a96e0aa0ec4adce42f3a7badb9",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "jupiter-tests",
+    "test": "org.junit.jupiter.api.AssertionFailureBuilderTest",
+    "edit": "jupiter-tests/src/test/java/org/junit/jupiter/api/AssertionFailureBuilderTest.java:30"
+  },
+  {
+    "repo": "mockito/mockito",
+    "commit": "6cdb55625f65834c8a46d32099f5555235de3277",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "mockito-integration-tests/inline-mocks-tests",
+    "test": "org.mockitoinline.FinalClassMockingTest",
+    "edit": "mockito-integration-tests/inline-mocks-tests/src/test/java/org/mockitoinline/FinalClassMockingTest.java:14"
+  },
+  {
+    "repo": "junit-pioneer/junit-pioneer",
+    "commit": "af8ebb23ee3e0b755a6eaf6959a53426012eea25",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "org.junitpioneer.internal.PioneerUtilsTests",
+    "edit": "src/main/java/org/junitpioneer/internal/PioneerUtils.java:47"
+  },
+  {
+    "repo": "apache/commons-cli",
+    "commit": "620582c3e8a5d8545651f283cdbde49bd75176d8",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.apache.commons.cli.AlreadySelectedExceptionTest",
+    "edit": "src/main/java/org/apache/commons/cli/AlreadySelectedException.java:69"
+  },
+  {
+    "repo": "iluwatar/java-design-patterns",
+    "commit": "4cabb204f240240bea319605a5ffa46ded728001",
+    "build": "maven",
+    "jdk": 21,
+    "module": "strategy",
+    "test": "com.iluwatar.strategy.DragonSlayerTest",
+    "edit": "strategy/src/main/java/com/iluwatar/strategy/DragonSlayer.java:36"
+  },
+  {
+    "repo": "bobbylight/RSyntaxTextArea",
+    "commit": "28478f9a13606117ef9a878ebcd9ebefd2db4591",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "RSyntaxTextArea",
+    "test": "org.fife.io.DocumentReaderTest",
+    "edit": "RSyntaxTextArea/src/main/java/org/fife/io/DocumentReader.java:59"
+  },
+  {
+    "repo": "openrewrite/rewrite",
+    "commit": "3e778fd25c81634803ef5941beb61de41c9569d8",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "rewrite-core",
+    "test": "org.openrewrite.SingletonTest",
+    "edit": "rewrite-core/src/main/java/org/openrewrite/Singleton.java:84"
+  },
+  {
+    "repo": "junit-team/junit5-samples",
+    "commit": "00e8803d37c599c4992329c0f27d9a35fc31dcf2",
+    "build": "gradle",
+    "jdk": 17,
+    "root": "junit-jupiter-starter-gradle",
+    "test": "com.example.project.CalculatorTests",
+    "edit": "junit-jupiter-starter-gradle/src/main/java/com/example/project/Calculator.java:15"
+  },
+  {
+    "repo": "wiremock/wiremock",
+    "commit": "b229b8ba41e94016ce6b8b267003f3e057f3b583",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "com.github.tomakehurst.wiremock.matching.UrlPatternTest",
+    "edit": "src/main/java/com/github/tomakehurst/wiremock/standalone/CommandLineOptions.java:466"
+  },
+  {
+    "repo": "checkstyle/checkstyle",
+    "commit": "2e146b009084867394b1e2dc303fc211742d978c",
+    "build": "maven",
+    "jdk": 21,
+    "test": "com.puppycrawl.tools.checkstyle.utils.TokenUtilTest",
+    "edit": "src/main/java/com/puppycrawl/tools/checkstyle/utils/TokenUtil.java:90"
+  },
+  {
+    "repo": "antlr/antlr4",
+    "commit": "f78555a0a2325036d14bb8c36ad4e78c262b1840",
+    "build": "maven",
+    "jdk": 17,
+    "module": "antlr4-maven-plugin",
+    "test": "org.antlr.mojo.antlr4.Antlr4MojoTest",
+    "edit": "antlr4-maven-plugin/src/main/java/org/antlr/mojo/antlr4/Antlr4Mojo.java:187"
+  },
+  {
+    "repo": "jopt-simple/jopt-simple",
+    "commit": "1f80fe268d2b038b44702ac12cdc95e5060a92b1",
+    "build": "gradle",
+    "jdk": 17,
+    "test": "net.sf.joptsimple.InterleavedArgumentsTest",
+    "edit": "src/main/java/net/sf/joptsimple/KeyValuePair.java:47"
+  }
+]
