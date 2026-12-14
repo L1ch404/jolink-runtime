@@ -389,6 +389,15 @@ def test_missing_runtime_framework_still_has_a_meaningful_failure(tmp_path):
     assert error.value.error_code == "TEST_FRAMEWORK_UNAVAILABLE"
 
 
+@pytest.mark.parametrize("invalid", ["", "bad\nvalue", "bad\rvalue", "bad\x00value"])
+def test_runner_still_rejects_invalid_arguments(tmp_path, invalid):
+    with pytest.raises(FastTestError) as error:
+        FastTestRunner().run(java_executable=Path("java"), classpath=(), selectors=("example.Test",),
+                             working_directory=tmp_path, attempt_directory=tmp_path / "attempt",
+                             timeout_seconds=5, owner=AttemptToken("invalid_arg", 1), jvm_arguments=(invalid,))
+    assert error.value.error_code == "TEST_JVM_ARGUMENTS_INVALID"
+
+
 def test_runner_reports_an_unusable_working_directory_without_starting_java(tmp_path):
     directory = tmp_path / "not-a-directory"
     directory.write_text("existing file")

@@ -171,6 +171,24 @@ def test_windows_length_threshold_selects_pathing_jar(
     assert command.retained_files[0].is_file()
 
 
+@pytest.mark.parametrize("version,expected", [("1.8", "pathing_jar"), ("17", "argfile")])
+def test_long_vm_options_after_classpath_shortening(tmp_path, version, expected):
+    plan = _plan(tmp_path, (tmp_path,))
+    home = plan.java_executable.parent.parent
+    home.mkdir()
+    (home / "release").write_text(f'JAVA_VERSION="{version}"')
+    plan = replace(plan, jvm_args=("-Dpayload=" + "x" * 1500, "-Dlast=value"))
+    result = JavaCommandMaterializer().materialize(
+        plan, jdwp_port=5005, attempt_directory=tmp_path / "attempt", windows=True,
+        windows_command_limit=1000,
+    )
+    assert result.materialization == expected
+    if expected == "argfile":
+        assert "-Dlast=value" in result.retained_files[0].read_text()
+    else:
+        assert "-Dlast=value" in result.argv
+
+
 def test_command_repr_never_exposes_jvm_or_program_arguments(
     tmp_path: Path,
 ) -> None:

@@ -152,6 +152,17 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
+Maven Probe `0.1.0-fasttest90`（Maven Fast Test 模型 v38）按 Surefire/Failsafe 各自的
+执行配置解析 `classpathDependencyExcludes` 和 `classpathDependencyScopeExclude`。
+精确的 `groupId:artifactId` 与 scope 直接交给 Maven 核心匹配，通配符、类型或版本等
+复杂模式使用测试插件自己的匹配器，离线时需要已缓存相应插件依赖。运行每组选测时，
+只从项目依赖中移除匹配项（含 Reactor 模块对应的私有输出和资源），不连带删除其
+传递依赖，不影响编译、应用 JVM 或其他执行组。旧测试模型会重新探测一次。
+
+Runner 不再按 JVM 参数个数拒绝启动。Windows 上按实际命令行长度判断，JDK 9 及以上
+可以通过参数文件传递长命令，JDK 8 仍使用路径 JAR，受操作系统命令行长度限制。
+见[真实 MCP 与原生 Maven 对照](../tests/e2e/test_maven_test_classpath_filters.py)。
+
 2026-12-10：Maven Probe 从当前 Surefire/Failsafe 版本的参数描述读取项目／用户属性绑定。
 因此只在 POM properties 中声明 `argLine`、`groups/excludedGroups` 或其他已有运行参数，
 也会进入实际 Runner；不再要求另写一份插件 configuration。显式插件／execution 配置

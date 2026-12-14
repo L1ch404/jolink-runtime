@@ -5,12 +5,17 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.maven.artifact.Artifact;
+import org.apache.maven.artifact.resolver.filter.ArtifactFilter;
+import org.apache.maven.artifact.resolver.filter.IncludesArtifactFilter;
+import org.apache.maven.artifact.resolver.filter.ScopeArtifactFilter;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.PluginExecution;
@@ -102,6 +107,9 @@ final class TestRuntimeConfiguration {
                     ? descriptor(project, session, plugin, goal, kind, plugins, plans) : null;
             if (descriptor != null) bindProperties(config, descriptor, evaluator, project, session);
             resolve(config, evaluator);
+            if (descriptor != null && !"runtime".equals(System.getProperty("jolink.probe.scope"))) {
+                excludeTestDependencies(out, project, config, session, plugins, descriptor);
+            }
             TestRuntimeConfiguration result = new TestRuntimeConfiguration();
             Object directory = evaluator.evaluate(value(config, "workingDirectory", "${basedir}"));
             if (directory != null) {
@@ -149,6 +157,44 @@ final class TestRuntimeConfiguration {
             map(out, "environmentOverridesPrivate", result.environment);
             map(out, "fileSystemPropertiesPrivate", properties);
             ExportBuildWorldMojo.booleanField(out, "pluginDependencies", !plugin.getDependencies().isEmpty(), true);
+    }
+
+    /** Use the selected Surefire/Failsafe plugin's matcher and Maven's resolved
+     * scopes. Filter individual artifacts, never their entire dependency trees. */
+    private static void excludeTestDependencies(StringBuilder out, MavenProject project, Xpp3Dom config,
+            MavenSession session, BuildPluginManager plugins, MojoDescriptor descriptor) throws Exception {
+        String scope = value(config, "classpathDependencyScopeExclude", "");
+        Xpp3Dom excludes = child(config, "classpathDependencyExcludes");
+        if (excludes == null && scope.isEmpty()) return;
+        List<String> patterns = new ArrayList<>();
+        if (excludes != null) {
+            if (excludes.getChildCount() == 0) {
+                for (String item : value(config, "classpathDependencyExcludes", "").split(","))
+                    if (!item.trim().isEmpty()) patterns.add(item.trim());
+            } else {
+                for (Xpp3Dom item : excludes.getChildren())
+                    if (item.getValue() != null) patterns.add(item.getValue().trim());
+            }
+        }
+        ArtifactFilter byScope = scope.isEmpty() ? null : new ScopeArtifactFilter(scope);
+        ArtifactFilter byPattern = null;
+        // Exact group:artifact is already supported by Maven core. Do not
+        // resolve the entire test-plugin realm on this common offline path.
+        if (patterns.stream().allMatch(p -> p.matches("[^:*?]+:[^:*?]+"))) {
+            byPattern = new IncludesArtifactFilter(patterns);
+        } else {
+            ClassLoader loader = plugins.getPluginRealm(session, descriptor.getPluginDescriptor());
+            byPattern = (ArtifactFilter) loader.loadClass("org.apache.maven.shared.artifact.filter.PatternIncludesArtifactFilter")
+                    .getConstructor(Collection.class).newInstance(patterns);
+        }
+        List<String> excluded = new ArrayList<>();
+        for (Artifact artifact : project.getArtifacts()) {
+            if (artifact.getFile() != null && ((byScope != null && byScope.include(artifact))
+                    || (byPattern != null && byPattern.include(artifact)))) {
+                excluded.add(artifact.getFile().getCanonicalPath());
+            }
+        }
+        ExportBuildWorldMojo.stringList(out, "excludedTestClasspath", excluded, true);
     }
 
     private static void patterns(Xpp3Dom config, String name, String itemName, String[] defaults,

@@ -260,6 +260,8 @@ def runtime_options(execution, project):
     config = ET.fromstring(execution["configurationPrivate"])
     configured = {node.tag for node in config if (node.text or "").strip() or len(node)}
     unsupported = configured - _MODELED - _SCHEDULING - _REPORTING
+    if "excludedTestClasspath" in execution:
+        unsupported.difference_update({"classpathDependencyExcludes", "classpathDependencyScopeExclude"})
     provider_entries = tuple(Path(p) for p in execution.get("providerRuntimeClasspath", ()))
     if execution.get("pluginDependencies") and "providerRuntimeClasspath" not in execution:
         unsupported.add("pluginDependencies")
@@ -365,8 +367,15 @@ def run_test_executions(runner, project, attempt, directory):
         group_directory = directory if len(groups) == 1 else directory / str(index)
         output_log = TestOutputLog(group_directory / "test.log", (execution or {}).get("id", ""))
         attempt.output_logs += (output_log,)
+        dependencies = project.runtime_classpath
+        if excluded := (execution or {}).get("excludedTestClasspath"):
+            # Resolve reactor outputs to this compiler's private classes and resources.
+            paths = tuple(map(Path, excluded))
+            mapped = getattr(project.compiler, "runtime_classpath", None)
+            removed = set(mapped(paths) if mapped else paths)
+            dependencies = tuple(p for p in dependencies if p not in removed)
         classpath = (project.compiler.test_output_directory, project.compiler.output_directory,
-                     *project.runtime_classpath, *extra)
+                     *dependencies, *extra)
         arguments = options.get("jvm_arguments", project.runner_jvm_arguments)
         arguments = compiler_vm_arguments(arguments, getattr(project.compiler, "modules", ()), tests=True)
         automatic = (execution or {}).get("useModulePath", getattr(project, "test_use_module_path", False))

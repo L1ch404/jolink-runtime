@@ -10,7 +10,6 @@ import os
 import re
 import secrets
 import socket
-import subprocess
 import threading
 import time
 import uuid
@@ -22,7 +21,7 @@ from typing import Any, Sequence
 from .contracts import BuildOperationSpec
 from .process_supervisor import AttemptToken, ProcessSupervisor
 from .test_output import TestOutputLog
-from .java_command import argument_file_command
+from .java_command import argument_file_command, supports_argument_file, windows_command_too_long
 
 
 class FastTestError(RuntimeError):
@@ -347,7 +346,7 @@ class FastTestRunner:
         except OSError as error:
             raise FastTestError("TEST_WORKING_DIRECTORY_UNAVAILABLE", "Cannot create the configured test working directory.",
                                 context={"working_directory": str(working_directory)}) from error
-        if len(jvm_arguments) > 64 or any(
+        if any(
             not value
             or "\n" in value
             or "\r" in value
@@ -496,7 +495,9 @@ class FastTestRunner:
             "--classpath-file",
             str(classpath_file),
         )
-        if module_path and os.name == "nt" and len(subprocess.list2cmdline(command)) > 30_000:
+        if os.name == "nt" and windows_command_too_long(command) and (
+            module_path or supports_argument_file(java_executable)
+        ):
             command = argument_file_command(command, attempt_directory / "test-arguments.private.txt")
         started = time.monotonic()
         operation = self._supervisor.run(
