@@ -21,13 +21,14 @@ class Case:
     build: str
     jdk: int
     test: str
-    edit: str  # repo-relative path:line ending with the method's opening brace
+    edit: str = ""  # repo-relative path:line ending with the method's opening brace
     root: str = "."
     module: str = "."
     task: str = ""
     native_task: str = ""
     phase: str = "test"
     flags: tuple[str, ...] = ()
+    reference_only: str = ""  # reason for retaining a pin without running it
 
     @property
     def key(self):
@@ -39,7 +40,7 @@ class Case:
         if self.build not in ("maven", "gradle") or not self.test or self.jdk < 8:
             raise ValueError(f"Invalid build, JDK or test: {self.key}")
         file, _, line = self.edit.rpartition(":")
-        if not file.endswith(".java") or not line.isdigit() or int(line) < 1:
+        if not self.reference_only and (not file.endswith(".java") or not line.isdigit() or int(line) < 1):
             raise ValueError(f"Expected File.java:line: {self.key}")
         for path in (self.repo, self.root, self.module, file):
             if Path(path).anchor or ".." in Path(path).parts or "\\" in path:

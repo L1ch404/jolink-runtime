@@ -135,7 +135,11 @@ def native_command(case, tree, offline):
 
 def xml_results(files, test):
     counts = dict(tests=0, passed_count=0, failed_count=0, skipped_count=0)
-    for file in files:
+    reports = set(files)
+    for file in reports:
+        # TestNG can mirror Surefire's report in junitreports/ for the same run.
+        if file.parent.name == "junitreports" and file.parent.parent / file.name in reports:
+            continue
         root = ElementTree.parse(file).getroot()
         for row in root.iter("testcase"):
             name = row.get("classname") or root.get("name", "")

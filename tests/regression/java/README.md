@@ -11,12 +11,20 @@
 uv run --locked python -m scripts.java_regression --run-release
 ```
 
-指定 `--run-release` 且不加筛选条件时，串行运行本目录的所有 JSON 清单。初始资产为 100 个不同仓库：Maven 59、Gradle 41。
+指定 `--run-release` 且不加筛选条件时，串行运行本目录所有 JSON 清单中的可执行项。
+目前登记 **125 个不同仓库**（Maven 75、Gradle 50），其中 124 项可执行，1 项仅保留记录。
+
 [JRE 60](jre-60.json) 对应 2026-12-10 的 60 项报告，保留原选测全名；
 [JRE/JDT 40](jre-40.json) 对应 2026-12-11 的 40 项报告。后者正文缺少逐项选测及编辑位置，
 按固定提交、模块和可执行测试补选，不能当成历史测试逐项重放。Javalin 在 Java 主源码上修改，
 使用同模块启用的 Kotlin 测试。两批统一重新固定编辑点：96 项主源码，4 项测试源码。
 不截停原生后端，也不将其当作 JDT 编译通过。
+
+[新增 25 项](jre-25.json) 对应 2026-12-15 的原生主编译通过样本，沿用 CSV 的提交、
+构建 JDK、模块和选测。15 项沿用编辑文件，另补 9 项；方法行号统一按固定提交重新选取。
+`reference_only` 仅保留来源和排除理由，不检出、不运行、不计入通过率。
+其中 Eventuate 和 Spring AI 的选测依赖外部服务，涉及写入索引或拉取模型；
+仅在隔离环境执行，不能连接正在使用的服务。见[分阶段复测记录](../../../docs/java-compatibility-followup-2026-12.md)。
 
 ## 环境
 
@@ -47,6 +55,7 @@ uv run --locked python -m scripts.java_regression --run-release --out ~/jolink-r
 
 # 分批、按项目抽测。多个 --suite 或 --project 可以重复传
 uv run --locked python -m scripts.java_regression --run-release --suite jre-60 --rounds 1
+uv run --locked python -m scripts.java_regression --run-release --suite jre-25 --rounds 1
 uv run --locked python -m scripts.java_regression --run-release --project spring-guides/gs-rest-service --project jkazama/sample-boot-jpa
 
 # 从本机镜像 OWNER/REPO 取 Git 对象（普通克隆或裸仓库均可），不会读取工作树修改

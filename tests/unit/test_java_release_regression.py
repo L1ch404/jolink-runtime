@@ -21,16 +21,16 @@ def example(**kwargs):
 
 def test_release_suites_keep_original_cohorts_and_support_additions():
     all_cases = cases()
-    for name, size in (("jre-40", 40), ("jre-60", 60)):
+    for name, size in (("jre-40", 40), ("jre-60", 60), ("jre-25", 25)):
         cohort = [c for c in all_cases if c.suite == name]
         assert len({c.repo for c in cohort}) == size
         assert len({c.commit for c in cohort}) == size
-    assert len({c.repo for c in cases(suites=["jre-40", "jre-60"])}) == 100
+    assert len({c.repo for c in cases(suites=["jre-40", "jre-60", "jre-25"])}) == 125
     assert cases(projects=["spring-guides/gs-rest-service"], suites=["jre-40"])[0].root == "complete"
 
 
 @pytest.mark.parametrize("change", [{"commit": "main"}, {"commit": "abc123"}, {"root":"../other"},
-                                     {"edit":"/tmp/X.java:1"}, {"edit":"A.java:0"}])
+                                     {"edit":"/tmp/X.java:1"}, {"edit":"A.java:0"}, {"edit": ""}])
 def test_bad_pins_and_escaping_edits_fail_before_execution(change):
     with pytest.raises(ValueError):
         example(**change)
@@ -115,6 +115,18 @@ def test_no_false_green_from_empty_skipped_or_failed_reports(tmp_path):
     assert xml_results([], "pkg.AddTest")["tests"] == 0
 
 
+def test_testng_mirror_counts_once_without_collapsing_parameterized_tests(tmp_path):
+    report = tmp_path / "TEST-pkg.AddTest.xml"
+    mirror = tmp_path / "junitreports" / report.name
+    mirror.parent.mkdir()
+    xml = '<testsuite>' + '<testcase classname="pkg.AddTest" name="add"/>' * 2 + '</testsuite>'
+    report.write_text(xml)
+    mirror.write_text(xml)
+    assert xml_results([report, mirror], "pkg.AddTest")["passed_count"] == 2
+    # Only fresh files are supplied. Don't hide results behind a stale parent.
+    assert xml_results([mirror], "pkg.AddTest")["passed_count"] == 2
+
+
 def test_jdt_rss_excludes_test_jvm_and_unobserved_builds():
     start = datetime(2026, 12, 10).timestamp()
     memory = Memory(1)
@@ -162,9 +174,22 @@ def test_listing_never_starts_a_run(tmp_path, monkeypatch, capsys):
     assert not (tmp_path / "results").exists()
 
 
+def test_reference_pins_are_visible_but_not_executable(tmp_path, monkeypatch, capsys):
+    only = example(edit="", reference_only="requires isolated review")
+    monkeypatch.setattr(cli, "cases", lambda **kw: [only])
+    monkeypatch.setattr(cli, "execute", lambda *args: pytest.fail("must not run reference cases"))
+    assert cli.main(["--list"]) == 0
+    assert "reference only: requires isolated review" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--run-release", "--out", str(tmp_path / "results")])
+    assert exc.value.code == 2
+    assert not (tmp_path / "results").exists()
+
+
 def test_resume_retries_only_failures_and_reports_each_project_once(tmp_path, monkeypatch):
     runs = []
-    cases = [example(repo="first/repo"), example(repo="second/repo")]
+    cases = [example(repo="first/repo"), example(edit="", reference_only="not executable"),
+             example(repo="second/repo")]
     monkeypatch.setattr(cli, "cases", lambda **kw: cases)
     monkeypatch.setattr(cli, "git", lambda *args: "revision")
 

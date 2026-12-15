@@ -2,6 +2,45 @@
 
 更新：2026-12-15。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
+## 12 月 15 日：新增原生主编译通过的 25 项
+
+[固定清单](../tests/regression/java/jre-25.json)与原 100 项无重叠。Dot 使用 `bc52398`，仅保留原生
+`compile` / `classes` 成功的样本；其余 75 项缺少逐项证据，不计作 joLink 失败，也不能外推陌生项目成功率。
+本地在 `bdb0f1f` 上针对异常项复测 Fast Test，未对全部 25 项做新一轮全量验收。
+
+- **编译**：16 项 JDT 首编及编辑后字节码通过；1 项 JDT 主编译失败；3 项走原生；5 项准备失败。
+- **选测**：14 项 JDT、2 项原生后端选测通过；3 项跑到测试但未通过，6 项未进入测试。
+  WebMagic 的 5/6 是 5 过、1 个 `@Ignore`，原生与 MCP 一致。不能把编译成功等同于测试成功。
+
+### 可复现的产品差异（按机制分组）
+
+| 问题 | 实测与归因 | 通用方向 |
+|---|---|---|
+| Gradle 内部 API 版本差异 · c011 Brigadier | Gradle 4.10.2 + JDK 8 原生 `StringReaderTest` 65/65；Probe 在 settings 阶段找不到 `ExecuteTaskBuildOperationType$Details`。旧版在 `org.gradle.internal.execution`，而 [配置输入监听器](../java/gradle-probe/src/main/java/io/jolink/gradle/GradleConfigurationInputs.java) 静态引用新版包。 | 把构建事件读取隔离在版本适配层；分别验收普通工程、buildSrc 和脚本失效。先解决 Probe 无法加载，再查后续 API，不能只删监听。 |
+| Java 编译平台语义 · c014 Dilithium | JDK 17 的原生 `PerfTest` 1/1。POM 只设 source/target 8，未设 release；[平台选择](../src/jolink_runtime/launch/maven_module_world.py) 实测给 JDT 选了 JDK 8，缺少 `Provider(String,String,String)`。最小例 javac 17 的 source/target 8 能编，release 8 不能编；前者用 Java 8 运行抛 `NoSuchMethodError`。 | 区分字节码级别和可见 API，保留显式 release、平台类库和编译工具链约束。用 17→8 两种配置及 8/17 真实运行验证，不能一律放开高版本 API。 |
+| Spring Boot 编译前配置变化 · c035 | 原项目 Probe 为 `CUSTOM_COMPILE_ACTION`。Gradle 任务图显示主、测试及 AOT 测试编译都有 `ConfigurationProcessorCompilerArgsConfigurer`。本机插件 3.5.16、4.1.1 是已识别的 `AdditionalMetadataLocationsConfigurer`，4.0.10、4.2.0 是另一实现；后者还设置描述缓存位置。 | [编译动作判定](../java/gradle-probe/src/main/java/io/jolink/gradle/JavaCompileActions.java) 目前绑定内部类名。按可建模的参数、处理器路径及额外输入输出区分配置和真正改变产物的动作，不任意执行未知动作。单独验证 AOT 任务和处理器开关，不能预判只改这里就能走 JDT。 |
+| 上游多次编译与自举处理器 · c033 light-4j | `mask` 两边 8/8，编辑标记也通过，但整个模块链由 Maven 编译。`config` 先以 `-proc:none` 单编处理器，再执行 `compile-project`；实测 `compilerNativeSourcePasses=true`，下游处理器路径包含该模块输出。 | 复用已有上游制品缓存，先让 Maven 完成有顺序要求的模块并发布处理器制品，下游再判断 JDT 可用性；验证处理器改动、删除、重开和无改动复用。 |
+| javac 专属参数触发不必要回退 · c044 AntiVPN | 原项目 Gradle 9.5.0 通过 1/1，MCP 记录 `UNMAPPED_COMPILER_ARGUMENT`。主模块、上游和 testFixtures 都带 `-XDignore.symbol.file`。最小例只加这一个参数就改走原生；原项目固定仓库优先级、用临时 init 脚本只撤此参数，JDT 编译 90 个文件、1/1 通过。 | 区分平台符号可见性需求和历史兼容参数。优先复用已有的首次编译验证和后端缓存，并覆盖真依赖非公开 API 的反例；不把整类 `-XD` 当警告忽略。 |
+
+AntiVPN 的原样和撤参对照均通过原生选测、MCP 冷跑、复用与一次编辑后的字节码检查。
+撤参后首编 90、复跑 0、编辑 1 个文件，实际为 INCREMENTAL。单次编辑端到端分别为 7.32 秒和
+1.65 秒；两轮联网条件不同且各一次，只作方向性参考。撤参是临时试验，清单保留原配置。
+
+### 准备失败与测试运行条件
+
+- c051 Cactoos 4/4、c070 Twitter Anomaly Detection 23/23、c079 ApplicationPower 1/1、c098 boot-plus 7/7：
+  Dot 只留下 `FAST_TEST_BOOTSTRAP_FAILED`。同项目、同选测在 `bc52398` 和当前版本上均通过真实 MCP，
+  当前版本无改动复跑和编辑字节码也通过。原始 Maven settings、依赖缓存与网络条件未还原；
+  不能认定修复或归因网络。下次保留 Maven 失败 goal、最内层异常和仓库 ID。
+  Cactoos 本机原生 `test` 另在 `hone:pull` 缺少 Docker，不能声称原生测试对照通过。
+- c034 Eventuate：原生 Gradle 与 MCP 的 Spring 容器同样缺少 `eventuatelocal.kafka.bootstrap.servers`；
+  c035 Spring AI：两边均在创建 Ollama 容器时找不到 Docker。本地将 Ollama 地址隔离，未拉取用户模型。
+  这两项需独立服务环境再跑，不能从 Dot 的 0/1 反推当时的异常。
+- c045 marshalsec：Dot 报告主编译与增量通过、选测 0/17，没有原生同测或异常。该选测涉及不安全反序列化，
+  仅保留登记，不在发版脚本执行，不算通过。
+- 回归脚本：c070 原生实际 23 项；Surefire 和 TestNG 的 `junitreports/` 同时写出同名 XML。
+  同轮双份报告只计一次，保留参数化调用；修正后两边冷跑和编辑后均为 23 项。
+
 ## 12 月 15 日：百项回归剩余问题（P2）
 
 以下是固定提交的定向复测和待办，不是重新跑完 100 项后的通过率。原报告和仓库回归集

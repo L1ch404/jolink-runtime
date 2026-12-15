@@ -104,9 +104,16 @@ def main(argv=None):
         p.error(str(e))
     if opts.list:
         for case in selected:
-            print(case.key, case.commit, case.build, case.jdk, case.test)
+            info = f" [reference only: {case.reference_only}]" if case.reference_only else ""
+            print(case.key, case.commit, case.build, case.jdk, case.test + info)
         print(f"{len(selected)} cases")
         return 0
+    for case in selected:
+        if case.reference_only:
+            print(f"Skipping {case.key}: {case.reference_only}", flush=True)
+    selected = [case for case in selected if not case.reference_only]
+    if not selected:
+        p.error("selection contains only reference cases")
     if opts.offline and not opts.sources:
         p.error("offline runs require --sources")
     if opts.retry_failed and not opts.resume or opts.resume and not opts.out:

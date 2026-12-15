@@ -1,0 +1,215 @@
+[
+  {
+    "repo": "ion-fusion/fusion-java",
+    "commit": "7d3225350d922cb64ba6664b81b26432e9c12b14",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "runtime",
+    "test": "dev.ionfusion.fusion.DotTest",
+    "edit": "runtime/src/main/java/dev/ionfusion/fusion/Syntax.java:29"
+  },
+  {
+    "repo": "davidmoten/aws-maven-plugin",
+    "commit": "f608bd117bd8a36c506caa103d41815da7e793a4",
+    "build": "maven",
+    "jdk": 17,
+    "test": "com.github.davidmoten.aws.maven.UtilTest",
+    "edit": "src/main/java/com/github/davidmoten/aws/maven/Util.java:13"
+  },
+  {
+    "repo": "Mojang/brigadier",
+    "commit": "9ba4f13c0fe82b07c08c2dc2d8043f075ffd0d98",
+    "build": "gradle",
+    "jdk": 8,
+    "test": "com.mojang.brigadier.StringReaderTest",
+    "edit": "src/main/java/com/mojang/brigadier/StringReader.java:26"
+  },
+  {
+    "repo": "NitorCreations/java8-utils",
+    "commit": "2e28c7f2d2848cd969fc7466adc44b9ccb9ebf69",
+    "build": "maven",
+    "jdk": 17,
+    "test": "com.nitorcreations.streams.NMappersTest",
+    "edit": "src/main/java/com/nitorcreations/streams/NMappers.java:47"
+  },
+  {
+    "repo": "mthiim/dilithium-java",
+    "commit": "d671f12f5d940bb010c9c1ec61aa1aad577c6181",
+    "build": "maven",
+    "jdk": 17,
+    "test": "net.thiim.dilithium.test.PerfTest",
+    "edit": "src/main/java/net/thiim/dilithium/interfaces/DilithiumParameterSpec.java:55"
+  },
+  {
+    "repo": "1chz/realworld-java21-springboot3",
+    "commit": "93e018e9a769dadae5a80b922d649bd7c79545cd",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "module/core",
+    "test": "io.zhc1.realworld.model.TagTest",
+    "edit": "module/core/src/main/java/io/zhc1/realworld/model/Tag.java:37"
+  },
+  {
+    "repo": "dpaukov/combinatoricslib3",
+    "commit": "42b8f5d7a6949b6e27b2464f909d7078cb95809a",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.paukov.combinatorics3.KPermutationTest",
+    "edit": "src/main/java/org/paukov/combinatorics3/Generator.java:25"
+  },
+  {
+    "repo": "cloud-gov/cf-hello-worlds",
+    "commit": "c9eebcd5d539c55b829d4d557a041c769d636ed5",
+    "build": "maven",
+    "jdk": 17,
+    "root": "java-hello",
+    "test": "gov.cloud.eng.helloworld.HelloWorldApplicationTests",
+    "edit": "java-hello/src/main/java/gov/cloud/eng/helloworld/HelloController.java:10"
+  },
+  {
+    "repo": "komamitsu/jackson-dataformat-msgpack",
+    "commit": "06174f2e23f8fae2b4afe572f9ce9c99f7a6ba68",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "org.komamitsu.jackson.dataformat.msgpack.NestedUsageTest",
+    "edit": "src/main/java/org/komamitsu/jackson/dataformat/msgpack/MessageFormat.java:81"
+  },
+  {
+    "repo": "code4craft/webmagic",
+    "commit": "67816a19d68a4fec4657bf1336227e046e251df2",
+    "build": "maven",
+    "jdk": 17,
+    "module": "webmagic-core",
+    "test": "us.codecraft.webmagic.HtmlTest",
+    "edit": "webmagic-core/src/main/java/us/codecraft/webmagic/selector/Html.java:55"
+  },
+  {
+    "repo": "BillSchofield/TDDIntro",
+    "commit": "1a6ee21201be064708719636a7f9b17833fcd7c7",
+    "build": "gradle",
+    "jdk": 21,
+    "test": "com.thoughtworks.tddintro.resources.demeter.CarTest",
+    "edit": "src/main/java/com/thoughtworks/tddintro/resources/demeter/Car.java:11"
+  },
+  {
+    "repo": "networknt/light-4j",
+    "commit": "1f9a11cab6982b6224b0d16fbacedb3d13c923a8",
+    "build": "maven",
+    "jdk": 25,
+    "module": "mask",
+    "test": "com.networknt.mask.MaskTest",
+    "edit": "mask/src/main/java/com/networknt/mask/Mask.java:65"
+  },
+  {
+    "repo": "eventuate-tram/eventuate-tram-examples-java-spring-todo-list",
+    "commit": "11a4e2342f92d66b351b985b2195d136a6c09bb2",
+    "build": "gradle",
+    "jdk": 21,
+    "root": "multi-module",
+    "module": "todo-view-service",
+    "test": "io.eventuate.tram.examples.todolist.view.ViewModuleTest",
+    "edit": "multi-module/todo-view-service/src/main/java/io/eventuate/tram/examples/todolist/view/TodoMain.java:10"
+  },
+  {
+    "repo": "ThomasVitale/llm-apps-java-spring-ai",
+    "commit": "42bdf6ddd765b2da63fbc2c7563e663994ec93f1",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "use-cases/chatbot",
+    "test": "com.thomasvitale.ai.spring.ChatbotTests",
+    "edit": "use-cases/chatbot/src/main/java/com/thomasvitale/ai/spring/ChatbotController.java:25"
+  },
+  {
+    "repo": "kawasima/websocket-classloader",
+    "commit": "e95784f31b4939e2f441d66f642e412f2f296c45",
+    "build": "maven",
+    "jdk": 21,
+    "test": "net.unit8.wscl.util.PropertyUtilsTest",
+    "edit": "src/main/java/net/unit8/wscl/util/PropertyUtils.java:34"
+  },
+  {
+    "repo": "pippo-java/pippo",
+    "commit": "31fc4542c057d1a16eb3c1a7c0c5d8c979caedc0",
+    "build": "maven",
+    "jdk": 17,
+    "module": "pippo-core",
+    "test": "ro.pippo.core.RequestTest",
+    "edit": "pippo-core/src/main/java/ro/pippo/core/Request.java:88"
+  },
+  {
+    "repo": "Netflix/Hystrix",
+    "commit": "5ce3bc58c38e7ca60ef2fe0e516e390e294ad941",
+    "build": "gradle",
+    "jdk": 17,
+    "module": "hystrix-core",
+    "test": "com.netflix.hystrix.HystrixTest",
+    "edit": "hystrix-core/src/main/java/com/netflix/hystrix/Hystrix.java:42"
+  },
+  {
+    "repo": "funkemunky/AntiVPN",
+    "commit": "bcd30595aa8db41ecbd077f6ed24714e7ab1edcf",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "Bukkit/Plugin",
+    "test": "dev.brighten.antivpn.bukkit.BukkitPlayerTest",
+    "edit": "Bukkit/Plugin/src/main/java/dev/brighten/antivpn/bukkit/BukkitPlayer.java:37"
+  },
+  {
+    "repo": "mbechler/marshalsec",
+    "commit": "243c5aa878b7385ca91c6c17c31eef6dc39f6a6b",
+    "build": "maven",
+    "jdk": 17,
+    "test": "GadgetsTest",
+    "reference_only": "Excluded from local execution: unsafe deserialization test workload."
+  },
+  {
+    "repo": "PwnPress/pwnpress-cli",
+    "commit": "821380f447f67f63203b60cfae58c43eb5e3cf40",
+    "build": "maven",
+    "jdk": 21,
+    "test": "org.pwnpress.utils.CustomFormatTest",
+    "edit": "src/main/java/org/pwnpress/utils/CustomFormat.java:9"
+  },
+  {
+    "repo": "yegor256/cactoos",
+    "commit": "5c4b0406f853229b8e0b2647646c8d42ccde89ee",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.cactoos.TextTest",
+    "edit": "src/main/java/org/cactoos/text/TextEnvelope.java:31"
+  },
+  {
+    "repo": "fangyidong/json-simple",
+    "commit": "92a6a00c8a8b9f554d86c8142601e27e1c0eb356",
+    "build": "maven",
+    "jdk": 17,
+    "test": "org.json.simple.Test",
+    "edit": "src/main/java/org/json/simple/ItemList.java:38"
+  },
+  {
+    "repo": "ruananswer/twitter-anomalyDetection-java",
+    "commit": "60b6dfdae3d1f81144ccb1c10faa58f54c3185e0",
+    "build": "maven",
+    "jdk": 17,
+    "test": "com.github.ruananswer.stl.STLTest",
+    "edit": "src/main/java/com/github/ruananswer/stl/STLUtility.java:9"
+  },
+  {
+    "repo": "shalousun/ApplicationPower",
+    "commit": "705f6c5f07a4443035f94713adb7cb12276d5331",
+    "build": "maven",
+    "jdk": 17,
+    "module": "common-util",
+    "test": "com.power.common.util.IpUtilTest",
+    "edit": "common-util/src/main/java/com/power/common/util/IpUtil.java:35"
+  },
+  {
+    "repo": "zhouxx/boot-plus",
+    "commit": "c4c065aa877785bb9690366c8ec280d2843cac9f",
+    "build": "maven",
+    "jdk": 17,
+    "module": "boot-plus-routing-datasource",
+    "test": "com.alilitech.datasource.routing.aop.DynamicDataSourceAspectTest",
+    "edit": "boot-plus-routing-datasource/src/main/java/com/alilitech/datasource/routing/aop/DynamicDataSourceAspect.java:57"
+  }
+]
