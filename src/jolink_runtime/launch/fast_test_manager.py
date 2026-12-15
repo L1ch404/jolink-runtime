@@ -961,8 +961,7 @@ class FastTestManager:
             "-Dstyle.color=never",
             "-f",
             str(workspace.root_pom),
-            "-s",
-            str(prepared_probe.settings_file),
+            *prepared_probe.settings_arguments,
             f"-Dmaven.repo.local={local_repository}",
             *REQUESTED_TEST_PROPERTIES,
         ]

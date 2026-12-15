@@ -1,4 +1,4 @@
-"""Run selected Maven test goals against JDT output, never the compile lifecycle."""
+"""Run selected Maven metadata and test goals against JDT output, never the compile lifecycle."""
 
 from __future__ import annotations
 
@@ -53,6 +53,23 @@ def _resources(module, destination, field="test_resource_roots"):
 
 class MavenTestPost:
     @classmethod
+    def for_launch(cls, prepared, compiler):
+        plan = prepared.jdt_build_world_plan
+        post = cls.create(plan, compiler, {
+            "inputs": plan.configuration_stamps,
+            "environment_inputs": {},
+            "preparation_stamps": plan.preparation_baseline or {},
+        })
+        if post:
+            post.build_jdk = prepared.build_jdk
+            post.module_root = plan.module_root
+        return post
+
+    def update_application(self, result, run):
+        self.observe(result)
+        return result.compile_ok and self.ensure_outputs(self.build_jdk, self.module_root, run) is not None
+
+    @classmethod
     def create(cls, world, compiler, snapshot):
         plan = next((m["maven_post"] for m in world.modules if "maven_post" in m), None)
         if plan:
@@ -65,13 +82,17 @@ class MavenTestPost:
         self.modules = world.modules
         self.tasks = {module_name(m["module_root"]): m for m in self.modules if m.get("post_test_executions")}
         self.kinds = {k for m in self.tasks.values() for k in m["post_test_kinds"]}
+        self.main_only = self.kinds == {"plugin-descriptor"}
         self.root = compiler.root / "post-test"
         self.test_outputs = {
             compiler.private_project / (name + "_test") / "bin": self.root / name / "classes"
             for name, m in self.tasks.items() if {"test-tree", "test-compiler"}.intersection(m["post_test_kinds"])
         }
-        self.test_encodings = {p["name"]: p["source_encoding"] for p in compiler.projects
-                               if p.get("scope") == "test"}
+        self.descriptors = {name: self.root / name / "main-resources" for name, m in self.tasks.items()
+                            if "plugin-descriptor" in m["post_test_kinds"]}
+        self.doc_encodings = {p["name"]: p["source_encoding"] for p in compiler.projects
+                              if p["name"] in self.descriptors or
+                              (p.get("scope") == "test" and "descriptors" in self.kinds)}
         self.state_file = self.root / "state.json"
         self.inputs = [p for m in self.tasks.values() for p in m["post_test_inputs"]]
         self.resources = {}
@@ -114,27 +135,32 @@ class MavenTestPost:
     def _signature(self, relative):
         if relative.endswith(".class"):
             _, path = self.compiler.class_file(relative)
-            return _shape(path, "descriptors" in self.kinds)
-        # Plexus also consumes source Javadoc, even when the class bytes are identical.
+            return _shape(path, "descriptors" in self.kinds or bool(self.descriptors))
+        # Both metadata generators consume Javadoc even when bytecode is identical.
         path = self.compiler.private_project / relative
-        encoding = self.test_encodings[relative.split("/", 1)[0]]
+        encoding = self.doc_encodings[relative.split("/", 1)[0]]
         return _digest(javadoc_declarations(path.read_bytes(), encoding))
 
     def _files(self, build):
         if build is not None:
-            yield from build.changed_classes
-            if "descriptors" in self.kinds:
-                yield from (s for s in build.compiled_source_units if "_test/src/" in s)
+            yield from (p for p in build.changed_classes if self._relevant(p))
+            if self.doc_encodings:
+                yield from (s for s in build.compiled_source_units if s.partition("/")[0] in self.doc_encodings)
             return
         # Cold baseline (also used after an interrupted or failed post step).
         for project in self.compiler.projects:
+            if self.main_only and project.get("scope") == "test":
+                continue
             name = project["name"]
             private = self.compiler.private_project / name
             for path in (private / "bin").rglob("*.class"):
                 yield name + "/" + path.relative_to(private / "bin").as_posix()
-            if "descriptors" in self.kinds and project.get("scope") == "test":
+            if name in self.doc_encodings:
                 for path in (private / "src").rglob("*.java"):
                     yield path.relative_to(self.compiler.private_project).as_posix()
+
+    def _relevant(self, path):
+        return not self.main_only or not path.partition("/")[0].endswith("_test")
 
     def observe(self, build):
         if self.state is None:
@@ -155,8 +181,8 @@ class MavenTestPost:
                 build.changed_classes, build.deleted_classes, build.changed_resources, build.deleted_resources
             ) for p in paths)
         else:
-            changed = bool(build.deleted_classes or build.deleted_source_units or
-                           build.changed_resources or build.deleted_resources)
+            changed = any(self._relevant(p) for paths in (build.deleted_classes, build.deleted_source_units,
+                          build.changed_resources, build.deleted_resources) for p in paths)
             for path in (*build.deleted_classes, *build.deleted_source_units):
                 self.shapes.pop(path, None)
             for path in self._files(build):
@@ -167,6 +193,7 @@ class MavenTestPost:
             self.invalidate()
 
     def _outputs(self):
+        yield from self.descriptors.values()
         for name, module in self.tasks.items():
             tests = Path(module["test_output_directory"])
             for output in map(Path, module["post_test_outputs"]):
@@ -176,31 +203,41 @@ class MavenTestPost:
                     yield output
 
     def ensure(self, project, attempt, supervisor):
+        def run(spec):
+            attempt.state = "compiling"
+            result = supervisor.run(spec, owner=attempt.owner)
+            attempt.require_not_cancelled()
+            return result
+
+        elapsed = self.ensure_outputs(project.build_jdk, project.module_root, run, attempt.bootstrap_timeout_seconds)
+        if elapsed is not None:
+            attempt.post_test_ms = elapsed
+            if self.test_outputs:
+                project.merged_test_module = None
+
+    def ensure_outputs(self, build_jdk, module_root, run, timeout=900):
         inputs = preparation_stamps(self.inputs)
         if (self.state is not None and self.state["inputs"] == inputs and
                 all(path.is_dir() for path in self.test_outputs.values()) and
                 self.state["outputs"] == preparation_stamps(self._outputs())):
             return
         self.invalidate()
-        attempt.state = "compiling"
         started = time.monotonic()
         self.root.mkdir(exist_ok=True)
         with TemporaryDirectory(dir=self.root) as temp:
-            self._execute(Path(temp), project, attempt, supervisor)
-        if self.test_outputs:
-            # A Mojo can change more than the JDT delta.
-            project.merged_test_module = None
+            self._execute(Path(temp), build_jdk, module_root, run, timeout)
         if self.shapes is None:
             self.shapes = {} if self.test_outputs or self.kinds == {"archive"} else {p: self._signature(p) for p in self._files(None)}
         state = {"config": self.config, "inputs": inputs, "outputs": preparation_stamps(self._outputs()),
                  "shapes": self.shapes}
         _atomic_json(self.state_file, state)
         self.state = state
-        attempt.post_test_ms = round((time.monotonic() - started) * 1000, 1)
+        elapsed = round((time.monotonic() - started) * 1000, 1)
         logger.info("maven.post_test.completed goals=%s elapsed_ms=%s",
-                    [m["post_test_executions"] for m in self.tasks.values()], attempt.post_test_ms)
+                    [m["post_test_executions"] for m in self.tasks.values()], elapsed)
+        return elapsed
 
-    def _execute(self, directory, project, attempt, supervisor):
+    def _execute(self, directory, build_jdk, module_root, run, timeout):
         probe = prepare_execution_probe(self.plan, directory)
         manifest = ET.Element("modules")
         for module in self.modules:
@@ -215,7 +252,7 @@ class MavenTestPost:
                 # Never merge stale plugin products from a previous invocation.
                 staged = build / tests.relative_to(original)
                 staged.mkdir(parents=True)
-                if self.test_outputs:
+                if self.test_outputs or name in self.descriptors:
                     # Plugins may refer to either build.directory/classes or
                     # outputDirectory. Keep both in the same private build.
                     main = build / Path(module["output_directory"]).relative_to(original)
@@ -225,7 +262,7 @@ class MavenTestPost:
                     classes = main
                 if self.test_outputs or name in self.merge or "archive" in self.kinds:
                     _resources(module, staged)
-                if test_classes.is_dir():
+                if not self.main_only and test_classes.is_dir():
                     shutil.copytree(test_classes, staged, dirs_exist_ok=True)
                 test_classes = staged
             entry = ET.SubElement(manifest, "module", root=module["module_root"],
@@ -237,21 +274,32 @@ class MavenTestPost:
 
         log = self.root / "maven.log"
         root = Path(self.plan["build_root"])
-        command = maven_execution_command(self.plan, root, project.module_root, probe, manifest, post_only=True)
-        result = supervisor.run(BuildOperationSpec(
-            argv=command, cwd=root, environment=JavaToolchainResolver.maven_environment(project.build_jdk),
-            output_capture=log, operation_name="maven_test_post", timeout_seconds=attempt.bootstrap_timeout_seconds,
+        command = maven_execution_command(self.plan, root, module_root, probe, manifest, post_only=True)
+        result = run(BuildOperationSpec(
+            argv=command, cwd=root, environment=JavaToolchainResolver.maven_environment(build_jdk),
+            output_capture=log, operation_name="maven_test_post", timeout_seconds=timeout,
             max_output_bytes=16 * 1024 * 1024,
-        ), owner=attempt.owner)
-        attempt.require_not_cancelled()
+        ))
         if not result.succeeded:
-            raise JdtCompileError("MAVEN_TEST_POST_FAILED", "Maven test post-processing failed.",
+            raise JdtCompileError("MAVEN_PLUGIN_DESCRIPTOR_FAILED" if self.main_only else "MAVEN_TEST_POST_FAILED",
+                                  "Maven plugin descriptor generation failed." if self.main_only else "Maven test post-processing failed.",
                                   context={"diagnostics": [{"message": "\n".join(redacted_build_log_tail(log))}],
                                            "compile_log": str(log)})
         for name, module in self.tasks.items():
             self._publish(directory / name, name, module)
 
     def _publish(self, build, name, module):
+        if name in self.descriptors:
+            # Publish metadata only. JDT still owns every class on the runtime path.
+            main = build / Path(module["output_directory"]).relative_to(module["build_directory"])
+            resources = self.descriptors[name]
+            if resources.exists():
+                shutil.rmtree(resources)
+            resources.mkdir(parents=True)
+            for xml in (main / "META-INF/maven").rglob("*.xml"):
+                dest = resources / xml.relative_to(main)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(xml, dest)
         if self.test_outputs:
             staged = build / Path(module["test_output_directory"]).relative_to(module["build_directory"])
             dest = self.test_outputs[self.compiler.private_project / (name + "_test") / "bin"]
@@ -285,7 +333,7 @@ class MavenTestPost:
                 shutil.copy2(staged, output)
 
     def classpath(self, entries):
-        result = list(entries)
+        result = [*self.descriptors.values(), *entries]
         if self.test_outputs:
             # The staged tree already contains the module's prepared resources.
             roots = {Path(r) for module in self.tasks.values() for r in module["test_resource_roots"]}

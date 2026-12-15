@@ -140,8 +140,12 @@ class JdtReloadService:
         started = time.monotonic()
         try:
             result = compiler.compile(sources)
+            post = getattr(session, "maven_post", None)
+            if post:
+                context = runtime._launch_controller.preparation_context(attempt_id)
+                runtime_changed |= post.update_application(result, context.run_operation)
         except JdtCompileError as error:
-            if error.error_code in {"GRADLE_NATIVE_COMPILE_FAILED", "MAVEN_NATIVE_COMPILE_FAILED"}:
+            if error.error_code in {"GRADLE_NATIVE_COMPILE_FAILED", "MAVEN_NATIVE_COMPILE_FAILED", "MAVEN_PLUGIN_DESCRIPTOR_FAILED"}:
                 return RuntimeResult(ok=False, error=str(error), data={
                     "error_code": error.error_code, "applied": False, **error.context})
             if not compiler.ready:
@@ -189,10 +193,10 @@ class JdtReloadService:
                 runtime, action, attempt_id=attempt_id, prepared=prepared, session=session)
             return await_project_restart(runtime, initial, attempt, reason=reason, timing=timing, started=started)
 
+        if runtime_changed:
+            return replace_process("RUNTIME_CONFIGURATION_CHANGED")
         if restart:
             from .project_restart import application_jdk_changed
-            if runtime_changed:
-                return replace_process("RUNTIME_CONFIGURATION_CHANGED")
             if application_jdk_changed(prepared):
                 return replace_process("APPLICATION_JDK_CHANGED")
         if restart and (

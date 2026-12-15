@@ -37,7 +37,12 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
     @Component private org.apache.maven.lifecycle.internal.MojoExecutor mojoExecutor;
 
     public void execute() throws MojoExecutionException {
+        // Maven already loaded the injected repository settings. Downstream
+        // Mojos must see the user's original path, never our disposable copy.
+        File injected = session.getRequest().getUserSettingsFile();
         try {
+            String original = System.getProperty("jolink.probe.userSettings");
+            if (original != null) session.getRequest().setUserSettingsFile(new File(original));
             ConfigurationSnapshot configuration = ConfigurationSnapshot.capture(session.getProjects(), modelProcessor);
             Map<String, MavenProject> projects = new LinkedHashMap<>();
             MavenProject selected = null;
@@ -194,7 +199,6 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 if (prepareCompile.contains(p)) p.setContextValue(ReactorArtifacts.COMPILE, true);
                 if (nativeBuild) {
                     if (p.getContextValue(ReactorArtifacts.KEY) != null) continue;
-                    if (postOnly && !testsRequired.contains(p.getId())) continue;
                     NativeCompilation.execute(session, p, executionPlans, pluginManager, output, testsRequired.contains(p.getId()), getLog());
                     if (!postOnly && packaged.contains(p)) production.execute(p, getLog());
                     continue;
@@ -226,6 +230,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             }
         } catch (Exception error) {
             throw new MojoExecutionException("Unable to resolve reactor Build World", error);
+        } finally {
+            session.getRequest().setUserSettingsFile(injected);
         }
     }
 }

@@ -59,8 +59,10 @@ final class SourcePreparation {
              FrontendResources front = FrontendResources.discover(project, session, resources)) {
             Path build = new File(project.getBuild().getDirectory()).getCanonicalFile().toPath();
             PreparationMapping mapping = new PreparationMapping();
+            boolean plugin = "maven-plugin".equals(project.getPackaging())
+                    || project.getPlugin("org.apache.maven.plugins:maven-plugin-plugin") != null;
             List<Object> tasks = Collections.singletonList(new LifecycleTask(front != null ? "prepare-package" :
-                    tests ? "process-test-classes" : "process-resources"));
+                    tests ? "process-test-classes" : plugin ? "process-classes" : "process-resources"));
             boolean compiledTests = false;
             for (MojoExecution execution : plans.calculateExecutionPlan(session, project, tasks, false).getMojoExecutions()) {
                 String phase = execution.getLifecyclePhase();
@@ -69,13 +71,17 @@ final class SourcePreparation {
                     continue;
                 }
                 boolean resource = ResourcePreparation.handles(execution);
+                // The packaging can bind descriptor without any explicit POM execution.
+                boolean descriptor = "org.apache.maven.plugins".equals(execution.getGroupId())
+                        && "maven-plugin-plugin".equals(execution.getArtifactId()) && "descriptor".equals(execution.getGoal())
+                        && !Boolean.TRUE.equals(project.getContextValue(ReactorArtifacts.COMPILE));
                 // Maven orders goals within a phase. A later goal in test-compile
                 // can already consume bytecode produced by testCompile.
                 boolean afterCompile = tests && ("process-test-classes".equals(phase)
                         || (compiledTests && "test-compile".equals(phase)));
                 boolean lateFrontend = front != null && (front.builds(execution) || front.copies(execution));
-                if ((!MAIN.contains(phase) && !(tests && TEST.contains(phase)) && !afterCompile && !lateFrontend) ||
-                        !(resource || isDeclared(project, execution))) continue;
+                if (!descriptor && ((!MAIN.contains(phase) && !(tests && TEST.contains(phase)) && !afterCompile && !lateFrontend) ||
+                        !(resource || isDeclared(project, execution)))) continue;
                 plans.setupMojoExecution(session, project, execution);
                 RequestedTests.configure(project, execution, execution.getConfiguration());
                 String identity = execution.getGroupId() + ":" + execution.getArtifactId() + ":" + execution.getGoal() + "@" + execution.getExecutionId();
@@ -100,6 +106,11 @@ final class SourcePreparation {
                     executions.add(identity);
                     continue;
                 }
+                if (descriptor) {
+                    post.add(identity);
+                    postKinds.add("plugin-descriptor");
+                    continue;
+                }
                 if (afterCompile) {
                     post.add(identity);
                     PluginParameterExpressionEvaluator evaluator = new PluginParameterExpressionEvaluator(session, execution);
@@ -119,7 +130,10 @@ final class SourcePreparation {
                 Map<String, FileTime> before = resource ? Collections.emptyMap() : namedBuildFiles(paths, build);
                 log.info("joLink source preparation: " + identity + " (" + phase + ")");
                 if (resource) resources.execute(session, project, execution, plugins);
-                else PreparedSourceFile.execute(session, project, execution, plugins, sourceOverrides);
+                else {
+                    resources.observeOutputs(project, tests);
+                    PreparedSourceFile.execute(session, project, execution, plugins, sourceOverrides);
+                }
                 if (replacer != null) replacer.export(execution, resources);
                 // Include newly created output/source roots in the same small
                 // file-input snapshot, so deleting generated outputs refreshes it.
@@ -143,7 +157,7 @@ final class SourcePreparation {
                 else inputs.addAll(paths);
                 executions.add(identity);
             }
-            resources.finish(project, inputs);
+            resources.finish(project, inputs, namedOutputs);
             // The build directory is also injected as general Mojo context
             // (e.g. buildDir/buildDirectory). Its descendants include compiler
             // ledgers and test output, not just preparation inputs. Keep the

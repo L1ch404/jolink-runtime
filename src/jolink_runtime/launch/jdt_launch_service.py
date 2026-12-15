@@ -15,6 +15,7 @@ from .controller import LaunchCancelled, LaunchPipelineFailure
 from .jdt_compile_session import JdtCompileError
 from .jdt_compilation import open_compile_session, initialize_compile_session, accept_compile_session, reuse_compile_session
 from .project_session import JavaProjectSession
+from .maven_test_post import MavenTestPost
 from .runtime_preparation import prepared_runtime
 from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 class JdtLaunchService:
     @staticmethod
-    def runtime_plan(prepared, compiler, output):
+    def runtime_plan(prepared, compiler, output, post=None):
         old_roots = set(prepared.generation_input_roots)
         classpath = []
         inserted = False
@@ -42,6 +43,8 @@ class JdtLaunchService:
         modules = prepared.jdt_build_world_plan.modules
         if modules:
             classpath = list(compiler.runtime_classpath(classpath))
+        if post:
+            classpath = post.classpath(classpath)
         authority = prepared.jvm_plan
         runtime_module_path = None
         if authority.module_launch:
@@ -128,7 +131,8 @@ class JdtLaunchService:
             return None, False
         runtime._project_pipeline.save_cache(fresh, prepared.request)
         output = session.generations.current.output_directory
-        jvm_plan = self.runtime_plan(fresh, compiler, output)
+        session.maven_post = MavenTestPost.for_launch(fresh, compiler)
+        jvm_plan = self.runtime_plan(fresh, compiler, output, session.maven_post)
         entries = jvm_plan.module_path if jvm_plan.module_name else jvm_plan.classpath
         refreshed = replace(prepared, jvm_plan=jvm_plan,
             generation_classpath_index=entries.index(output),
@@ -197,6 +201,9 @@ class JdtLaunchService:
                     context={"error_count": result.error_count,
                              "diagnostics": list(result.diagnostics)},
                 )
+            session.maven_post = MavenTestPost.for_launch(prepared, compiler)
+            if session.maven_post:
+                session.maven_post.update_application(result, context.run_operation)
             accept_compile_session(compiler, workspace)
             session.refresh_compile_ready()
             session.complete_jdt_bootstrap(
@@ -210,7 +217,7 @@ class JdtLaunchService:
                 logger.warning("Build World cache write failed; launch continues.")
 
             generation = session.generations.prepare_startup(compiler.output_directory)
-            plan_for_jvm = self.runtime_plan(prepared, compiler, generation.output_directory)
+            plan_for_jvm = self.runtime_plan(prepared, compiler, generation.output_directory, session.maven_post)
             plan_for_jvm, command = runtime._project_pipeline.materialize_command(
                 plan_for_jvm, jdwp_port=request.jdwp_port,
                 attempt_directory=prepared.attempt_directory,

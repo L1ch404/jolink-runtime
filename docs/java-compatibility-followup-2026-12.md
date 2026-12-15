@@ -37,6 +37,14 @@
 
 ## 100 项复测跟进：Maven 编译后任务和上游依赖
 
+- ANTLR `f78555a0` 的 **Antlr4MojoTest** 是另一个选测，不能和下面的 31 项合并统计。
+  JDK 17、Maven 3.9.9：现已读取 Takari 生成的 `test.properties`、有效的 settings 路径
+  和本轮生成的 `META-INF/maven/plugin.xml`。joLink 与原生 Maven 仍为 0/4，
+  都在 Takari 调用 `DefaultMojoExecutionConfigurator.configure` 时遇到
+  `MojoExecution.getPlugin()` 为空。暂未定位原生失败的更深原因。
+  实测无改动、两次单文件方法体修改和重开 MCP 均未观察到 Maven 子进程；
+  两次增量各编译 1 个文件，总耗时约 0.94 秒（含执行失败的选测）。
+  [独立插件工程](../tests/e2e/test_maven_generated_resources.py)另验资源、描述符和应用行为。
 - Gson `b222bd63`，JDK 17：原生与真实 MCP 均通过 `SubsetTest` 和
   `EnumWithObfuscatedTest`（共 3 项）。JDT 负责 Java 编译，Maven 在私有目录依次
   复制、混淆、回拷。单独破坏混淆配置，连续两次失败均未启动 Runner，恢复配置后

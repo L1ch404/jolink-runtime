@@ -43,6 +43,14 @@ def test_post_only_does_not_change_application_or_require_javac(tmp_path, kind):
     assert target["skipped_compiler_checks"] == ["check"]
 
 
+@pytest.mark.parametrize("tests", [True, False])
+def test_main_descriptor_uses_post_processing_for_launch_and_test(tmp_path, tests):
+    upstream, target = modules(tmp_path, "plugin-descriptor")
+    attach(tmp_path, [upstream, target], tests=tests)
+    assert target["maven_post"]["scope"] == ("test" if tests else "runtime")
+    assert not any("native_compile" in item for item in (upstream, target))
+
+
 @pytest.mark.parametrize(("kinds", "detached"), [
     (["intermediate", "intermediate", "test-tree"], True),
     (["test-compiler", "descriptors"], True),

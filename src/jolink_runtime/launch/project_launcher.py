@@ -421,7 +421,7 @@ class ProjectLaunchPipeline:
         prepared = probe.prepare(attempt_directory=directory / "probe",
             source_settings=settings, local_repository=local_repository, offline=offline)
         command = [*maven.argv_prefix, "--batch-mode", "-f", str(workspace.root_pom),
-            "-s", str(prepared.settings_file), f"-Dmaven.repo.local={local_repository}",
+            *prepared.settings_arguments, f"-Dmaven.repo.local={local_repository}",
             prepared.goal.replace("export-build-world", "export-reactor-world"),
             prepared.artifact_cache_argument,
             f"-Djolink.probe.targetDirectory={module.directory if module else request.project_path}",
@@ -501,7 +501,7 @@ class ProjectLaunchPipeline:
             skipped_compiler_checks=skipped_compiler_checks(modules),
             skipped_build_steps=skipped_preparation_steps(modules),
             modules=modules if len(modules) > 1 or any(target.get(key) for key in
-                ("source_patterns", "native_compile", "enable_preview", "add_modules")) else ())
+                ("source_patterns", "native_compile", "maven_post", "enable_preview", "add_modules")) else ())
         plan = configuration.bind(plan, native=(snapshot,))
         runtime_jdk = self._select_runtime_java(
             context, intent, preferences, plan, build_jdk, log,

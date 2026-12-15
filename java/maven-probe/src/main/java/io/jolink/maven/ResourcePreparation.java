@@ -4,8 +4,10 @@ import java.io.File;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.InputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -24,6 +26,7 @@ final class ResourcePreparation implements AutoCloseable {
     static final String TEST = "jolink.resources.test";
     static final String INPUTS = "jolink.resources.inputs";
     private final Map<Path, Output> outputs = new LinkedHashMap<>();
+    private final Map<Path, Map<Path, FileTime>> observed = new LinkedHashMap<>();
     private final List<Resource> resourceSets = new ArrayList<>();
     private String consumer = "";
     void addSelection(Resource selection) { resourceSets.add(selection); }
@@ -56,17 +59,7 @@ final class ResourcePreparation implements AutoCloseable {
             Path path = new File(outputRoot).getCanonicalFile().toPath();
             if (destination.startsWith(path)) { owner=path; break; }
         }
-        Output prepared = outputs.get(owner);
-        if (prepared == null) {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(
-                (project.getBasedir().getCanonicalPath() + "\n" + owner + consumer).getBytes(StandardCharsets.UTF_8));
-            StringBuilder key = new StringBuilder();
-            for (byte b : hash) key.append(String.format("%02x", b & 255));
-            Path root = Paths.get(System.getProperty("jolink.probe.resourceCache",
-                System.getProperty("user.home") + "/.cache/jolink-runtime/maven-resources"));
-            prepared = new Output(owner, root.resolve(key.toString()));
-            outputs.put(owner, prepared);
-        }
+        Output prepared = output(owner, project);
         output.setValue(prepared.staging.resolve(owner.relativize(destination)).toString());
         try {
             execution.setConfiguration(configured);
@@ -79,7 +72,68 @@ final class ResourcePreparation implements AutoCloseable {
         }
     }
 
-    void finish(MavenProject project, Set<String> inputs) throws Exception {
+    private Output output(Path owner, MavenProject project) throws Exception {
+        Output prepared = outputs.get(owner);
+        if (prepared == null) {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(
+                (project.getBasedir().getCanonicalPath() + "\n" + owner + consumer).getBytes(StandardCharsets.UTF_8));
+            StringBuilder key = new StringBuilder();
+            for (byte b : hash) key.append(String.format("%02x", b & 255));
+            Path root = Paths.get(System.getProperty("jolink.probe.resourceCache",
+                System.getProperty("user.home") + "/.cache/jolink-runtime/maven-resources"));
+            prepared = new Output(owner, root.resolve(key.toString()));
+            outputs.put(owner, prepared);
+        }
+        return prepared;
+    }
+
+    // A Mojo can write directly into the normal output tree. Take one
+    // metadata baseline per scope, not one scan per execution or source edit.
+    void observeOutputs(MavenProject project, boolean tests) throws Exception {
+        if (!observed.isEmpty()) return;
+        Path build = new File(project.getBuild().getDirectory()).getCanonicalFile().toPath();
+        for (String directory : Arrays.asList(project.getBuild().getOutputDirectory(),
+                tests ? project.getBuild().getTestOutputDirectory() : null)) {
+            if (directory == null) continue;
+            Path root = new File(directory).getCanonicalFile().toPath();
+            if (!root.equals(build) && root.startsWith(build)) observed.put(root, resourceTimes(root));
+        }
+    }
+
+    private static Map<Path, FileTime> resourceTimes(Path root) throws IOException {
+        Map<Path, FileTime> times = new HashMap<>();
+        if (Files.isDirectory(root)) {
+            Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+                public FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile() && !file.toString().endsWith(".class"))
+                        times.put(file, attrs.lastModifiedTime());
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        }
+        return times;
+    }
+
+    void finish(MavenProject project, Set<String> inputs, Set<String> namedOutputs) throws Exception {
+        for (Path root : observed.keySet()) {
+            Map<Path, FileTime> before = observed.get(root);
+            for (Map.Entry<Path, FileTime> entry : resourceTimes(root).entrySet()) {
+                Path file = entry.getKey();
+                Path relative = root.relativize(file);
+                // Incremental Mojos can leave an explicitly named output or
+                // an already prepared copy inside their declared tree untouched.
+                if (entry.getValue().equals(before.get(file)) && !inputs.contains(file.toString())) {
+                    Output prior = outputs.get(root);
+                    if (prior == null || !prior.previous.contains(relative)
+                            || !insideDeclaredTree(file, root, inputs)) continue;
+                }
+                Output.copyChanged(file, output(root, project).staging.resolve(relative));
+                namedOutputs.add(file.toString());
+            }
+            // A Mojo's outputDirectory parameter is not a request to monitor
+            // every compiled class. Track the published resources below.
+            inputs.remove(root.toString());
+        }
         for (Output output : outputs.values()) {
             output.publish(true);
             inputs.add(output.directory.toString());
@@ -88,6 +142,12 @@ final class ResourcePreparation implements AutoCloseable {
         project.setContextValue(MAIN, directories(project.getBuild().getOutputDirectory()));
         project.setContextValue(TEST, directories(project.getBuild().getTestOutputDirectory()));
         project.setContextValue(INPUTS, resourceSets);
+    }
+
+    private static boolean insideDeclaredTree(Path file, Path root, Set<String> inputs) {
+        for (Path dir = file.getParent(); !dir.equals(root); dir = dir.getParent())
+            if (inputs.contains(dir.toString())) return true;
+        return false;
     }
 
     private void collectInputs(Xpp3Dom configuration, PluginParameterExpressionEvaluator evaluator,

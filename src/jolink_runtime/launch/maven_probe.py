@@ -59,6 +59,12 @@ class PreparedMavenProbe:
     implementation_id: str
     version: str
     repository_id: str
+    user_settings: Path | None = None
+
+    @property
+    def settings_arguments(self) -> tuple[str, ...]:
+        original = self.user_settings or Path.home() / ".m2/settings.xml"
+        return "-s", str(self.settings_file), f"-Djolink.probe.userSettings={original}"
 
     @property
     def artifact_cache_argument(self) -> str:
@@ -225,6 +231,7 @@ class ProductMavenProbe:
             implementation_id=self.implementation_id,
             version=self.version,
             repository_id=repository_id,
+            user_settings=source_settings,
         )
 
     def _stage(self, repository_root: Path) -> None:

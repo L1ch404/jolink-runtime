@@ -94,7 +94,8 @@ final class NativeCompilation {
                 }
             }
             if (postOnly && post.isEmpty()) return;
-            String last = !tests ? "compile" : post.isEmpty() ? "test-compile" : "process-test-classes";
+            String last = tests ? (post.isEmpty() ? "test-compile" : "process-test-classes")
+                    : (post.isEmpty() ? "compile" : "process-classes");
             for (MojoExecution e : plans.calculateExecutionPlan(session, project,
                     Collections.<Object>singletonList(new LifecycleTask(last)), false).getMojoExecutions()) {
                 String identity = e.getGroupId() + ":" + e.getArtifactId() + ":" + e.getGoal() + "@" + e.getExecutionId();

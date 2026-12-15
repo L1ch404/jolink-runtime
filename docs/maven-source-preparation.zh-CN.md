@@ -1,8 +1,28 @@
 # Maven 源码准备与生成（2026-09-12）
 
+## 2026-12-15：插件生成的资源和描述符
+
+Maven Probe `0.1.0-fasttest97`，Fast Test 模型 v42、启动模型 v35。没有新增 MCP 参数。
+首次使用新版本会刷新旧 Maven 模型；Gradle 缓存版本不变。
+
+- 标准资源目标仍由 Maven 过滤和复制。运行其他准备目标时，Probe 只在准备阶段
+  对比构建目录内主、测试输出树的非 class 文件，吸收本轮写入和明确引用的资源，
+  不把整个原生输出目录加入 classpath。后续仍使用已有的准备快照。未声明且保留原
+  时间戳的原地改写，以及任意外部目录副作用，不保证都能捕获。
+- Maven 启动时加载注入仓库的临时 settings。执行项目 Mojo 时，
+  `session.request.userSettingsFile` 指向项目实际采用的用户配置位置；
+  没有用户配置时遵循默认路径，不把临时文件复制到长期缓存。
+- 按 Maven 执行计划识别 `maven-plugin-plugin:descriptor`，包括默认生命周期绑定。
+  在私有目录用 JDT 编译结果执行真实 Mojo，发布 `META-INF/maven` 下的 XML。
+  选测、启动和 restart 共用处理逻辑，各自复用自己的产物。主类结构、注解、相关
+  Javadoc 或配置变化以及产物丢失时刷新。只改普通方法体或只改单测，不为主描述符
+  重新运行 Maven。生成失败会返回错误并允许重试。这里不承诺任意自定义输出位置、
+  自定义提取器或完整 Maven 打包生命周期。
+
+见[真实 MCP 回归](../tests/e2e/test_maven_generated_resources.py)。
+
 ## 2026-12-14：同一个 Reactor 中的构建插件
 
-Maven Probe `0.1.0-fasttest94`，Fast Test 模型 v41、启动模型 v34。没有新增 MCP 参数。
 Maven 在确定无显式 phase 的 goal 的默认阶段时就要读取插件描述符。因此先用当前会话中的
 有效项目和依赖图，找出所选模块及上游构建步骤使用的本地插件和本地插件依赖。
 只在 pluginManagement 声明、未被使用的插件不需要构建。Surefire/Failsafe 的测试

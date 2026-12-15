@@ -113,7 +113,8 @@ def _config_stub(dest, original, *, imports=True):
 
 
 def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None):
-    post = [m for m in modules if tests and m.get("post_test_executions")]
+    post = [m for m in modules if m.get("post_test_executions")
+            and (tests or "plugin-descriptor" in m.get("post_test_kinds", ()))]
     native = any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
     if not native and not post:
         return
@@ -127,11 +128,12 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
                                   for root, outputs in m.get("prepared_test_outputs", {}).items()},
     }
     kinds = {kind for m in post for kind in m.get("post_test_kinds", ())}
-    test_tree = kinds <= {"intermediate", "test-tree", "test-compiler", "types", "descriptors"} and all(
-        [k for k in m.get("post_test_kinds", ()) if k not in {"types", "descriptors"}][-1:]
-        in (["test-tree"], ["test-compiler"]) for m in post
+    metadata = {"types", "descriptors", "plugin-descriptor"}
+    test_tree = kinds <= metadata | {"intermediate", "test-tree", "test-compiler"} and all(
+        [k for k in m.get("post_test_kinds", ()) if k not in metadata][-1:]
+        in ([], ["test-tree"], ["test-compiler"]) for m in post
     )
-    if (not native and kinds and (kinds <= {"types", "descriptors"} or kinds == {"archive"} or test_tree)
+    if (not native and kinds and (kinds == {"archive"} or test_tree)
             and all(len(m.get("post_test_kinds", ())) == len(m["post_test_executions"]) for m in post)):
         selected = next(m for m in modules if Path(m["module_root"]) == target)
         selected["maven_post"] = dict(plan, build_root=str(build_root))
@@ -163,7 +165,7 @@ def maven_execution_command(plan, directory, target, probe, manifest, *, post_on
         entry = ET.SubElement(manifest, "module", root=root, artifact=jar)
         entry.attrib.update(plan.get("prepared_test_outputs", {}).get(root, {}))
     ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
-    return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), "-s", str(probe.settings_file),
+    return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), *probe.settings_arguments,
             *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
             *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
             *repository_arguments(plan["repository"], **(plan.get("plugin_repository") or {})),
