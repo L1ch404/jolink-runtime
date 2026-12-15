@@ -2,6 +2,8 @@
 
 更新：2026-12-15。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
+长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
 ## 12 月 15 日：新增原生主编译通过的 25 项
 
 [固定清单](../tests/regression/java/jre-25.json)与原 100 项无重叠。Dot 使用 `bc52398`，仅保留原生
