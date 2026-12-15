@@ -146,13 +146,7 @@ class JdtWorkspaceStore:
             else jolink_cache_root() / "jdt-workspaces"
         )
 
-    def claim(
-        self,
-        *,
-        project_root: Path,
-        module_root: Path,
-        identity: dict[str, Any],
-    ) -> JdtWorkspaceLease:
+    def workspace_root(self, project_root: Path, module_root: Path) -> Path:
         project_key = hashlib.sha256(
             (
                 os.path.normcase(str(project_root.resolve(strict=False)))
@@ -160,7 +154,20 @@ class JdtWorkspaceStore:
                 + os.path.normcase(str(module_root.resolve(strict=False)))
             ).encode("utf-8", errors="surrogateescape")
         ).hexdigest()[:24]
-        root = self.root / project_key
+        return self.root / project_key
+
+    def source_index(self, project_root: Path, module_root: Path) -> dict:
+        saved = self._read_json(self.workspace_root(project_root, module_root) / "source-index.json")
+        return saved.get("sources", {}) if saved.get("source_layout") == "package-v1" else {}
+
+    def claim(
+        self,
+        *,
+        project_root: Path,
+        module_root: Path,
+        identity: dict[str, Any],
+    ) -> JdtWorkspaceLease:
+        root = self.workspace_root(project_root, module_root)
         state_file = root / "state.json"
         identity_fingerprint = _fingerprint(identity)
         state = self._read_json(state_file)

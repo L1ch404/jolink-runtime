@@ -36,7 +36,7 @@ from .lombok_capabilities import native_compiler_warnings
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
 from .jdt_compilation import (
     test_compilation_configuration, open_compile_session, initialize_compile_session,
-    accept_compile_session,
+    accept_compile_session, indexed_tests_match,
 )
 from .jdt_modules import ModuleCompileSession
 from .maven_reactor import maven_build_root
@@ -679,8 +679,7 @@ class FastTestManager:
             and project.build_system == provider.kind
             and project.compiler.ready
             and self._test_task_matches(project, attempt)
-            and self._test_selection_in_module(project.compiler.test_source_roots, attempt.tests,
-                                               native=isinstance(project.compiler, GradleNativeSession))
+            and self._test_selection_in_module(project, attempt.tests)
             and self._cache.snapshot_is_current(
                 attempt.project_path, provider.kind, project.configuration_snapshot,
                 build_preferences=preferences,
@@ -696,8 +695,7 @@ class FastTestManager:
         cached = self._cache.load(attempt.project_path, provider.kind, build_preferences=preferences)
         if cached is not None:
             world, build_jdk = cached
-            if self._test_task_matches(world, attempt) and self._test_selection_in_module(world.test_source_roots, attempt.tests,
-                                              native=world.compilation_configuration.get("gradle_native", False)):
+            if self._test_task_matches(world, attempt) and self._test_selection_in_module(world, attempt.tests):
                 project = self._start_build_world(
                     attempt=attempt, world=world, build_jdk=build_jdk
                 )
@@ -715,16 +713,35 @@ class FastTestManager:
         provenance = getattr(world, "runner_support_provenance", {})
         return provenance.get("requested_test_task", "") == getattr(attempt, "test_task", "")
 
-    @staticmethod
-    def _test_selection_in_module(roots, tests, *, native=False):
+    def _test_selection_in_module(self, project, tests):
+        live = isinstance(project, _FastTestProject)
+        model = project.compiler if live else project
+        if live:
+            gradle_native = isinstance(model, GradleNativeSession)
+            jdt = isinstance(model, PersistentJdtCompileSession)
+        else:
+            config = model.compilation_configuration
+            gradle_native = config.get("gradle_native", False)
+            jdt = not (gradle_native or config.get("maven_native"))
+
+        extensions = GradleNativeSession.source_suffixes if gradle_native else (".java",)
+        missing = set()
         for test in tests:
             stem = test.partition("#")[0].split("$")[0].replace(".", "/")
-            names = [stem + ext for ext in (GradleNativeSession.source_suffixes if native else (".java",))]
-            if native and stem.endswith("Kt"):
+            names = [stem + ext for ext in extensions]
+            if gradle_native and stem.endswith("Kt"):
                 names.append(stem[:-2] + ".kt")
-            if not any((root / name).is_file() for root in roots for name in names):
-                return False
-        return True
+            if not any((root / name).is_file() for root in model.test_source_roots for name in names):
+                if not jdt:
+                    return False
+                missing.add(stem + ".java")
+        if not missing:
+            return True
+
+        # Normal layouts never need to open a source index. A live compiler
+        # owns its mapping even if a different session replaces the disk copy.
+        store = None if live else self._cache.workspace_store(project.project_root, project.build_system)
+        return indexed_tests_match(model, project.module_root, missing, store=store)
 
     def _bootstrap(self, attempt: TestAttempt) -> _FastTestProject:
         return self._select_bootstrap(attempt).bootstrap(self, attempt)

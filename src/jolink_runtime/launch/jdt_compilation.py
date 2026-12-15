@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from .build_world_identity import build_world_fingerprint
+from .java_source_layout import source_relative_path
 from .jdt_compile_session import (
     PersistentJdtCompileSession,
     discover_target_system_entries,
@@ -20,6 +21,40 @@ from .maven_native_session import MavenNativeSession
 from .gradle_probe import environment_input_stamps
 
 logger = logging.getLogger(__name__)
+
+
+def indexed_tests_match(model, module_root, paths, *, store=None):
+    """Match the selected test mirror only, never main or upstream test outputs."""
+    modules = getattr(model, "modules", ())
+    prefix = module_name(module_root) + "_test/src/" if modules else "test-src/"
+    target = next((m for m in modules if Path(m["module_root"]) == module_root), {})
+    encoding = target.get("test_compiler", {}).get("source_encoding", model.source_encoding)
+    missing = set(paths)
+    filenames = {path.rsplit("/", 1)[-1] for path in missing}
+    if store is None:
+        entries = model.indexed_sources(filenames)
+    else:
+        entries = store.source_index(model.project_root, module_root).items()
+    for original, (relative, stamp) in entries:
+        if not relative.startswith(prefix) or relative.rsplit("/", 1)[-1] not in filenames:
+            continue
+        source = Path(original)
+        if not any(source.is_relative_to(root) for root in model.test_source_roots):
+            continue
+        current = PersistentJdtCompileSession._source_stamp(source)
+        if current is None:
+            continue
+        path = relative[len(prefix):]
+        if current != tuple(stamp):
+            # An edit can change the declaration without moving the file.
+            declared = source_relative_path(source.read_bytes(), source.name, encoding)
+            if declared is None:
+                continue
+            path = declared.as_posix()
+        missing.discard(path)
+        if not missing:
+            return True
+    return False
 
 
 def module_compiler_options(model):

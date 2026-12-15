@@ -1535,19 +1535,22 @@ class PersistentJdtCompileSession:
         with self._state_lock:
             self._pending_outputs.clear()
 
-    def save_source_index(self) -> None:
-        value = {
-            str(source): [
+    def indexed_sources(self, filenames=None):
+        """Expose the same package layout to live consumers and workspace persistence."""
+        for source, private in self._source_map.items():
+            if filenames is not None and source.name not in filenames:
+                continue
+            yield str(source), [
                 private.relative_to(self.private_project).as_posix(),
                 list(self._source_stamps.get(source, ())),
             ]
-            for source, private in self._source_map.items()
-        }
+
+    def save_source_index(self) -> None:
         path = self.root / "source-index.json"
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps({
             "source_layout": "package-v1",
-            "sources": value,
+            "sources": dict(self.indexed_sources()),
             "compile_state": self._working_compile_state,
             "error_count": self._last_compile_error_count,
             "diagnostics": self._last_compile_diagnostics,
