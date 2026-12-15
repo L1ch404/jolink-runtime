@@ -2,6 +2,45 @@
 
 更新：2026-12-15。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
+## 12 月 15 日：百项回归剩余问题（P2）
+
+以下是固定提交的定向复测和待办，不是重新跑完 100 项后的通过率。原报告和仓库回归集
+有些项目选测不同，复现时以这里标出的测试类为准。
+
+### joLink 待修与性能优化
+
+| 状态 | 证据 | 下一步与验收 |
+|---|---|---|
+| 待修：Maven 同路径资源覆盖 | [ordered-overwrite](../tests/e2e/test_maven_resource_reuse.py) 仍为 XFAIL。多个 goal 先写 A 再覆盖为 B；另一入口从头准备时，最终字节仍为 B，但文件时间戳改变，可能触发额外准备。尚未发现最终内容错误。 | 记录每个 goal 的写入和下游读取顺序，保留中间消费者对 A 的可见性。分别从 Fast Test 和启动进入，确认最终字节不变时不会使另一入口的缓存失效；真正改成 C 时两边都要更新。 |
+| 待优化：Google Truth `d14afb50` | `core/PathSubjectTest` 通过。无改动约 0.59 秒；两次修改 `Fact.java` 后总耗时 3.55–3.75 秒，其中 Maven 准备 2.76–2.84 秒。JDT 复用同一个 Worker，实际为增量，各编译 51 个文件。 | AntRun 的 `copy-gwt-files` 确实读取并转换了改动的 Java 源码，不能直接跳过。先分开测 Maven 启动、复制和转换成本，再评估按受影响输出更新；校验 GWT 副本、删除和重开。 |
+| P2-1 暂缓：Javalin `87182751` | 原选测 `io.javalin.TestRequest_Java` 在 JDT 编译时无法解析 Kotlin 提供的类型，如 `JavalinConfig`。 | 核对 Maven 混编任务顺序、Kotlin 输出和 JDT 实际 classpath。先验证 Java 单独编辑、Kotlin API 变化及无改动复用，不预判是 ECJ 语法问题。 |
+| P2-2 暂缓：Checkstyle `2e146b00` | 原选测 `ApiUtilTest` 遇到 `MAVEN_COMPILER_EXECUTION_AMBIGUOUS`；单独启动 CLI 时 `org.apache.commons.beanutils` 模块无法解析。与下文 U5 的注解位置差异是不同问题。 | 分别核对多次 `testCompile` 的输入、输出与执行顺序，以及 CLI 的模块路径。修复后分开验证选测和启动／restart。 |
+
+### P2-3：原生也失败，需进一步取证
+
+- **ANTLR `f78555a0`**：`Antlr4MojoTest` 在 JDK 17、Maven 3.9.9 下仍为 0/4。
+  joLink 的资源、临时配置和描述符缺口已修复。下一步先在原生 Maven 中缩小
+  Takari 构造 `MojoExecution` 的失败条件；取得原生通过的组合后，用相同版本和选测复验。
+  [复测详情](#100-项复测跟进maven-编译后任务和上游依赖)。
+- **PiggyMetrics `6bb2cf9d`**：`account-service/AccountRepositoryTest` 在 JDK 17 下失败。
+  原生 Maven 先在 JaCoCo 0.7.6 插桩时退出；仅关闭覆盖率后，原生与 joLink 均因
+  Spring CGLIB 无法反射访问 `java.lang` 失败。单独用测试 classpath 放开该访问后，
+  嵌入式 MongoDB 3.2.2 的旧 macOS 下载地址又返回 403。先在兼容的 JDK 和隔离数据库
+  环境中建立原生基线，不给所有项目默认添加 JVM 开放参数。
+- **数据库前提**：`Mybatis-Spring` 的 `PageMapperTest` 连接本机 MySQL 被拒；
+  `springboot-security-open-template` 的 `contextLoads` 缺少 JDBC URL。原生与 MCP
+  均复现，待有授权的测试数据源后再跑，不能算作选测通过。
+
+### 本轮不再作为 Runner 缺陷跟进
+
+- JUnit Pioneer 原选测从 `1437c2b` 的 0/1 恢复到 1/1；符合 Gradle 过滤规则的
+  `PioneerUtilsTests` 原生与 MCP 均为 23/23。StubbornJava 的 `JsonTest` 两侧都是
+  5 项通过、1 项跳过。
+- 两次增量中，scaffold-clean-architecture、gradle-download-task、gs-actuator-service
+  分别约 23–24 秒、4.9–5.6 秒、2.8–3.0 秒，三者均只重编 1 个文件且未重新准备。
+  主要耗时在 Runner 内；其中 scaffold 的 6 个测试每个都在 `@BeforeEach` 执行 Gradle
+  `wrapper`。这些时间不能直接归因于 JDT 或 Probe。
+
 ## 100 项复测跟进：Gradle 准备阶段（P1-3）
 
 2026-12-14，macOS ARM64；定向复测原来未到 JDT 的 19 项及 WireMock。非同机性能对照。
@@ -145,7 +184,7 @@
 | U5 · Checkstyle | 暂缓。泛型方法类型参数之后的注解归属在新版 ECJ 与原生 Eclipse Java Builder 上都出现 5 条错误。不同于已修的生成步骤和包目录映射。见 [JDT 升级记录](jdt-346-upgrade.zh-CN.md)。 |
 | U8 · Lombok | 除上表外，1.18.20 的部分 `@Builder(toBuilder=true)`、Keyist 使用的 1.18.12 也有历史不兼容证据。不代表所有注解都失败；继续报告实际版本和异常。 |
 | U6 · 准备成本 | MyBatis 的 whitespace 已解决。真实生成器输入变化仍会重新准备，没有逐 goal 的独立调度。 |
-| 资源覆盖 | 多个 Maven goal 先写 A 再覆盖为 B，最终内容相同仍可能改变 mtime、重复 Probe。保留中间消费者的可见性，用[重叠输出用例](../tests/e2e/test_maven_resource_reuse.py)验证。 |
+| 资源覆盖 | 仍为 XFAIL，见[复现条件与验收](#jolink-待修与性能优化)。 |
 | U17 · 处理器文件输入 | 单个绝对路径已跟踪。输出型 `-A` 被当输入会多编一次；相对路径、目录、路径列表、隐式读写尚未完整覆盖。验收增删、恢复、撤参和重开。 |
 | 旧 Gradle 原生缓存 | 5.2.1 上仅改参数 Provider 声明文件，原生 `compileTestJava` 可能仍为 UP-TO-DATE。需区分 joLink 没发现变化和 Gradle 自身跳过任务。 |
 | JRE Worker | 合成处理器自行调用系统 javac 时，JRE 与完整 JDK 行为不同。保留原异常，不把普通 NPE 都判为缺 JDK。未确认是常见项目问题，暂不自动回退。见 [JRE 评估](jdt-worker-jre-evaluation.zh-CN.md)。 |
@@ -163,7 +202,7 @@
 这些不等同于已复现的故障。优先用真实项目证明有影响，再决定是否扩展。
 
 - **Maven**：动态模块路径、非祖先聚合器、特殊 packaging、不同编译输入的多 execution、复杂正则和需要额外 fork 的生成链。区分必要生成、质量检查及会改源码的动作；protobuf / OpenAPI 等应按实际项目验证。
-- **测试后处理**：未知插件、复杂 Ant、归档与索引/描述符混用仍有原生路径。已支持的多模块后处理可能一起失效；需要按受影响输出验证新增、删除、失败重试及 Runner 可见性。Sisu 与 Plexus 已接入，Plexus 对 Javadoc 与声明的关联为词法判断。见[后处理回归](../tests/e2e/test_maven_test_metadata.py)。
+- **生成资源与后处理**：已接入 Sisu、Plexus 和 [Maven 插件描述符](maven-source-preparation.zh-CN.md)。未完整验证未声明且保留时间戳的原地改写、构建目录外的输出、自定义描述符位置或提取器。未知插件、复杂 Ant、归档与索引/描述符混用仍有原生路径。多模块后处理可能一起失效；后续按受影响输出核对。Plexus 对 Javadoc 与声明的关联仍为词法判断。见[后处理回归](../tests/e2e/test_maven_test_metadata.py)。
 - **构建输入（U10/U12/U13）**：远端脚本、内存脚本、插件隐式 I/O、条件文件首次出现、构建中并发编辑不属于完整快照保证。Java 热扫描依赖 mtime/大小，刻意同时保持两者可能漏检。共享 JAR 尚无历史清理策略；缓存 JAR 丢失恢复后，JDT 可能因 classpath 变化重编目标模块。
 - **Gradle（U14）**：常见混编、已声明额外输出、常规 included build 已有实现；仍需覆盖复杂自定义任务/变体、Android、混编 JPMS、未声明副作用及 Test 任务额外的发布/fixture 依赖。见 [Gradle 多模块](gradle-modules.zh-CN.md)。
 - **测试运行**：自定义 Provider / ClassLoader、复杂 suite XML、迟绑定参数和 CLI 属性的完整传递、并行/重试/多 fork、完整 CI 矩阵和外部服务编排。已有开发调度提示，不承诺复刻原生执行顺序。
