@@ -3,10 +3,10 @@ plugins {
 }
 
 group = 'io.jolink'
-version = '0.1.0-modules27'
+version = '0.1.0-modules28'
 
-// Package the same compiler policy in both standalone Java 8 probes.
-compileJava.source('../maven-probe/src/main/java/io/jolink/compiler/ErrorPronePatching.java')
+// Share Java source selection and compiler policy between both Java 8 probes.
+compileJava.source('../maven-probe/src/main/java/io/jolink/compiler')
 
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8

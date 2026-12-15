@@ -424,13 +424,16 @@ class ProjectLaunchPipeline:
             "-s", str(prepared.settings_file), f"-Dmaven.repo.local={local_repository}",
             prepared.goal.replace("export-build-world", "export-reactor-world"),
             prepared.artifact_cache_argument,
-            f"-Djolink.probe.targetDirectory={module.directory}",
+            f"-Djolink.probe.targetDirectory={module.directory if module else request.project_path}",
             f"-Djolink.probe.outputDirectory={prepared.output_directory}", "-Djolink.probe.scope=runtime"]
+        if module is None:
+            command.append(f"-Djolink.probe.mainClass={intent.main_class}")
         if offline: command.append("--offline")
         if preferences.active_profiles: command.extend(["-P", ",".join(preferences.active_profiles)])
-        context.set_build_plan(BuildPlan(build_system="maven", build_root=workspace.build_root,
-            target_module=module.relative_path, build_java_executable=build_jdk.java_executable,
-            compile_required=False))
+        build_plan = BuildPlan(build_system="maven", build_root=workspace.build_root,
+            target_module=module.relative_path if module else ".", build_java_executable=build_jdk.java_executable,
+            compile_required=False)
+        context.set_build_plan(build_plan)
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
         try:
             result = run_reactor_probe(prepared, BuildOperationSpec(argv=tuple(command),
@@ -442,14 +445,20 @@ class ProjectLaunchPipeline:
                 prepared.check_failure(tests=False, log=log)
                 raise LaunchPipelineFailure("MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.",
                     retryable=True, suggested_next_step="Inspect build.log_tail.")
-            modules = load_module_worlds(prepared.output_directory, module.directory, build_jdk, tests=False)
-            attach_maven_native(modules, target=module.directory, build_root=workspace.build_root, maven_argv=maven.argv_prefix,
+            selected = module.directory if module else prepared.selected_module
+            if module is None:
+                context.set_build_plan(replace(build_plan, target_module=os.path.relpath(selected, workspace.build_root)))
+            modules = load_module_worlds(prepared.output_directory, selected, build_jdk, tests=False)
+            attach_maven_native(modules, target=selected, build_root=workspace.build_root, maven_argv=maven.argv_prefix,
                 settings=settings, local_repository=local_repository, offline=offline, profiles=preferences.active_profiles, tests=False)
-            target = next(m for m in modules if Path(m["module_root"]) == module.directory)
-            snapshot = probe.load_snapshot(prepared, module_root=module.directory)
+            target = next(m for m in modules if Path(m["module_root"]) == selected)
+            snapshot = probe.load_snapshot(prepared, module_root=selected)
         except MavenResolutionError as error:
             raise self._maven_failure(error) from error
         except MavenProbeError as error:
+            if error.error_code == "AMBIGUOUS_BUILD_MODULE":
+                raise LaunchPipelineFailure(error.error_code, str(error), retryable=True, context=error.context,
+                    suggested_next_step="Use the application module's project_path or select an exact IDEA module.") from error
             raise LaunchPipelineFailure(
                 error.error_code, str(error), retryable=False, context=error.context,
                 suggested_next_step=("Disable in-place patching before retrying launch."
@@ -460,7 +469,7 @@ class ProjectLaunchPipeline:
             prepared.settings_file.unlink(missing_ok=True)
         roots = tuple(Path(p) for m in modules for p in m["source_roots"])
         resources = tuple(Path(p) for p in target["resource_roots"])
-        plan = JdtBuildWorldPlan(project_root=request.project_path, module_root=module.directory,
+        plan = JdtBuildWorldPlan(project_root=request.project_path, module_root=selected,
             **main_module_fields(target),
             source_roots=roots, dependency_entries=tuple(Path(p) for p in target["classpath"]),
             processor_entries=tuple(Path(p) for p in target["processor_entries"]),
@@ -577,6 +586,11 @@ class ProjectLaunchPipeline:
         intent: Any,
     ) -> tuple[Any, Any, tuple[str, ...]]:
         workspace = self._maven.resolve_workspace(project_root)
+        if len(workspace.modules) > 1:
+            # A conventional path alone can belong to a different Java package.
+            # Keep a named module, otherwise let Maven select from effective roots.
+            named = self._maven.named_modules(workspace, intent)
+            return workspace, named[0] if len(named) == 1 else None, ()
         try:
             return (
                 workspace,

@@ -2,6 +2,7 @@ package io.jolink.gradle;
 
 import java.io.File;
 import io.jolink.compiler.ErrorPronePatching;
+import io.jolink.compiler.JavaSourceLookup;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -42,7 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules27";
+    private static final String VERSION = "0.1.0-modules28";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -196,10 +197,11 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         task.dependsOn((java.util.concurrent.Callable<List<Object>>) () -> {
             if (graph == null) {
                 phase("target_selection");
-                target = selectTarget(project);
-                selection = exportScope.equals("test") ? selectTests(target) : null;
+                Map.Entry<Project, List<SourceSet>> match = selectTarget(project);
+                target = match.getKey();
+                selection = exportScope.equals("test") ? selectTests(target, match.getValue()) : null;
                 phase("dependency_resolution");
-                graph = new GradleModuleGraph(target, entrySet(target), selection);
+                graph = new GradleModuleGraph(target, entrySet(target, match.getValue()), selection);
                 phase("producer_selection");
             }
             List<Object> resources = new ArrayList<>();
@@ -336,45 +338,43 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         return json(result) + "\n";
     }
 
-    private SourceSet entrySet(Project project) {
-        SourceSetContainer sets = project.getExtensions().getByType(SourceSetContainer.class);
-        SourceSet main = sets.getByName("main");
-        String entry = property("jolink.gradle.mainClass", "");
-        if (exportScope.equals("test") || entry.isEmpty() || TestSelection.contains(main, entry)) return main;
-        List<SourceSet> matches = new ArrayList<>();
-        for (SourceSet source : sets) if (TestSelection.contains(source, entry)) matches.add(source);
+    private SourceSet entrySet(Project project, List<SourceSet> matches) {
+        SourceSet main = project.getExtensions().getByType(SourceSetContainer.class).getByName("main");
+        if (exportScope.equals("test") || matches.contains(main)) return main;
         if (matches.size() == 1) return matches.get(0);
         throw boundary("GRADLE_TARGET_PROJECT_UNRESOLVED", "Select a main class belonging to one Java SourceSet.");
     }
 
-    private Project selectTarget(Project root) throws IOException {
-        List<Project> matches = matchingProjects(root.getAllprojects());
-        if (matches.isEmpty()) matches = matchingProjects(CompositeProjects.includedProjects(root));
-        if (matches.size() == 1) return matches.get(0);
+    private Map.Entry<Project, List<SourceSet>> selectTarget(Project root) throws IOException {
+        String main = property("jolink.gradle.mainClass", "");
+        String selectors = main.isEmpty() ? property("jolink.gradle.testClasses", "") : main;
+        JavaSourceLookup lookup = new JavaSourceLookup(selectors, true);
+        Map<Project, List<SourceSet>> matches = matchingProjects(root.getAllprojects(), lookup, selectors.isEmpty());
+        if (matches.isEmpty())
+            matches = matchingProjects(CompositeProjects.includedProjects(root), lookup, selectors.isEmpty());
+        if (matches.size() == 1) return matches.entrySet().iterator().next();
         throw boundary("GRADLE_TARGET_PROJECT_UNRESOLVED",
                 "Select a main class or test classes belonging to one Java subproject.");
     }
 
-    private List<Project> matchingProjects(Collection<Project> projects) throws IOException {
-        String main = property("jolink.gradle.mainClass", "");
-        String tests = property("jolink.gradle.testClasses", "");
+    private Map<Project, List<SourceSet>> matchingProjects(Collection<Project> projects,
+            JavaSourceLookup lookup, boolean directoryOnly) throws IOException {
         String directory = property("jolink.gradle.targetDirectory", "");
-        List<Project> matches = new ArrayList<>();
-        for (Project project : projects) {
-            SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
-            if (sets == null || sets.findByName("main") == null) continue;
-            if (!main.isEmpty() || !tests.isEmpty()) {
-                boolean match = false;
+        Map<Project, List<SourceSet>> matches = new LinkedHashMap<>();
+        for (boolean search : new boolean[]{false, true}) {
+            for (Project project : projects) {
+                SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
+                if (sets == null || sets.findByName("main") == null) continue;
+                if (directoryOnly && !directory.isEmpty() && !canonical(project.getProjectDir()).equals(directory)) continue;
                 for (SourceSet source : sets) {
-                    if (main.isEmpty() && source.getName().equals("main")) continue;
-                    if (TestSelection.contains(source, main.isEmpty() ? tests : main)) {
-                        match = true;
-                        break;
-                    }
+                    if (exportScope.equals("test") && source.getName().equals("main")) continue;
+                    if (lookup.matches(languageRoots(source), search, () -> {
+                        JavaCompile task = (JavaCompile) project.getTasks().getByName(source.getCompileJavaTaskName());
+                        return task.getOptions().getEncoding();
+                    })) matches.computeIfAbsent(project, key -> new ArrayList<>()).add(source);
                 }
-                if (!match) continue;
-            } else if (!directory.isEmpty() && !canonical(project.getProjectDir()).equals(directory)) continue;
-            matches.add(project);
+            }
+            if (directoryOnly || !matches.isEmpty()) break;
         }
         return matches;
     }
@@ -466,9 +466,9 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         }
     }
 
-    private TestSelection selectTests(Project project) throws IOException {
+    private TestSelection selectTests(Project project, List<SourceSet> matches) throws IOException {
         try {
-            return TestSelection.select(project, property("jolink.gradle.testTask", ""), property("jolink.gradle.testClasses", ""));
+            return TestSelection.select(project, property("jolink.gradle.testTask", ""), matches);
         } catch (TestSelection.Failure failure) {
             // Selection also runs while constructing the task graph, before doLast.
             Map<String, Object> result = new LinkedHashMap<>();

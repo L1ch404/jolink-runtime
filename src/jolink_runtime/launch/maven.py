@@ -173,6 +173,15 @@ class MavenBuildSystemAdapter:
             modules=tuple(modules),
         )
 
+    @staticmethod
+    def named_modules(workspace: MavenWorkspace, intent: LaunchIntent) -> list[MavenModule]:
+        return [
+            module for module in workspace.modules
+            if module.packaging != "pom" and intent.ide_module_name and intent.ide_module_name in {
+                module.relative_path, module.directory.name, module.artifact_id, module.name,
+            }
+        ]
+
     def select_module(
         self,
         workspace: MavenWorkspace,
@@ -197,24 +206,11 @@ class MavenBuildSystemAdapter:
         if len(source_matches) > 1:
             self._raise_ambiguous(intent, source_matches)
 
-        if intent.ide_module_name:
-            module_name = intent.ide_module_name
-            name_matches = [
-                module
-                for module in modules
-                if module.packaging != "pom"
-                and module_name
-                in {
-                    module.relative_path,
-                    module.directory.name,
-                    module.artifact_id,
-                    module.name,
-                }
-            ]
-            if len(name_matches) == 1:
-                return name_matches[0]
-            if len(name_matches) > 1:
-                self._raise_ambiguous(intent, name_matches)
+        name_matches = self.named_modules(workspace, intent)
+        if len(name_matches) == 1:
+            return name_matches[0]
+        if len(name_matches) > 1:
+            self._raise_ambiguous(intent, name_matches)
 
         runnable = [
             module

@@ -77,6 +77,15 @@ Gradle 联合编译项目仍用相同测试入口和独立 Runner，只更换编
 
 ### 显式选测与 Gradle 任务选择
 
+首次从工程根目录选模块时，Fast Test 和应用启动共用 Java 源文件查找逻辑。
+在 Maven Reactor 或 Gradle SourceSet 声明的源码根中，先验证常规路径下的包声明。
+常规路径没有完整匹配时，再按请求的类名寻找对应的 `.java`，核对文件中的
+`package`。例如，声明根为 `src/test`，文件实际在 `src/test/java/other/CaseTest.java`，
+但声明 `package checks;` 时，仍可以直接选 `checks.CaseTest#value`。
+同一轮选出的测试必须属于同一个候选；多个模块都匹配时需消除歧义。
+已有 JDT 工程使用内存映射或持久化源码索引复用，不为路径错位重复运行 Probe。
+这一步只查找选模块时已经存在的源码，不会先运行所有模块的生成任务。
+
 Maven 测试插件依赖先按现有执行选择规则确定 Surefire／Failsafe 环境，只准备选中
 环境的生产模块。仅这类项目的首次准备额外查询一次执行配置，缓存复用不会重复查询。
 普通插件库不直接混入测试或应用 classpath，标准 Provider 与 JUnit Engine 分别处理。
@@ -156,7 +165,7 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
-Maven Probe `0.1.0-fasttest93`（Maven Fast Test 模型 v41）按 Surefire/Failsafe 各自的
+Maven Probe `0.1.0-fasttest94`（Maven Fast Test 模型 v41）按 Surefire/Failsafe 各自的
 执行配置解析 `classpathDependencyExcludes` 和 `classpathDependencyScopeExclude`。
 精确的 `groupId:artifactId` 与 scope 直接交给 Maven 核心匹配，通配符、类型或版本等
 复杂模式使用测试插件自己的匹配器，离线时需要已缓存相应插件依赖。运行每组选测时，

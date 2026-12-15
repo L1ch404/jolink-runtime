@@ -65,7 +65,16 @@ class PreparedMavenProbe:
         from .jdt_workspace_store import jolink_cache_root
         return f"-Djolink.probe.artifactCache={jolink_cache_root() / 'maven-artifacts' / self.version}"
 
+    @property
+    def selected_module(self) -> Path:
+        return Path((self.output_directory / "selected-module.txt").read_text(encoding="utf-8"))
+
     def check_failure(self, *, tests: bool, log: Path) -> None:
+        selection = self.output_directory / "selection-error.txt"
+        if selection.is_file():
+            code, *candidates = selection.read_text(encoding="utf-8").splitlines()
+            raise MavenProbeError(code, "Select one Maven module or specify its project_path.",
+                                   context={"candidate_modules": candidates})
         marker = self.output_directory / "source-rewrite.txt"
         if marker.is_file():
             raise MavenProbeError(

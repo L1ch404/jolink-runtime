@@ -25,6 +25,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
     @Parameter(property="jolink.probe.targetDirectory", required=true) private File target;
     @Parameter(property="jolink.probe.scope", defaultValue="test") private String scope;
     @Parameter(property="jolink.probe.testClasses") private String testClasses;
+    @Parameter(property="jolink.probe.mainClass") private String mainClass;
     @Parameter(property="jolink.probe.sourceFiles") private String sourceFiles;
     @Component private ProjectDependenciesResolver resolver;
     @Component private org.apache.maven.artifact.factory.ArtifactFactory artifactFactory;
@@ -49,8 +50,11 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             boolean nativeBuild = System.getProperty("jolink.probe.nativeCompile") != null;
             if (nativeBuild) NativeCompilation.usePreparedOutputs(session.getProjects(), output, postOnly);
             if (testClasses != null && !testClasses.trim().isEmpty()) {
-                selected = TestModuleSelection.select(session.getProjects(), selected, target,
-                        testClasses, sourceFiles, output.toPath());
+                selected = SourceModuleSelection.select(session.getProjects(), selected, target,
+                        testClasses, true, sourceFiles, output.toPath());
+            } else if (mainClass != null && !mainClass.trim().isEmpty()) {
+                selected = SourceModuleSelection.select(session.getProjects(), selected, target,
+                        mainClass, false, null, output.toPath());
             }
             if (selected == null) throw new MojoExecutionException("Target module is not in this reactor");
             if (!nativeBuild && ReactorPluginBootstrap.request(session, selected, projects, output.toPath())) return;

@@ -2,7 +2,7 @@
 
 ## 2026-12-14：同一个 Reactor 中的构建插件
 
-Maven Probe `0.1.0-fasttest93`，Fast Test 模型 v41、启动模型 v34。没有新增 MCP 参数。
+Maven Probe `0.1.0-fasttest94`，Fast Test 模型 v41、启动模型 v34。没有新增 MCP 参数。
 Maven 在确定无显式 phase 的 goal 的默认阶段时就要读取插件描述符。因此先用当前会话中的
 有效项目和依赖图，找出所选模块及上游构建步骤使用的本地插件和本地插件依赖。
 只在 pluginManagement 声明、未被使用的插件不需要构建。Surefire/Failsafe 的测试

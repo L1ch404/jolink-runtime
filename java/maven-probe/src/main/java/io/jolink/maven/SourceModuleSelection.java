@@ -1,5 +1,6 @@
 package io.jolink.maven;
 
+import io.jolink.compiler.JavaSourceLookup;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -10,30 +11,31 @@ import java.util.List;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.project.MavenProject;
 
-/** Locate tests in Maven's effective source roots before resolving dependencies. */
-final class TestModuleSelection {
+/** Locate a main class or selected tests in Maven's effective roots before resolving dependencies. */
+final class SourceModuleSelection {
     static MavenProject select(List<MavenProject> projects, MavenProject requested, File directory,
-            String selectors, String sourceFiles, Path output) throws IOException, MojoExecutionException {
+            String selectors, boolean tests, String sourceFiles, Path output) throws IOException, MojoExecutionException {
         if (requested != null && !"pom".equals(requested.getPackaging())) return requested;
         List<MavenProject> modules = new ArrayList<>();
-        List<MavenProject> matches = new ArrayList<>();
-        for (MavenProject project : projects) {
+        for (MavenProject project : projects)
             if (!"pom".equals(project.getPackaging())) modules.add(project);
-            boolean all = true;
-            for (String selector : selectors.split(",")) {
-                String file = selector.split("#", 2)[0].split("\\$", 2)[0].replace('.', '/') + ".java";
-                boolean found = false;
-                for (String root : project.getTestCompileSourceRoots()) {
+        if (modules.size() == 1) return modules.get(0);
+
+        JavaSourceLookup lookup = new JavaSourceLookup(selectors, false);
+        List<MavenProject> matches = new ArrayList<>();
+        for (boolean search : new boolean[]{false, true}) {
+            for (MavenProject project : modules) {
+                List<File> roots = new ArrayList<>();
+                for (String root : tests ? project.getTestCompileSourceRoots() : project.getCompileSourceRoots()) {
                     File source = new File(root);
-                    if (!source.isAbsolute()) source = new File(project.getBasedir(), root);
-                    found |= new File(source, file).isFile();
+                    roots.add(source.isAbsolute() ? source : new File(project.getBasedir(), root));
                 }
-                all &= found;
+                if (lookup.matches(roots, search,
+                        () -> project.getProperties().getProperty("project.build.sourceEncoding"))) matches.add(project);
             }
-            if (all) matches.add(project);
+            if (!matches.isEmpty()) break;
         }
         if (matches.size() == 1) return matches.get(0);
-        if (matches.isEmpty() && modules.size() == 1) return modules.get(0);
         if (matches.isEmpty() && sourceFiles != null && !sourceFiles.isEmpty()) {
             for (MavenProject project : modules) {
                 boolean all = true;
@@ -46,12 +48,12 @@ final class TestModuleSelection {
             }
             if (matches.size() == 1) return matches.get(0);
         }
-        String code = "FAST_TEST_MODULE_AMBIGUOUS";
+        String code = tests ? "FAST_TEST_MODULE_AMBIGUOUS" : "AMBIGUOUS_BUILD_MODULE";
         StringBuilder error = new StringBuilder(code);
         for (MavenProject project : matches.isEmpty() ? modules : matches) {
             error.append('\n').append(project.getBasedir().getCanonicalPath());
         }
         Files.write(output.resolve("selection-error.txt"), error.toString().getBytes(StandardCharsets.UTF_8));
-        throw new MojoExecutionException("Select test classes from one Maven module, or specify its project_path.");
+        throw new MojoExecutionException("Select one Maven module or specify its project_path.");
     }
 }

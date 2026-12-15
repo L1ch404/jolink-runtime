@@ -1018,12 +1018,6 @@ class FastTestManager:
                 )
             if not operation.succeeded:
                 prepared_probe.check_failure(tests=True, log=log)
-                selection = prepared_probe.output_directory / "selection-error.txt"
-                if selection.is_file():
-                    code, *candidates = selection.read_text(encoding="utf-8").splitlines()
-                    raise FastTestManagerError(code,
-                        "Select test classes from one Maven module, or specify its project_path.",
-                        context={"candidate_modules": candidates})
                 raise FastTestManagerError(
                     "FAST_TEST_BOOTSTRAP_FAILED",
                     "The Maven Test Build World Probe failed.",
@@ -1040,8 +1034,7 @@ class FastTestManager:
                     maven=maven, preferences=preferences, workspace=workspace, build_jdk=build_jdk,
                     local_repository=local_repository, offline=offline, effective_pom=effective_pom, log=log,
                     selected_plugins=selected_plugins, deadline=deadline)
-            module_root = Path(
-                (prepared_probe.output_directory / "selected-module.txt").read_text(encoding="utf-8"))
+            module_root = prepared_probe.selected_module
             snapshot = probe.load_snapshot(prepared_probe, module_root=module_root)
             combine_effective_poms(prepared_probe.output_directory, effective_pom)
             worlds = load_module_worlds(

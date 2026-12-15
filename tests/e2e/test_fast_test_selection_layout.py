@@ -11,10 +11,11 @@ from test_review_model_cache import response
 
 
 @pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("multi", [False, True])
 @pytest.mark.parametrize("system", ["maven", "gradle"])
-def test_mapped_test_selector_reuses_live_and_saved_world(tmp_path, system):
+def test_mapped_test_selector_reuses_live_and_saved_world(tmp_path, system, multi):
     require_real_mcp_java_e2e()
-    root, _, config, main, port = project_fixture(tmp_path, system, False)
+    root, app, config, main, port = project_fixture(tmp_path, system, multi)
     counter = tmp_path / "probe-invocations"
     if system == "maven":
         config.write_text(config.read_text().replace("<build>", "<build><testSourceDirectory>src/test</testSourceDirectory>"))
@@ -26,11 +27,28 @@ def test_mapped_test_selector_reuses_live_and_saved_world(tmp_path, system):
                            else f'#!/bin/sh\necho probe >> "{counter}"\nexec "{mvn}" "$@"\n')
         wrapper.chmod(0o755)
     else:
+        if multi:
+            (root / "settings.gradle").write_text("rootProject.name='selection'\ninclude 'app', 'lib'\n")
+            (root / "lib").mkdir()
+            (root / "lib/build.gradle").write_text("plugins { id 'java' }")
+            config.rename(app / "build.gradle")
+            config = app / "build.gradle"
         config.write_text(config.read_text() + f"file('{counter.as_posix()}').append('probe\\n')\n")
 
-    skew = root / "src/test/java/arbitrary/extra/CaseTest.java"
+    moved = app / "src/main/java/some/folder/App.java"
+    moved.parent.mkdir(parents=True)
+    main.rename(moved)
+    main = moved
+    if multi:
+        # The conventional physical match is a decoy. Only app declares the requested packages.
+        for scope, package, name in (("main", "example", "App"), ("test", "checks", "CaseTest")):
+            other = root / f"lib/src/{scope}/java/{package}/{name}.java"
+            other.parent.mkdir(parents=True, exist_ok=True)
+            other.write_text(f"/* package {package}; */ package unrelated; public class {name} {{}}")
+
+    skew = app / "src/test/java/arbitrary/extra/CaseTest.java"
     skew.parent.mkdir(parents=True)
-    skew.write_text('''package checks;
+    skew.write_text('''/* package unrelated; */ package /* comment */ checks;
 public class CaseTest {
     @org.junit.Test public void value() throws Exception {
         org.junit.Assert.assertEquals("A", example.App.value());
@@ -49,23 +67,42 @@ public class CaseTest {
                         return await call_workflow(session, "java_fast_test", dict(project_path=str(root), tests=list(tests)))
 
                     selected = "checks.CaseTest#value"
+                    launch_args = dict(action="launch", project_path=str(root), main_class="example.App",
+                                       ready_port=port, jdwp_port=reserve_local_port())
                     if reopened:
                         result = await run(selected)
                         assert result.get("passed") and result["compiled_source_count"] == 0, result
                         assert counter.read_bytes() == after_updates
                         continue
 
-                    # Gradle's cold task selection uses an ordinary class in the same SourceSet.
-                    cold = await run(selected if system == "maven" else "example.ReadyTest")
+                    if multi:
+                        # Neither declaration follows the package directory convention.
+                        # A genuine duplicate is ambiguous, not "the first file wins".
+                        duplicate = root / "lib/src/test/java/deep/CaseTest.java"
+                        duplicate.parent.mkdir()
+                        duplicate.write_text("package checks; public class CaseTest {}")
+                        ambiguous = await run(selected)
+                        assert ambiguous.get("error_code") == (
+                            "FAST_TEST_MODULE_AMBIGUOUS" if system == "maven" else "GRADLE_TARGET_PROJECT_UNRESOLVED"
+                        ), ambiguous
+                        duplicate.unlink()
+                        duplicate = root / "lib/src/main/java/deep/App.java"
+                        duplicate.parent.mkdir()
+                        duplicate.write_text("package example; public class App {}")
+                        ambiguous = await call_workflow(session, "java_application", launch_args)
+                        assert ambiguous.get("error_code") == (
+                            "AMBIGUOUS_BUILD_MODULE" if system == "maven" else "GRADLE_TARGET_PROJECT_UNRESOLVED"
+                        ), ambiguous
+                        duplicate.unlink()
+
+                    cold = await run(selected)
                     assert cold.get("passed"), cold
                     before = counter.read_bytes()
                     warm = await run(selected, "example.ReadyTest")
                     assert warm.get("passed") and warm["tests"] == 2 and warm["compiled_source_count"] == 0, warm
                     assert counter.read_bytes() == before
                     try:
-                        launch = await call_workflow(session, "java_application", dict(
-                            action="launch", project_path=str(root), launch_name="Preparation",
-                            ready_port=port, jdwp_port=reserve_local_port()))
+                        launch = await call_workflow(session, "java_application", launch_args)
                         assert launch.get("startup_state") == "ready", launch
                         assert response(port) == "A"
                         after_launch = counter.read_bytes()
