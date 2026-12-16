@@ -86,6 +86,29 @@ def test_split_project_settings_reach_identity_and_constructor(plan, tmp_path, s
     assert test["processor_options"] == {"test": "changed" if scope == "test" else "yes"}
 
 
+@pytest.mark.parametrize("test_roots", [[], ["test-resources"], None])
+def test_processor_output_views_survive_cache_without_scope_leaks(plan, tmp_path, test_roots):
+    lib, app = modules_plan(plan).modules
+    processor = [str(tmp_path / "processor.jar")]
+    lib.update(processor_entries=processor, processor_output_roots=["lib-resources"])
+    app.update(processor_entries=processor, processor_output_roots=["main-resources"],
+               test_source_roots=["test-sources"], test_compiler={"processor_entries": processor})
+    if test_roots is not None:
+        app["test_compiler"]["processor_output_roots"] = test_roots
+    world = world_for(replace(plan, modules=(lib, app)))
+    saved = json.loads(json.dumps(shared.test_compilation_configuration(world)))
+    _, compiler = shared.open_compile_session(
+        saved, store=JdtWorkspaceStore(tmp_path / "cache"), project_root=plan.project_root,
+        module_root=Path(app["module_root"]), resource_modules=world.modules,
+        candidate=SimpleNamespace(root=tmp_path / "candidate"),
+        worker_java=SimpleNamespace(home=tmp_path / "worker-jdk", major=21),
+    )
+    views = {project.name: list(outputs) for project, (_, outputs) in compiler._processor_resource_scopes().items()}
+    assert views == {module_name(lib["module_root"]): ["lib-resources"],
+                     module_name(app["module_root"]): ["main-resources"],
+                     module_name(app["module_root"]) + "_test": test_roots or []}
+
+
 def test_runtime_metadata_never_enters_either_compilation_configuration(plan):
     plan = modules_plan(plan)
     changed = tuple({**m, "resource_roots": ["new-resources"], "test_resource_roots": ["test-resources"],

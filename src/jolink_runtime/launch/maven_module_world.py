@@ -211,6 +211,9 @@ def load_module_worlds(
                 # source archives) for SOURCE_PATH. Keep that order separately
                 # from the directories whose Java files JDT mirrors.
                 "processor_source_roots": list(snapshot["compileSourceRoots"]),
+                # Maven prepares resources in CLASS_OUTPUT. Use the filtered
+                # per-scope copy, not unfiltered sources or old javac classes.
+                "processor_output_roots": snapshot.get("preparedResourceDirectories", []) if factories else [],
                 "generated_source_directory": snapshot.get("generatedSourceOutputDirectory"),
                 "skipped_compiler_checks": sorted(set(profile.skipped_checks).union(snapshot.get("compilerWarningPolicies", ()))),
                 "source_encoding": maven._source_encoding(main_scope),
@@ -290,6 +293,7 @@ def load_module_worlds(
                 "skipped_compiler_checks": sorted(set(test_profile.skipped_checks).union(snapshot.get("testCompilerWarningPolicies", ()))),
                 "source_level": test_model["source_level"],
                 "processor_source_roots": list(snapshot["testCompileSourceRoots"]),
+                "processor_output_roots": snapshot.get("preparedTestResourceDirectories", []) if factories else [],
                 "generated_source_directory": snapshot.get("generatedTestSourceOutputDirectory"),
                 "source_encoding": maven._source_encoding(scoped),
                 "target_java_home": str(test_home),

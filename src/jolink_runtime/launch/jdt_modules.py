@@ -34,7 +34,7 @@ def compilation_modules(modules):
         "source_encoding", "source_level", "target_java_home", "method_parameters",
         "processor_entries", "processor_names", "processor_options", "lombok_entries", "test_compiler",
         "generated_source_directory",
-        "processor_source_roots",
+        "processor_source_roots", "processor_output_roots",
         "module_name", "module_descriptor", "module_path", "patch_module", "add_reads", "add_exports",
         "add_modules", "enable_preview",
     }
@@ -101,6 +101,9 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                             *module["classpath"],
                             *module.get("test_classpath", ()),
                         ],
+                        # A test compiler can inherit processor options but
+                        # never the production CLASS_OUTPUT resource view.
+                        "processor_output_roots": (),
                         **module.get("test_compiler", {}),
                         "name": name + "_test",
                         "scope": "test",
@@ -165,11 +168,15 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         return {self.private_project / project["name"]: project.get("processor_options", {})
                 for project in self.projects if project.get("processor_entries")}
 
-    def _processor_source_scopes(self):
-        return {self.private_project / project["name"]: tuple(Path(p) for p in (
-                    project["source_roots"] if project.get("processor_source_roots") is None
-                    else project["processor_source_roots"]))
-                for project in self.projects if project.get("processor_entries")}
+    def _processor_resource_scopes(self):
+        return {
+            self.private_project / project["name"]: (
+                project["source_roots"] if project.get("processor_source_roots") is None
+                else project["processor_source_roots"],
+                project.get("processor_output_roots", ()),
+            )
+            for project in self.projects if project.get("processor_entries")
+        }
 
     def _generated_source_origins(self):
         return {self.private_project / project["name"] / ".apt_generated":

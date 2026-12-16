@@ -119,7 +119,7 @@ def _target_level(task):
     return int(str(task.get("release") or task["targetCompatibility"]).removeprefix("1."))
 
 
-def _compiler_settings(task: dict, *, native=False) -> dict:
+def _compiler_settings(task: dict, *, native=False, resources=()) -> dict:
     from .gradle_runtime_build_world import _processor_facts
 
     args = task["compilerArgsPrivate"]
@@ -160,6 +160,9 @@ def _compiler_settings(task: dict, *, native=False) -> dict:
         "source_level": level,
         "generated_source_directory": task.get("generatedSourceOutputDirectory"),
         "processor_source_roots": task.get("sourcePath"),
+        # Unlike Maven, Gradle normally keeps resources outside CLASS_OUTPUT.
+        "processor_output_roots": [task["destinationDirectory"]]
+        if processors and task["destinationDirectory"] in resources else [],
         "source_encoding": task["encoding"],
         "target_java_home": str(
             select_target_system_home((Path(task["compilerJavaHome"]),), level)
@@ -201,6 +204,10 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         s["resourcesDirectory"]: s.get("preparedResourceDirectories", s["resourceDirectories"])
         for s, _ in scopes_and_tasks if s.get("resourcesDirectory")
     }
+    # A shared resource/classes output must still resolve as the producing
+    # Java project on downstream compile classpaths (including compileTestJava).
+    for _, task in scopes_and_tasks:
+        output_sources.pop(task["destinationDirectory"], None)
 
     # JDT reads prepared resources directly. Native sessions publish private copies,
     # and classes tasks can rewrite these directories after the Probe snapshot.
@@ -256,7 +263,7 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             preparations.extend(s["compileTask"].get("sourcePreparation", {}) for s in item.get("selectedVariants", {}).values())
         if item["projectDirectory"] == selected and "source_set" not in item:
             preparations.append(model.get("testRuntime", {}).get("argumentInputs", {}))
-        settings = _compiler_settings(compile, native=native)
+        settings = _compiler_settings(compile, native=native, resources=main.get("preparedResourceDirectories", ()))
         output = compile["destinationDirectory"]
         test_output = (
             test["destinationDirectory"]
@@ -306,7 +313,8 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         )
         if test:
             modules[-1]["test_compiler"] = {
-                **_compiler_settings(test, native=native),
+                **_compiler_settings(test, native=native,
+                                     resources=item["test"].get("preparedResourceDirectories", ())),
                 "classpath": [
                     p for p in classpath(test["classpath"]) if p != test_output
                 ],

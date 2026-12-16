@@ -25,7 +25,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v35" if build_system == "maven" else "jolink.project-launch-cache.v29"
+    return "jolink.project-launch-cache.v36" if build_system == "maven" else "jolink.project-launch-cache.v30"
 
 
 def _path(value: Any) -> Path:

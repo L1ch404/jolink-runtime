@@ -501,7 +501,7 @@ class ProjectLaunchPipeline:
             skipped_compiler_checks=skipped_compiler_checks(modules),
             skipped_build_steps=skipped_preparation_steps(modules),
             modules=modules if len(modules) > 1 or any(target.get(key) for key in
-                ("source_patterns", "native_compile", "maven_post", "enable_preview", "add_modules")) else ())
+                ("source_patterns", "processor_output_roots", "native_compile", "maven_post", "enable_preview", "add_modules")) else ())
         plan = configuration.bind(plan, native=(snapshot,))
         runtime_jdk = self._select_runtime_java(
             context, intent, preferences, plan, build_jdk, log,

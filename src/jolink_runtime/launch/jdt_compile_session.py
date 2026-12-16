@@ -1164,7 +1164,7 @@ class PersistentJdtCompileSession:
                     self._client = client
                 self._lombok.generated_roots = self._generated_source_origins()
                 self._processor_inputs.configure(self._processor_input_scopes())
-                self._configure_processor_source_paths(client)
+                self._configure_processor_resources(client)
                 self._lombok.refresh(client, self._source_map, force=True)
                 config_changed = self._lombok.dirty | self._processor_inputs.refresh(self._source_map)
                 if reuse_workspace and not self.workspace_reopened:
@@ -1488,25 +1488,29 @@ class PersistentJdtCompileSession:
     def _processor_input_scopes(self) -> dict[Path, dict]:
         return {self.private_project: self.processor_options} if self.processor_entries else {}
 
-    def _processor_source_scopes(self) -> dict[Path, tuple[Path, ...]]:
+    def _processor_resource_scopes(self):
         roots = self.workspace_source_roots() if self.processor_source_roots is None else self.processor_source_roots
-        return {self.private_project: roots} if self.processor_entries else {}
+        return {self.private_project: (roots, ())} if self.processor_entries else {}
 
-    def _configure_processor_source_paths(self, client) -> None:
-        scopes = self._processor_source_scopes()
+    def _configure_processor_resources(self, client) -> None:
+        scopes = self._processor_resource_scopes()
         if not scopes:
             return
         encode = lambda value: base64.b64encode(str(value).encode("utf-8")).decode("ascii")
         mapping = self.root / "apt-source-paths.txt"
-        mapping.write_text("".join(encode(project.name) + "\n" + "".join(
-            encode(project.name) + "\t" + encode(root) + "\n" for root in roots)
-            for project, roots in scopes.items()), encoding="utf-8")
+        lines = []
+        for project, (sources, outputs) in scopes.items():
+            name = encode(project.name)
+            lines.append(name)  # An explicitly empty source path must stay empty.
+            lines.extend(f"{name}\t{encode(root)}" for root in sources)
+            lines.extend(f"{name}\t{encode(root)}\tCLASS_OUTPUT" for root in outputs)
+        mapping.write_text("\n".join(lines) + "\n", encoding="utf-8")
         result = client.command("APT_SOURCE_PATH\t" + encode(mapping))
         if result.get("ok") is not True:
             raise JdtCompileError("APT_SOURCE_PATH_FAILED", result.get("message", "Cannot configure processor source paths."))
 
-    def _processor_source_reads(self, client) -> dict:
-        scopes = self._processor_source_scopes()
+    def _processor_resource_reads(self, client) -> dict:
+        scopes = self._processor_resource_scopes()
         if not scopes:
             return {}
         result = client.command("APT_SOURCE_INPUTS")
@@ -2131,7 +2135,7 @@ class PersistentJdtCompileSession:
             self._last_compile_error_count = error_count if not compile_ok else 0
         try:
             self._lombok.built(client)
-            self._processor_inputs.built(self._processor_source_reads(client))
+            self._processor_inputs.built(self._processor_resource_reads(client))
             if not self._save_workspace_locked(client):
                 raise JdtCompileError(
                     "JDT_WORKSPACE_SAVE_FAILED",

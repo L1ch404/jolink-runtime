@@ -42,20 +42,24 @@ import org.eclipse.core.resources.IFolder;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.internal.compiler.apt.dispatch.BaseProcessingEnvImpl;
 
-/** Add source-path reads without replacing Eclipse's processing environment or outputs. */
+/** Read source inputs and prepared resources without taking over Eclipse's outputs. */
 final class SourcePathFiler implements Filer {
-    private static final Map<String, List<Path>> roots = new LinkedHashMap<>();
+    private static final class Roots {
+        final List<Path> sources = new ArrayList<>();
+        final List<Path> outputs = new ArrayList<>();
+    }
+    private static final Map<String, Roots> roots = new LinkedHashMap<>();
     private static final Map<String, Map<Path, long[]>> observations = new LinkedHashMap<>();
 
     private final Filer delegate;
     private final String project;
-    private final List<Path> sourceRoots;
+    private final Roots paths;
     private final Charset charset;
 
-    private SourcePathFiler(Filer delegate, String project, List<Path> sourceRoots, Charset charset) {
+    private SourcePathFiler(Filer delegate, String project, Roots paths, Charset charset) {
         this.delegate = delegate;
         this.project = project;
-        this.sourceRoots = sourceRoots;
+        this.paths = paths;
         this.charset = charset;
     }
 
@@ -65,18 +69,19 @@ final class SourcePathFiler implements Filer {
             if (line.isEmpty()) continue;
             String[] parts = line.split("\t", -1);
             String project = decode(parts[0]);
-            List<Path> configured = roots.computeIfAbsent(project, key -> new ArrayList<>());
-            if (parts.length > 1) configured.add(Paths.get(decode(parts[1])).toAbsolutePath().normalize());
+            Roots configured = roots.computeIfAbsent(project, key -> new Roots());
+            if (parts.length == 1) continue;
+            List<Path> target = parts.length == 3 ? configured.outputs : configured.sources;
+            target.add(Paths.get(decode(parts[1])).toAbsolutePath().normalize());
         }
         return "{\"ok\":true,\"status\":\"apt_source_path_configured\"}";
     }
 
     static void install(IJavaProject project, BaseProcessingEnvImpl environment, boolean test) {
-        final List<Path> configured;
+        final Roots configured;
         synchronized (SourcePathFiler.class) {
-            List<Path> paths = roots.get(project.getElementName());
-            if (paths == null) return; // Legacy/direct Worker clients retain Eclipse's behavior.
-            configured = List.copyOf(paths);
+            configured = roots.get(project.getElementName());
+            if (configured == null) return; // Legacy/direct Worker clients retain Eclipse's behavior.
         }
         try {
             // Worker initialization sets the source folder's encoding, not the
@@ -89,7 +94,7 @@ final class SourcePathFiler implements Filer {
             filer.set(environment, new SourcePathFiler(environment.getFiler(),
                     project.getElementName(), configured, charset));
         } catch (Exception error) {
-            throw new IllegalArgumentException("Cannot configure APT source-path resource reads.", error);
+            throw new IllegalArgumentException("Cannot configure APT resource reads.", error);
         }
     }
 
@@ -141,7 +146,16 @@ final class SourcePathFiler implements Filer {
 
     @Override
     public FileObject getResource(Location location, CharSequence pkg, CharSequence relativeName) throws IOException {
-        if (location != StandardLocation.SOURCE_PATH) return delegate.getResource(location, pkg, relativeName);
+        FileObject output = null;
+        if (location != StandardLocation.SOURCE_PATH) {
+            // IdeFilerImpl returns a handle even for a missing file. An existing
+            // JDT output (including a processor's own resource) always wins.
+            output = delegate.getResource(location, pkg, relativeName);
+            if (location != StandardLocation.CLASS_OUTPUT || paths.outputs.isEmpty()
+                    || relativeName.toString().endsWith(".class") || pkg.toString().contains("/")) return output;
+            URI uri = output.toUri();
+            if (uri == null || !"file".equals(uri.getScheme()) || Files.exists(Paths.get(uri))) return output;
+        }
         String packageName = Objects.requireNonNull(pkg, "Package").toString();
         String name = Objects.requireNonNull(relativeName, "Relative name").toString();
         if (packageName.indexOf('/') >= 0) throw new FilerException("SOURCE_PATH does not accept a module-qualified package");
@@ -149,8 +163,15 @@ final class SourcePathFiler implements Filer {
         if (packageName.indexOf('\\') >= 0 || packageName.startsWith(".") || packageName.endsWith(".")
                 || packageName.contains("..")) throw new IllegalArgumentException("Invalid package: " + packageName);
         Path relative = Paths.get(packageName.replace('.', '/')).resolve(name);
+        if (output != null) {
+            for (Path root : paths.outputs) {
+                Path file = root.resolve(relative);
+                if (observe(file)) return new SourceFile(file, charset);
+            }
+            return output;
+        }
         String entryName = relative.toString().replace('\\', '/');
-        for (Path root : sourceRoots) {
+        for (Path root : paths.sources) {
             // Watch the outer file even when this entry is absent. A replacement
             // archive can introduce a higher-priority hit on the next build.
             if (observe(root)) {
