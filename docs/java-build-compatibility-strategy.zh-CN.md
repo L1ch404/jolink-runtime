@@ -135,3 +135,19 @@ Gradle 小工程用同一 Java 8 目标、JUnit 4 资源断言和本机 HTTP 应
 | 归档输入 | 6.0.1 的 Java 源 ZIP 触发缺回调；4.10.2 的编译动作读取 ZIP 中的配置，原先启动正常但只换 ZIP 后误用旧输出 | 源 ZIP 的 6.0.1 用例通过；配置 ZIP 的 4.10.2、5.2.1、6.0.1、9.9.2 均验证无变化复用、只改 ZIP、Fast Test、应用和 restart。没有据此宣称全部归档源码可增量更新 |
 
 复测入口：[工程边界](../tests/e2e/test_gradle_build_boundaries.py)、[任务动作](../tests/e2e/test_gradle_compile_actions.py)、[发版脚本](../tests/regression/java/README.md)。前两者使用现有真实 MCP 测试开关，分别指定 Gradle 可执行文件、版本与适配的 JDK。已确认的共享资源提前可见与旧 Gradle 参数缓存问题见[未解决项](java-compatibility-followup-2026-12.md)，不计入通过项。
+
+## Gradle 编译配置动作（2026-12-17）
+
+按[动作与输入语义](gradle-modules.zh-CN.md#编译配置动作与原地改写-class)判断是否可以复用 JDT，分开验证：
+
+| 场景 | 可观察结果 |
+|---|---|
+| Spring Boot 3.5.0、4.2.0 有处理器 | 原生对照与 JDT 合并附加元数据，修改后 Fast Test 和 HTTP 均更新。4.2.0 只适配动作时曾在无改动下多编 2 个文件；隔离临时描述缓存后，复跑和重开均编 0 个文件 |
+| Boot 4.0.10、4.1.1、4.2.0 无处理器 | 即使存在配置动作，也不为它单独启动原生编译。修改方法后 restart，HTTP 从 A 变 B |
+| 两种非 Boot 实现 | 独立插件从声明的文件计算参数；另一具名 Action 只追加常量。分别切换配置文件、修改 buildSrc 实现，验证 `-parameters` 反射结果和 A→B→A，不修改业务源码 |
+| 不能放宽的反例 | 同一具名动作增加写文件操作，或 Boot 旁增加不透明闭包，保留原生，标记不重复写；只在 test 中附加 javac 专属参数不能迫使应用 main 也改用原生 |
+| 固定 Spring AI 项目 | 本轮解除的是配置动作本身的阻塞。编译时还涉及 AOT 产物，已在[跟进文档](java-compatibility-followup-2026-12.md)单独记录，不把原生通过算成 JDT 命中 |
+
+回归入口：[编译配置动作](../tests/e2e/test_gradle_configuration_actions.py)与[编译产物改写](../tests/e2e/test_gradle_compile_actions.py)。
+离线测试需预热相应插件和处理器，处理器 JAR 也可通过测试专用的 `JOLINK_BOOT_PROCESSOR_HOME` 指向本机目录。
+静态审计只覆盖直接引用；读取陌生插件字节码属于可选能力，无法识别时保留原生路径。

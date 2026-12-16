@@ -1,6 +1,7 @@
 package io.jolink.gradle;
 
 import io.jolink.compiler.ErrorPronePatching;
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -85,11 +86,13 @@ final class JavaCompileActions {
         List<Action<? super Task>> configure = new ArrayList<>();
         for (int i = 0; i < prefix; i++) {
             Action<? super Task> action = actions.get(i);
-            String type = implementation(action);
-            if (type.equals(CheckPatching.class.getName())) continue;
+            Class<?> type = implementation(action);
+            if (type == null) return null;
+            if (type == CheckPatching.class) continue;
             model.put("compilerSetupActions", true);
-            switch (type) {
+            switch (type.getName()) {
                 case "org.springframework.boot.gradle.plugin.JavaPluginAction$AdditionalMetadataLocationsConfigurer":
+                case "org.springframework.boot.gradle.plugin.JavaPluginAction$ConfigurationProcessorCompilerArgsConfigurer":
                     // Let the installed plugin determine processor presence,
                     // source-set locations and argument syntax for its version.
                     configure.add(action);
@@ -99,30 +102,35 @@ final class JavaCompileActions {
                     // ArgumentProviders for the shared compiler policy below.
                     break;
                 default:
-                    return null;
+                    // Never invoke an unknown action just to discover its effects.
+                    List<String> additions = LiteralCompilerArguments.read(type);
+                    if (additions == null) return null;
+                    configure.add(ignored -> task.getOptions().getCompilerArgs().addAll(additions));
             }
         }
         List<String> original = task.getOptions().getCompilerArgs();
-        if (configure.isEmpty()) return new ArrayList<>(original);
+        if (configure.isEmpty()) return task.getOptions().getAllCompilerArgs();
         task.getOptions().setCompilerArgs(new ArrayList<>(original));
         try {
             for (Action<? super Task> action : configure) action.execute(task);
-            return new ArrayList<>(task.getOptions().getCompilerArgs());
+            // Let Gradle append providers while they can still see the
+            // configured prefix, exactly once and in the original order.
+            return task.getOptions().getAllCompilerArgs();
         } finally {
             task.getOptions().setCompilerArgs(original);
         }
     }
 
-    private static String implementation(Action<?> action) {
+    private static Class<?> implementation(Action<?> action) {
         Class<?> type = action.getClass();
         if (!type.getName().equals("org.gradle.api.internal.AbstractTask$TaskActionWrapper"))
-            return type.getName();
+            return type;
         try {
             Field delegate = type.getDeclaredField("action");
             delegate.setAccessible(true);
-            return delegate.get(action).getClass().getName();
+            return delegate.get(action).getClass();
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
-            return ""; // unknown Gradle wrapper: let the original task run
+            return null; // unknown Gradle wrapper: let the original task run
         }
     }
 
@@ -131,10 +139,24 @@ final class JavaCompileActions {
         boolean custom = arguments == null;
         if (custom) model.put("customCompileActions", true);
         List<CommandLineArgumentProvider> providers = task.getOptions().getCompilerArgumentProviders();
-        if (custom) arguments = new ArrayList<>(task.getOptions().getCompilerArgs());
-        for (CommandLineArgumentProvider provider : providers)
-            for (String argument : provider.asArguments()) arguments.add(argument);
+        if (custom) arguments = task.getOptions().getAllCompilerArgs();
         model.put("compilerArgsPrivate", arguments);
+        // A processor may keep its own state under the task's temporary
+        // directory. Only redirect files Gradle actually declares as outputs.
+        Map<String, String> temporary = new LinkedHashMap<>();
+        for (String argument : arguments) {
+            int equals = argument.indexOf('=');
+            if (!argument.startsWith("-A") || equals < 3) continue;
+            File path = new File(argument.substring(equals + 1));
+            if (!path.isAbsolute()) continue;
+            File directory = task.getTemporaryDir();
+            if (!path.getPath().startsWith(directory.getPath() + File.separator)) continue;
+            java.nio.file.Path root = directory.toPath();
+            java.nio.file.Path file = path.toPath().normalize();
+            if (file.startsWith(root) && !file.equals(root) && task.getOutputs().getFiles().contains(path))
+                temporary.put(argument.substring(equals + 1), root.relativize(file).toString());
+        }
+        if (!temporary.isEmpty()) model.put("processorTemporaryOutputs", temporary);
         model.put("compilerArgumentProviderCount", providers.size());
         model.put("compilerArgumentProvidersUnmodeled", false);
         // Standard JavaCompile actions can still depend on source producers.
@@ -172,17 +194,26 @@ final class JavaCompileActions {
             // signature. Both end the file-property callback with (value, fileType).
             Class<?> visitor = visit.getParameterTypes()[0];
             Object collector = ArgumentProviderInputs.visitor(task, visitor, inputs);
+            Set<Task> followed = new HashSet<>();
             if (!providers.isEmpty()) {
                 // Ask Gradle to visit just the providers' annotated properties (not
                 // the whole compiler classpath). File/directory inputs can change
                 // the emitted flags without any change to sources or build scripts.
                 DeclaredOutputs.Inputs declared = ArgumentProviderInputs.collect(task, providers);
-                inputs.files.addAll(declared.files);
-                inputs.trees.addAll(declared.trees);
-                if (!declared.files.isEmpty() || !declared.trees.isEmpty()) model.put("fileBackedCompilerArguments", true);
+                if (!declared.files.isEmpty() || !declared.trees.isEmpty()) {
+                    // Direct files/trees can invalidate the exported arguments.
+                    // A derived input still needs its producer to run in Gradle.
+                    declared.followProducers(task, followed, generated);
+                    inputs.add(declared);
+                    if (followed.isEmpty()) {
+                        Map<String, Object> facts = new LinkedHashMap<>();
+                        declared.exportTo(facts);
+                        model.put("compilerArgumentInputs", facts);
+                    } else model.put("fileBackedCompilerArguments", true);
+                }
             }
             visit.invoke(task.getInputs(), collector);
-            inputs.followProducers(task, new HashSet<>(), generated);
+            inputs.followProducers(task, followed, generated);
             model.put("extraGeneratedPaths", generated);
             inputs.exportTo(model);
             return;

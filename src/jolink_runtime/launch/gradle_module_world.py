@@ -154,6 +154,7 @@ def _compiler_settings(task: dict, *, native=False, resources=()) -> dict:
             lombok.append(path)
         if not is_lombok or profile.processor_names:
             processors.append(path)
+    outputs = task.get("processorTemporaryOutputs", {})
     return {
         **module_configuration(task.get("jpms", {}), profile, basedir=task.get("projectDirectory", ".")),
         "skipped_compiler_checks": list(profile.skipped_checks),
@@ -172,6 +173,8 @@ def _compiler_settings(task: dict, *, native=False, resources=()) -> dict:
         "lombok_entries": lombok,
         "processor_names": list(profile.processor_names),
         "processor_options": profile.processor_options,
+        "processor_cache_files": {key: outputs[value] for key, value in profile.processor_options.items()
+                                  if value in outputs},
     }
 
 
@@ -259,6 +262,9 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         compile = item["compileJava"]
         test = item.get("compileTestJava")
         preparations = [task.get("sourcePreparation", {}) for task in (compile, test or {})]
+        if not native:
+            preparations.extend(task["compilerArgumentInputs"] for task in (compile, test or {})
+                                if "compilerArgumentInputs" in task)
         if native:
             preparations.extend(s["compileTask"].get("sourcePreparation", {}) for s in item.get("selectedVariants", {}).values())
         if item["projectDirectory"] == selected and "source_set" not in item:

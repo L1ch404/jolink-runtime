@@ -17,7 +17,7 @@
   修改、删除、恢复、重开 MCP，核对生成类、HTTP 与实际编译后端。Gradle 默认分离的资源
   不可见；JDT 中处理器自己写的同名文件优先。测试和应用分别验证。
 - 边界：只覆盖通过 Filer 读取的普通 CLASS_OUTPUT 资源，不额外映射带模块前缀的名称，
-  不推断任意文件系统读取。这不解决下表 Spring Boot Gradle 编译动作识别问题。
+  不推断任意文件系统读取。Gradle 编译动作与处理器资源读取是两个独立问题。
 
 ## 12 月 15 日：新增原生主编译通过的 25 项
 
@@ -35,7 +35,7 @@
 |---|---|---|
 | 已修：Gradle 内部 API 版本差异 · c011 Brigadier | 4.10.2 + JDK 8 在 settings 阶段缺少任务事件类型。修复后原生与真实 MCP 均通过 `StringReaderTest` 65/65，无改动编 0，改动后增量编 1 个文件；隔离副本加 HTTP 入口验证启动和 restart。 | [通用性验证](java-build-compatibility-strategy.zh-CN.md#gradle-内部-api-首轮收敛2026-12-16)：普通子模块、复合构建、buildSrc、文件树与 ZIP 输入，未覆盖所有插件。 |
 | Java 编译平台语义 · c014 Dilithium | JDK 17 的原生 `PerfTest` 1/1。POM 只设 source/target 8，未设 release；[平台选择](../src/jolink_runtime/launch/maven_module_world.py) 实测给 JDT 选了 JDK 8，缺少 `Provider(String,String,String)`。最小例 javac 17 的 source/target 8 能编，release 8 不能编；前者用 Java 8 运行抛 `NoSuchMethodError`。 | 区分字节码级别和可见 API，保留显式 release、平台类库和编译工具链约束。用 17→8 两种配置及 8/17 真实运行验证，不能一律放开高版本 API。 |
-| Spring Boot 编译前配置变化 · c035 | 原项目 Probe 为 `CUSTOM_COMPILE_ACTION`。Gradle 任务图显示主、测试及 AOT 测试编译都有 `ConfigurationProcessorCompilerArgsConfigurer`。本机插件 3.5.16、4.1.1 是已识别的 `AdditionalMetadataLocationsConfigurer`，4.0.10、4.2.0 是另一实现；后者还设置描述缓存位置。 | [编译动作判定](../java/gradle-probe/src/main/java/io/jolink/gradle/JavaCompileActions.java) 目前绑定内部类名。按可建模的参数、处理器路径及额外输入输出区分配置和真正改变产物的动作，不任意执行未知动作。单独验证 AOT 任务和处理器开关，不能预判只改这里就能走 JDT。 |
+| 配置动作已修，AOT 仍用原生 · c035 Spring AI | Gradle Probe 已能处理两代 Boot 编译参数动作，普通 Boot 不再因它们单独回退。原项目 `42bdf6dd` 还包含 `compileAotJava` / `compileAotTestJava`，其生产者同时生成 Java、资源和 class，当前两条入口仍为 `UNMAPPED_SOURCE_PRODUCER`。 | 后续研究 AOT 产物边界及失效，不直接丢弃任务。默认选测仍依赖 Docker；进程内禁用 Ollama 开发容器及自动拉取后，原生和 MCP 同测均 1/1，隔离副本的临时 HTTP 入口 restart 后 A→B。 |
 | 上游多次编译与自举处理器 · c033 light-4j | `mask` 两边 8/8，编辑标记也通过，但整个模块链由 Maven 编译。`config` 先以 `-proc:none` 单编处理器，再执行 `compile-project`；实测 `compilerNativeSourcePasses=true`，下游处理器路径包含该模块输出。 | 复用已有上游制品缓存，先让 Maven 完成有顺序要求的模块并发布处理器制品，下游再判断 JDT 可用性；验证处理器改动、删除、重开和无改动复用。 |
 | javac 专属参数触发不必要回退 · c044 AntiVPN | 原项目 Gradle 9.5.0 通过 1/1，MCP 记录 `UNMAPPED_COMPILER_ARGUMENT`。主模块、上游和 testFixtures 都带 `-XDignore.symbol.file`。最小例只加这一个参数就改走原生；原项目固定仓库优先级、用临时 init 脚本只撤此参数，JDT 编译 90 个文件、1/1 通过。 | 区分平台符号可见性需求和历史兼容参数。优先复用已有的首次编译验证和后端缓存，并覆盖真依赖非公开 API 的反例；不把整类 `-XD` 当警告忽略。 |
 

@@ -157,9 +157,20 @@ Fast Test 与应用启动使用同一套选择规则，但分别保存测试和�
 Probe 比较配置完成后的任务类型和动作列表，与**当前 Gradle 发行版**给标准 JavaCompile
 安装的动作类型和顺序。只有标准编译动作完整保留、前面仅有已识别的配置动作时，才按其效果继续选择后端。
 
-- Spring Boot 的元数据动作由项目安装的插件计算参数。普通参数、动作追加的参数、参数
-  Provider 的值依次进入同一套分类逻辑。对多个附加元数据目录，仅跟踪每个目录的
-  `META-INF/additional-spring-configuration-metadata.json`，包括文件新建、变化和删除。
+- Spring Boot 两代已核对的元数据动作由项目安装的插件计算参数。没有处理器时不会凭空添加
+  `-A`。普通参数、动作按顺序追加的参数、Gradle 求值的 Provider 参数进入同一套分类逻辑。
+  对多个附加元数据目录，跟踪各目录的 `META-INF/additional-spring-configuration-metadata.json`，
+  包括新建、变化和删除。
+- 对其他具名 JVM 动作，Probe 只读取当前 Gradle 可解析的类文件，不试执行用户代码。
+  仅识别标准 `Action<Task>` 转发到的直线代码：将任务转为 `JavaCompile`，通过
+  `getOptions().getCompilerArgs().add("常量")` 逐项追加。遇到分支、额外方法调用、
+  无法读取的实现或未知闭包，整个动作留给 Gradle。提取到的参数仍需满足编译器策略。
+- 声明文件或文件树输入的 `CommandLineArgumentProvider` 可使用 JDT。相关文件变化后
+  重新准备并求值，参数不变可复用原编译工作区。由其他任务生成的输入、未映射的
+  javac 参数仍保留原生执行。只属于 test 的参数不会改变应用编译配置。
+- 对指向任务临时目录内、且已注册为任务输出的 `-A` 文件参数，JDT 在每个工程的私有
+  工作区保存独立副本，例如 Boot 的属性描述缓存。它不是外部输入，不会因处理器更新
+  自身缓存而重复编译。普通外部文件仍按原路径传递和追踪。
 - Error Prone 的进程配置动作本身不等于字节码变换。可识别的纯检查参数沿用开发策略，
   JDT 跳过并明确提示。`-Werror` 也按此策略处理，不会单独触发原生编译。
   改写源码的参数、未知扩展等仍交给 Gradle；原生编译仍执行项目的告警策略。
@@ -167,7 +178,7 @@ Probe 比较配置完成后的任务类型和动作列表，与**当前 Gradle �
 - 额外的未知动作、自定义编译任务、编译后处理仍整体交给 Gradle；不会在探针阶段先运行
   用户脚本试探副作用。只定制 test 不影响应用 main；上游 main 的定制会影响使用它的下游。
 
-回归入口：[真实 Spring Boot 元数据与配置变化](../tests/e2e/test_gradle_configuration_actions.py)、
+回归入口：[真实 Spring Boot 元数据、独立插件与配置变化](../tests/e2e/test_gradle_configuration_actions.py)、
 [直接依赖上游输出](../tests/e2e/test_gradle_task_queries.py)。
 
 回调显式注册的本地文件、目录与文件树进入同一套变更检测。若某个直接依赖的任务声明

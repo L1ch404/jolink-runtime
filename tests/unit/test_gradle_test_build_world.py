@@ -309,6 +309,45 @@ def test_gradle_compile_action_uses_only_selected_scopes_and_preserves_inputs(tm
 
 
 @pytest.mark.parametrize("scope", ["runtime", "test"])
+def test_gradle_argument_inputs_refresh_only_selected_scopes(tmp_path, scope):
+    from jolink_runtime.launch.gradle_module_world import module_world
+
+    project, model = _model(tmp_path)
+    model["main"]["runtimeClasspath"] = model["compileJava"]["classpath"]
+    module = {"projectDirectory": str(project)}
+    inputs = set()
+    for name, task in (("main", "compileJava"), ("test", "compileTestJava")):
+        if scope == "runtime" and name == "test":
+            continue
+        path = str(project / name / "parameter mode")
+        inputs.add(path)
+        module[name] = dict(model[name], classesTask=f":{name}Classes", languageRoots=model[name]["javaSourceDirectories"])
+        module[task] = dict(model[task], compilerArgsPrivate=["-parameters"],
+                            compilerArgumentInputs={"extraInputFiles": [path], "extraInputTrees": [
+                                {"directory": str(project / name), "includes": ["**/*.args"]}]})
+    model.update(projectDirectory=str(project), rootDirectory=str(project), exportScope=scope, modules=[module])
+    _, target, _ = module_world(model)
+    assert "native_compile" not in target and target["method_parameters"]
+    assert set(target["preparation_inputs"]) == inputs
+    assert {tree["directory"] for tree in target["preparation_resource_sets"]} == {str(Path(p).parent) for p in inputs}
+    # Provider values produced by another task must not be pinned prematurely.
+    module["compileJava"]["fileBackedCompilerArguments"] = True
+    assert module_world(model)[1]["native_compiler_reasons"] == ["DYNAMIC_COMPILER_INPUT"]
+
+
+def test_processor_temporary_outputs_are_distinct_from_file_inputs(tmp_path):
+    from jolink_runtime.launch.gradle_module_world import _compiler_settings
+
+    root, model = _model(tmp_path)
+    state, source = str(root / "taskTmp" / "cache.txt"), str(root / "data.txt")
+    task = dict(model["compileJava"], compilerArgsPrivate=[f"-Astate={state}", f"-Ainput={source}"],
+                processorTemporaryOutputs={state: "cache.txt"})
+    options = _compiler_settings(task)
+    assert options["processor_options"] == {"state": state, "input": source}
+    assert options["processor_cache_files"] == {"state": "cache.txt"}
+
+
+@pytest.mark.parametrize("scope", ["runtime", "test"])
 @pytest.mark.parametrize("backend", ["jdt", "gradle_native"])
 def test_preparation_tracks_source_resources_not_native_copies(tmp_path, scope, backend):
     from jolink_runtime.launch.gradle_module_world import module_world

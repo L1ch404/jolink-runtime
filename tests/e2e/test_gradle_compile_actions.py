@@ -112,8 +112,9 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
             }
             """
             transform = """task.options.compilerArgumentProviders.add(new WarningArgs(mode: project.file('warning-mode')))"""
-            if not test_only:
-                transform += "\ntask.options.compilerArgs.add('-XDenableSunApiLintControl')"
+            # Both native controls need a javac-only option. A declared file
+            # input alone no longer forces the entire graph through Gradle.
+            transform += "\ntask.options.compilerArgs.add('-XDenableSunApiLintControl')"
         select = f"tasks.getByName('{task}')" if legacy else f"tasks.named('{task}', JavaCompile)"
         _write(owner / "build.gradle", java + consumer + mode_task + select + " { task ->\n" + transform + "\n}\n")
 

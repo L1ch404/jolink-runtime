@@ -34,7 +34,7 @@ def compilation_modules(modules):
         "source_encoding", "source_level", "target_java_home", "method_parameters",
         "processor_entries", "processor_names", "processor_options", "lombok_entries", "test_compiler",
         "generated_source_directory",
-        "processor_source_roots", "processor_output_roots",
+        "processor_source_roots", "processor_output_roots", "processor_cache_files",
         "module_name", "module_descriptor", "module_path", "patch_module", "add_reads", "add_exports",
         "add_modules", "enable_preview",
     }
@@ -104,6 +104,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                         # A test compiler can inherit processor options but
                         # never the production CLASS_OUTPUT resource view.
                         "processor_output_roots": (),
+                        "processor_cache_files": {},
                         **module.get("test_compiler", {}),
                         "name": name + "_test",
                         "scope": "test",
@@ -165,7 +166,10 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         return tuple(self._module_destinations)
 
     def _processor_input_scopes(self):
-        return {self.private_project / project["name"]: project.get("processor_options", {})
+        return {self.private_project / project["name"]: {
+                    key: value for key, value in project.get("processor_options", {}).items()
+                    if key not in project.get("processor_cache_files", {})
+                }
                 for project in self.projects if project.get("processor_entries")}
 
     def _processor_resource_scopes(self):
@@ -271,10 +275,15 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                     + write_paths(".processors.txt", module["processor_entries"])
                 )
             if module.get("processor_names") or module.get("processor_options"):
+                options = dict(module.get("processor_options", {}))
+                for key, relative in module.get("processor_cache_files", {}).items():
+                    path = self.root / "apt-cache" / name / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    options[key] = str(path)
                 settings = write_processor_settings(
                     self.root / (name + ".apt.properties"),
                     module.get("processor_names", ()),
-                    module.get("processor_options", {}),
+                    options,
                 )
                 properties.append(prefix + "apt_settings=" + settings.as_posix())
             if module.get("test_source_roots"):
