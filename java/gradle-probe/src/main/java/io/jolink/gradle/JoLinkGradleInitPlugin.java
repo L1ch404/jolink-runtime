@@ -43,7 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules28";
+    private static final String VERSION = "0.1.0-modules29";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -117,6 +117,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         gradle.projectsEvaluated(build -> {
             phase("task_graph");
             if (!nativeCompilation) GradleConfigurationInputs.capture(build, outputPath(), scriptInputs);
+            else if (build.getParent() == null && !JavaTaskCompatibility.since("6.8"))
+                CompositeProjects.routeIncludedTasks(build, exportTaskName + "_included");
         });
     }
 
@@ -637,8 +639,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
 
         result.put("includePatterns", sorted(
                 task.getFilter().getIncludePatterns()));
-        result.put("excludePatterns", sorted(
-                task.getFilter().getExcludePatterns()));
+        result.put("excludePatterns", JavaTaskCompatibility.since("5.0")
+                ? sorted(task.getFilter().getExcludePatterns()) : Collections.emptyList());
         if (task.getOptions() instanceof JUnitPlatformOptions) {
             JUnitPlatformOptions options =
                     (JUnitPlatformOptions) task.getOptions();

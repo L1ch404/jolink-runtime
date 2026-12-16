@@ -3,6 +3,7 @@ package io.jolink.gradle;
 import java.io.File;
 import java.util.Map;
 import org.gradle.api.tasks.compile.JavaCompile;
+import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.testing.Test;
 import org.gradle.util.GradleVersion;
 
@@ -10,6 +11,11 @@ import org.gradle.util.GradleVersion;
 final class JavaTaskCompatibility {
     static boolean since(String version) {
         return GradleVersion.current().getBaseVersion().compareTo(GradleVersion.version(version)) >= 0;
+    }
+
+    @SuppressWarnings("deprecation")
+    static File archive(Jar jar) {
+        return since("5.1") ? jar.getArchiveFile().get().getAsFile() : jar.getArchivePath();
     }
 
     static File destination(JavaCompile task) {

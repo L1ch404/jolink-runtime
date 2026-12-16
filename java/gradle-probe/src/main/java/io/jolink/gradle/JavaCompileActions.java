@@ -69,7 +69,12 @@ final class JavaCompileActions {
             // type; the actual Gradle distribution does not. Use the common List.
             List<?> factories = (List<?>) TaskClassInfo.class.getMethod("getTaskActionFactories").invoke(info);
             stock = new ArrayList<>();
-            for (Object f : factories) stock.add(((TaskActionFactory) f).create(instances).getClass());
+            for (Object f : factories) {
+                // Gradle 4.x factories already hold their Instantiator.
+                Object action = f instanceof org.gradle.internal.Factory<?>
+                        ? ((org.gradle.internal.Factory<?>) f).create() : ((TaskActionFactory) f).create(instances);
+                stock.add(action.getClass());
+            }
         }
         List<Action<? super Task>> actions = task.getActions();
         int prefix = actions.size() - stock.size();

@@ -16,7 +16,7 @@ import org.gradle.api.tasks.util.PatternSet;
 final class DeclaredOutputs {
     static void describeArchive(Jar jar, Map<String, Object> model) throws IOException {
         if (jar == null) return;
-        model.put("archive", jar.getArchiveFile().get().getAsFile().getCanonicalPath());
+        model.put("archive", JavaTaskCompatibility.archive(jar).getCanonicalPath());
         model.put("archiveTask", jar.getPath());
         Inputs inputs = new Inputs();
         inputs.read(jar.getInputs().getFiles());

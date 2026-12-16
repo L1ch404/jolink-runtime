@@ -18,7 +18,7 @@
 
 | 问题 | 实测与归因 | 通用方向 |
 |---|---|---|
-| Gradle 内部 API 版本差异 · c011 Brigadier | Gradle 4.10.2 + JDK 8 原生 `StringReaderTest` 65/65；Probe 在 settings 阶段找不到 `ExecuteTaskBuildOperationType$Details`。旧版在 `org.gradle.internal.execution`，而 [配置输入监听器](../java/gradle-probe/src/main/java/io/jolink/gradle/GradleConfigurationInputs.java) 静态引用新版包。 | 把构建事件读取隔离在版本适配层；分别验收普通工程、buildSrc 和脚本失效。先解决 Probe 无法加载，再查后续 API，不能只删监听。 |
+| 已修：Gradle 内部 API 版本差异 · c011 Brigadier | 4.10.2 + JDK 8 在 settings 阶段缺少任务事件类型。修复后原生与真实 MCP 均通过 `StringReaderTest` 65/65，无改动编 0，改动后增量编 1 个文件；隔离副本加 HTTP 入口验证启动和 restart。 | [通用性验证](java-build-compatibility-strategy.zh-CN.md#gradle-内部-api-首轮收敛2026-12-16)：普通子模块、复合构建、buildSrc、文件树与 ZIP 输入，未覆盖所有插件。 |
 | Java 编译平台语义 · c014 Dilithium | JDK 17 的原生 `PerfTest` 1/1。POM 只设 source/target 8，未设 release；[平台选择](../src/jolink_runtime/launch/maven_module_world.py) 实测给 JDT 选了 JDK 8，缺少 `Provider(String,String,String)`。最小例 javac 17 的 source/target 8 能编，release 8 不能编；前者用 Java 8 运行抛 `NoSuchMethodError`。 | 区分字节码级别和可见 API，保留显式 release、平台类库和编译工具链约束。用 17→8 两种配置及 8/17 真实运行验证，不能一律放开高版本 API。 |
 | Spring Boot 编译前配置变化 · c035 | 原项目 Probe 为 `CUSTOM_COMPILE_ACTION`。Gradle 任务图显示主、测试及 AOT 测试编译都有 `ConfigurationProcessorCompilerArgsConfigurer`。本机插件 3.5.16、4.1.1 是已识别的 `AdditionalMetadataLocationsConfigurer`，4.0.10、4.2.0 是另一实现；后者还设置描述缓存位置。 | [编译动作判定](../java/gradle-probe/src/main/java/io/jolink/gradle/JavaCompileActions.java) 目前绑定内部类名。按可建模的参数、处理器路径及额外输入输出区分配置和真正改变产物的动作，不任意执行未知动作。单独验证 AOT 任务和处理器开关，不能预判只改这里就能走 JDT。 |
 | 上游多次编译与自举处理器 · c033 light-4j | `mask` 两边 8/8，编辑标记也通过，但整个模块链由 Maven 编译。`config` 先以 `-proc:none` 单编处理器，再执行 `compile-project`；实测 `compilerNativeSourcePasses=true`，下游处理器路径包含该模块输出。 | 复用已有上游制品缓存，先让 Maven 完成有顺序要求的模块并发布处理器制品，下游再判断 JDT 可用性；验证处理器改动、删除、重开和无改动复用。 |
@@ -227,7 +227,8 @@ AntiVPN 的原样和撤参对照均通过原生选测、MCP 冷跑、复用与�
 | U6 · 准备成本 | MyBatis 的 whitespace 已解决。真实生成器输入变化仍会重新准备，没有逐 goal 的独立调度。 |
 | 资源覆盖 | 仍为 XFAIL，见[复现条件与验收](#jolink-待修与性能优化)。 |
 | U17 · 处理器文件输入 | 单个绝对路径已跟踪。输出型 `-A` 被当输入会多编一次；相对路径、目录、路径列表、隐式读写尚未完整覆盖。验收增删、恢复、撤参和重开。 |
-| 旧 Gradle 原生缓存 | 5.2.1 上仅改参数 Provider 声明文件，原生 `compileTestJava` 可能仍为 UP-TO-DATE。需区分 joLink 没发现变化和 Gradle 自身跳过任务。 |
+| 旧 Gradle 原生缓存 | 4.10.2 的 main/test、5.2.1 的 test：仅改编译参数 Provider 的声明文件，joLink 能感知并调起原生编译，但原生任务仍可能 UP-TO-DATE。4.10.2 同工程原生对照强制执行后才报告新参数导致的编译错误。后续研究针对实际变化的任务失效，不对全部构建强制执行。 |
+| Gradle 运行资源共享 | 4.10.2、8.14、9.9.2：应用每次请求重新读取资源；切换 buildSrc 指定的资源目录后，Fast Test 的资源准备写入共用的 `build/resources/main`，旧 JVM 在 restart 前也读到了 B。已加载 class 的隔离对照通过。[resources 复现](../tests/e2e/test_gradle_build_boundaries.py) 保留为 XFAIL。先讨论运行资源是否需要快照隔离，不能当成修改字节码已热替换。 |
 | JRE Worker | 合成处理器自行调用系统 javac 时，JRE 与完整 JDK 行为不同。保留原异常，不把普通 NPE 都判为缺 JDK。未确认是常见项目问题，暂不自动回退。见 [JRE 评估](jdt-worker-jre-evaluation.zh-CN.md)。 |
 | 平台依赖 | BlindWatermark 在 ARM Mac 缺 `jniopenblas_nolapack`，原生 Gradle 和 joLink 都运行失败。旧版 Gradle 的 Probe 加载问题已解决，JNI 仍需匹配平台复测。 |
 

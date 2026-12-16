@@ -6,6 +6,7 @@ import org.gradle.api.GradleException;
 import org.gradle.api.internal.project.ProjectInternal;
 import org.gradle.api.internal.project.ProjectStateRegistry;
 import org.gradle.api.initialization.IncludedBuild;
+import org.gradle.api.invocation.Gradle;
 import java.util.concurrent.Callable;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.internal.GradleInternal;
@@ -13,7 +14,9 @@ import org.gradle.internal.build.BuildState;
 import org.gradle.internal.build.IncludedBuildState;
 import org.gradle.internal.build.BuildStateRegistry;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.LinkedHashSet;
 import java.io.File;
@@ -22,6 +25,8 @@ import java.io.File;
 final class CompositeProjects {
     private static final boolean MODERN_STATE = java.util.Arrays.stream(org.gradle.api.internal.project.ProjectState.class.getMethods())
             .anyMatch(m -> m.getName().equals("fromMutableState"));
+    private static final boolean WITH_STATE = java.util.Arrays.stream(IncludedBuildState.class.getMethods())
+            .anyMatch(m -> m.getName().equals("withState"));
     static Project configuredProject(org.gradle.api.internal.project.ProjectState state) {
         if (MODERN_STATE) return state.getMutableModel();
         try {
@@ -51,11 +56,9 @@ final class CompositeProjects {
     }
 
     static Project producer(Project consumer, ProjectComponentIdentifier id) {
-        if (!MODERN_STATE && id.getBuild().isCurrentBuild()) return consumer.getRootProject().project(id.getProjectPath());
         // Resolution has configured the producer. Query Gradle by its complete
         // component identity, including the owning build.
-        return ((ProjectInternal) consumer).getServices().get(ProjectStateRegistry.class)
-                .stateFor(id).getMutableModel();
+        return configuredProject(((ProjectInternal) consumer).getServices().get(ProjectStateRegistry.class).stateFor(id));
     }
 
     static Set<Task> taskDependencies(Task task) {
@@ -89,8 +92,17 @@ final class CompositeProjects {
             if (pending.isEmpty()) return result;
             for (IncludedBuildState build : pending) {
                 visited.add(build);
-                if (!build.isImplicitBuild())
+                if (build.isImplicitBuild()) continue;
+                if (WITH_STATE) {
                     build.withState(model -> { result.addAll(model.getRootProject().getAllprojects()); return null; });
+                } else {
+                    try {
+                        GradleInternal model = (GradleInternal) IncludedBuildState.class.getMethod("getConfiguredBuild").invoke(build);
+                        result.addAll(model.getRootProject().getAllprojects());
+                    } catch (ReflectiveOperationException e) {
+                        throw new GradleException("Unable to read included Gradle build", e);
+                    }
+                }
             }
         }
     }
@@ -98,6 +110,26 @@ final class CompositeProjects {
     static String buildPath(Project project) {
         String path = ((GradleInternal) project.getGradle()).getIdentityPath().getPath();
         return ":".equals(path) ? "" : path;
+    }
+
+    // Before 6.8 the CLI interprets :build:task as a subproject path. Use
+    // included-build task references without replacing the local task requests.
+    static void routeIncludedTasks(Gradle gradle, String bridgeName) {
+        Map<String, IncludedBuild> builds = new HashMap<>();
+        for (IncludedBuild build : gradle.getIncludedBuilds()) builds.put(build.getName(), build);
+        if (builds.isEmpty()) return;
+        List<String> local = new ArrayList<>();
+        List<Object> included = new ArrayList<>();
+        for (String path : gradle.getStartParameter().getTaskNames()) {
+            int end = path.indexOf(':', 1);
+            IncludedBuild owner = end < 0 ? null : builds.get(path.substring(1, end));
+            if (owner == null) local.add(path);
+            else included.add(owner.task(path.substring(end)));
+        }
+        if (included.isEmpty()) return;
+        Task bridge = gradle.getRootProject().getTasks().create(bridgeName).dependsOn(included);
+        local.add(bridge.getPath());
+        gradle.getStartParameter().setTaskNames(local);
     }
 
     static Object taskReference(Project target, Task task) {

@@ -13,7 +13,6 @@ import org.gradle.api.Task;
 import org.gradle.api.internal.GradleInternal;
 import org.gradle.api.internal.project.ProjectState;
 import org.gradle.api.internal.project.ProjectStateRegistry;
-import org.gradle.api.internal.tasks.execution.ExecuteTaskBuildOperationType;
 import org.gradle.api.invocation.Gradle;
 import org.gradle.api.initialization.ProjectDescriptor;
 import org.gradle.api.tasks.SourceSet;
@@ -92,6 +91,7 @@ final class GradleConfigurationInputs {
 
     static ObservedInputs observeScripts(Gradle gradle, Path output) {
         ObservedInputs observed = new ObservedInputs();
+        Class<?> taskDetails = taskDetailsType();
         Path probeInit = output.getParent().resolve("gradle-init.private.gradle").toAbsolutePath().normalize();
         BuildOperationListenerManager operations = ((GradleInternal) gradle).getServices()
                 .get(BuildOperationListenerManager.class);
@@ -99,8 +99,14 @@ final class GradleConfigurationInputs {
             @Override
             public void started(BuildOperationDescriptor operation, OperationStartEvent event) {
                 Object details = operation.getDetails();
-                if (observed.configuring && details instanceof ExecuteTaskBuildOperationType.Details)
-                    observeBuildLogic(gradle, (ExecuteTaskBuildOperationType.Details) details, observed);
+                if (observed.configuring && taskDetails.isInstance(details)) {
+                    try {
+                        observeBuildLogic(gradle, (String) taskDetails.getMethod("getBuildPath").invoke(details),
+                                (String) taskDetails.getMethod("getTaskPath").invoke(details), observed);
+                    } catch (ReflectiveOperationException e) {
+                        throw new GradleException("Cannot identify build logic task", e);
+                    }
+                }
                 if (!(details instanceof ApplyScriptPluginBuildOperationType.Details)) return;
                 String path = ((ApplyScriptPluginBuildOperationType.Details) details).getFile();
                 if (path == null) return; // Remote script freshness is outside local file tracking.
@@ -138,22 +144,35 @@ final class GradleConfigurationInputs {
         return observed;
     }
 
-    private static void observeBuildLogic(Gradle gradle, ExecuteTaskBuildOperationType.Details task, ObservedInputs observed) {
+    // The task operation moved packages. Resolve the interface once, not on every event.
+    private static Class<?> taskDetailsType() {
+        try {
+            return Class.forName("org.gradle.api.internal.tasks.execution.ExecuteTaskBuildOperationType$Details");
+        } catch (ClassNotFoundException older) {
+            try {
+                return Class.forName("org.gradle.internal.execution.ExecuteTaskBuildOperationType$Details");
+            } catch (ClassNotFoundException e) {
+                throw new GradleException("Cannot locate Gradle task operation details", e);
+            }
+        }
+    }
+
+    private static void observeBuildLogic(Gradle gradle, String buildPath, String taskPath, ObservedInputs observed) {
         // Older Gradle does not propagate -I to buildSrc. Build-tree operations
         // still expose its real projects and tasks, including UP-TO-DATE builds.
-        if (task.getBuildPath().equals(((GradleInternal) gradle).getIdentityPath().getPath())) return;
-        String taskProject = task.getTaskPath().substring(0, task.getTaskPath().lastIndexOf(':'));
+        if (buildPath.equals(((GradleInternal) gradle).getIdentityPath().getPath())) return;
+        String taskProject = taskPath.substring(0, taskPath.lastIndexOf(':'));
         if (taskProject.isEmpty()) taskProject = ":";
         ProjectStateRegistry registry = ((GradleInternal) gradle).getServices().get(ProjectStateRegistry.class);
         for (ProjectState state : registry.getAllProjects()) {
-            if (!state.getOwner().getIdentityPath().getPath().equals(task.getBuildPath())) continue;
+            if (!state.getOwner().getIdentityPath().getPath().equals(buildPath)) continue;
             if (!state.getComponentIdentifier().getProjectPath().equals(taskProject)) continue;
             Project project = CompositeProjects.configuredProject(state);
             SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
             if (sets == null) continue;
             for (SourceSet source : sets) {
                 boolean consumed = source.getOutput().getClassesDirs().getBuildDependencies().getDependencies(null).stream()
-                        .anyMatch(producer -> producer.getPath().equals(task.getTaskPath()));
+                        .anyMatch(producer -> producer.getPath().equals(taskPath));
                 if (!consumed) continue;
                 synchronized (observed) {
                     observed.record(project.getBuildFile());

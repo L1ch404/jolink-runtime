@@ -24,9 +24,14 @@ def _write(path, value):
 def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, layout):
     require_real_mcp_java_e2e()
     gradle = os.environ.get("JOLINK_FAST_TEST_GRADLE")
-    home = os.environ.get("JOLINK_TEST_JAVA17_HOME")
+    version = os.environ.get("JOLINK_FAST_TEST_GRADLE_VERSION")
+    if not version:
+        pytest.skip("set JOLINK_FAST_TEST_GRADLE_VERSION")
+    major = int(version.split(".")[0])
+    legacy = major < 5
+    home = os.environ.get("JOLINK_TEST_JAVA8_HOME" if major < 7 else "JOLINK_TEST_JAVA17_HOME")
     if not gradle or not home:
-        pytest.skip("a local Gradle distribution and JDK 17 are required")
+        pytest.skip("a local Gradle distribution and its build JDK are required")
     root = tmp_path / "project"
     multi, test_only = layout == "upstream-plugin", layout in {"project-test", "javac-test"}
     native_args = layout.startswith("javac-")
@@ -35,7 +40,6 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
     wrapper = _write(root / ("gradlew.bat" if os.name == "nt" else "gradlew"),
                      f'@call "{gradle}" %*\r\n' if os.name == "nt" else f'#!/bin/sh\nexec "{gradle}" "$@"\n')
     wrapper.chmod(0o755)
-    version = os.environ["JOLINK_FAST_TEST_GRADLE_VERSION"]
     _write(root / "gradle/wrapper/gradle-wrapper.properties",
            f"distributionUrl=https://services.gradle.org/distributions/gradle-{version}-bin.zip\n")
     _write(root / "settings.gradle", "rootProject.name='compile-action'\n" + ("include 'app','producer'\n" if multi else ""))
@@ -69,6 +73,11 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
         mode = ("def mode = prepareMode.map { new File(it.destinationDir, 'weave-mode.txt') }"
                 if layout == "project-main" else """task.dependsOn prepareMode
                 def mode = layout.buildDirectory.file('compiler-config/weave-mode.txt').map { it.asFile }""")
+        if legacy:
+            # Gradle 4 does not infer the Copy dependency through Provider.map.
+            if layout == "project-main-explicit":
+                mode = "def mode = providers.provider { file('build/compiler-config/weave-mode.txt') }"
+            mode = "task.dependsOn prepareMode\n" + mode
         transform = """
             MODE_INPUT
             FileTree overrides = project.fileTree('optional-mode') { include '**/*.rule' }
@@ -105,7 +114,8 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
             transform = """task.options.compilerArgumentProviders.add(new WarningArgs(mode: project.file('warning-mode')))"""
             if not test_only:
                 transform += "\ntask.options.compilerArgs.add('-XDenableSunApiLintControl')"
-        _write(owner / "build.gradle", java + consumer + mode_task + f"tasks.named('{task}', JavaCompile) {{ task ->\n" + transform + "\n}\n")
+        select = f"tasks.getByName('{task}')" if legacy else f"tasks.named('{task}', JavaCompile)"
+        _write(owner / "build.gradle", java + consumer + mode_task + select + " { task ->\n" + transform + "\n}\n")
 
     def payload(scope, name, value):
         return _write(owner / f"src/{scope}/java/example/{name}.java",
@@ -136,8 +146,8 @@ public class App {
     _write(app / "src/test/java/example/PayloadTest.java", """package example;
 public class PayloadTest {
     @org.junit.Test public void verifiesExecutableClass() throws Exception {
-        String version = java.nio.file.Files.readString(java.nio.file.Paths.get(EXPECTED));
-        String prefix = java.nio.file.Files.readString(java.nio.file.Paths.get(EXPECTED_PREFIX));
+        String version = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(EXPECTED)), "UTF-8");
+        String prefix = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(EXPECTED_PREFIX)), "UTF-8");
         org.junit.Assert.assertEquals(prefix+"-marker-"+version, Payload.value());
         TEST_ASSERTION
     }
@@ -152,14 +162,19 @@ public class PayloadTest {
         env["LOCALAPPDATA"] = env["XDG_CACHE_HOME"]
     oracle = tmp_path / "native"
     shutil.copytree(root, oracle)
-    native = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-daemon", ":app:test" if multi else ":test",
+    native = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-scan", "--no-daemon", ":app:test" if multi else ":test",
                              "--tests", "example.PayloadTest"], cwd=oracle, env=env, capture_output=True, text=True, timeout=180)
     (tmp_path / "native.log").write_text(native.stdout + native.stderr, encoding="utf-8")
     assert native.returncode == 0, native.stdout + native.stderr
     if native_args:
         _write(oracle / "warning-mode", "deny")
-        strict = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-daemon", ":testClasses"],
+        strict = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-scan", "--no-daemon", ":testClasses"],
                                 cwd=oracle, env=env, capture_output=True, text=True, timeout=180)
+        if major < 6 and not strict.returncode and "UP-TO-DATE" in strict.stdout:
+            forced = subprocess.run([*strict.args, "--rerun-tasks"], cwd=oracle, env=env,
+                                    capture_output=True, text=True, timeout=180)
+            assert forced.returncode != 0 and "-Werror" in forced.stdout + forced.stderr
+            pytest.xfail("Native Gradle did not invalidate JavaCompile after a provider-only edit")
         assert strict.returncode != 0 and "-Werror" in strict.stdout + strict.stderr
     if main_action:
         for path, value in (("weave-mode.txt", "alt"), ("optional-mode/nested/switch.rule", "opt")):

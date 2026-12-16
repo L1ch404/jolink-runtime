@@ -78,7 +78,7 @@ final class ModuleConfiguration {
                 }
                 Object jar = producer.getTasks().findByName("jar");
                 if (jar instanceof Jar && (named || ((Jar) jar).getManifest().getAttributes().containsKey("Automatic-Module-Name"))) {
-                    File archive = ((Jar) jar).getArchiveFile().get().getAsFile();
+                    File archive = JavaTaskCompatibility.archive((Jar) jar);
                     if (classpath.getFiles().contains(archive)) selected.add(archive);
                 }
                 return null;

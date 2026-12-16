@@ -99,7 +99,7 @@ final class GradleModuleGraph {
                         if (!Collections.disjoint(selected, set.getOutput().getClassesDirs().getFiles()))
                             select(owner, set, pending);
                     } else if (task instanceof Jar && set.getJarTaskName().equals(task.getName())) {
-                        File file = ((Jar) task).getArchiveFile().get().getAsFile();
+                        File file = JavaTaskCompatibility.archive((Jar) task);
                         if (selected.contains(file)) {
                             remember(owner, set, file, outputKind(owner, set, file));
                             select(owner, set, pending);
@@ -154,7 +154,7 @@ final class GradleModuleGraph {
         if (s.getOutput().getDirs().getFiles().contains(file)) return "extra";
         if (file.equals(s.getOutput().getResourcesDir())) return "resources";
         Task jar = p.getTasks().findByName(s.getJarTaskName());
-        if (jar instanceof Jar && file.equals(((Jar) jar).getArchiveFile().get().getAsFile())) {
+        if (jar instanceof Jar && file.equals(JavaTaskCompatibility.archive((Jar) jar))) {
             // If javac writes a versioned descriptor, the ordinary classes
             // root cannot substitute for the resolved multi-release JAR.
             Task compiler = p.getTasks().getByName(s.getCompileJavaTaskName());
