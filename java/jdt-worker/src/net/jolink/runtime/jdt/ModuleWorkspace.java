@@ -65,11 +65,17 @@ final class ModuleWorkspace {
         return "{" + String.join(",", entries) + "}";
     }
 
-    String build(int kind, String requested, List<String> touched, NullProgressMonitor monitor) throws Exception {
+    String build(int kind, String requested, List<String> touched, NullProgressMonitor monitor,
+            String stage) throws Exception {
         long started = System.nanoTime();
+        List<IProject> selected = projects;
+        if (stage != null) {
+            Set<String> names = Set.of(stage.replace("+", "").split(","));
+            selected = projects.stream().filter(p -> names.contains(p.getName())).toList();
+        }
         BuildObservation.begin();
         Map<IProject, OutputChanges> observers = new LinkedHashMap<>();
-        for (IProject project : projects) {
+        for (IProject project : selected) {
             OutputChanges observer = new OutputChanges(project);
             observers.put(project, observer);
             workspace.addResourceChangeListener(observer, IResourceChangeEvent.POST_BUILD);
@@ -77,7 +83,7 @@ final class ModuleWorkspace {
         List<String> removedSources = new ArrayList<>();
         try {
             if (touched == null) {
-                for (IProject project : projects) project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+                for (IProject project : selected) project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
             } else {
                 Set<IContainer> parents = new LinkedHashSet<>();
                 for (String path : touched) {
@@ -91,7 +97,18 @@ final class ModuleWorkspace {
                     if (file.exists()) file.touch(monitor);
                 }
             }
-            workspace.build(kind, monitor);
+            if (stage == null) workspace.build(kind, monitor);
+            else {
+                // Generated binary directories may have been empty when the
+                // Worker opened. Publish their deltas before resolving types.
+                if (touched != null && stage.startsWith("+")) {
+                    for (IProject project : selected)
+                        project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+                }
+                IBuildConfiguration[] batch = new IBuildConfiguration[selected.size()];
+                for (int i = 0; i < batch.length; i++) batch[i] = selected.get(i).getActiveBuildConfig();
+                workspace.build(batch, kind, false, monitor);
+            }
         } finally {
             for (OutputChanges observer : observers.values()) workspace.removeResourceChangeListener(observer);
         }
@@ -99,7 +116,7 @@ final class ModuleWorkspace {
         long diagnosticStart = System.nanoTime();
         List<String> diagnostics = new ArrayList<>(), details = new ArrayList<>();
         int errors = 0, testErrors = 0;
-        for (IProject project : projects) {
+        for (IProject project : selected) {
             for (ProblemDiagnostic diagnostic : ProblemDiagnostic.errors(project)) {
                 errors++;
                 if (testProjects.contains(project) || diagnostic.resource.startsWith("test-src/")) testErrors++;

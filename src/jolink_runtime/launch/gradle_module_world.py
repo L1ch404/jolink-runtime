@@ -63,7 +63,11 @@ def _native_reason(model, scopes, candidates):
         if len(builds) != 1 or "" in builds:
             return "CROSS_BUILD_DEPENDENCY"
     root_owners = {}
+    outputs = {task["destinationDirectory"] for _, task in scopes}
     for source, task in scopes:
+        if stage := task.get("generationStage"):
+            if not outputs.issuperset(stage["compilers"].values()):
+                return "EXTERNAL_GENERATOR_COMPILER"
         # Different filters may share a directory. The incremental mirror only
         # has one destination per actual file, not per compilation of that file.
         for root in source["javaSourceDirectories"]:
@@ -211,12 +215,13 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     # Java project on downstream compile classpaths (including compileTestJava).
     for _, task in scopes_and_tasks:
         output_sources.pop(task["destinationDirectory"], None)
+    deferred = {p for _, task in scopes_and_tasks for p in task.get("generationStage", {}).get("outputs", ())}
 
     # JDT reads prepared resources directly. Native sessions publish private copies,
     # and classes tasks can rewrite these directories after the Probe snapshot.
     # A generator can also report the same output as a file or tree input.
     resource_outputs = {Path(p) for s, _ in scopes_and_tasks
-                        for p in s.get("preparedResourceDirectories", ())} if native else set()
+                        for p in s.get("preparedResourceDirectories", ())} if native else set(map(Path, deferred))
 
     def preparation_input(path):
         if not resource_outputs:
@@ -245,13 +250,13 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                     paths.extend(
                         p
                         for p in source.get("preparedResourceDirectories", source["resourceDirectories"])
-                        if native or Path(p).is_dir()
+                        if native or p in deferred or Path(p).is_dir()
                     )
                 if native and artifact["kind"] == "jar":
                     paths.extend(source.get("extraOutputDirs", ()))
             elif raw in output_sources:
                 if runtime:
-                    paths.extend(p for p in output_sources[raw] if native or Path(p).is_dir())
+                    paths.extend(p for p in output_sources[raw] if native or p in deferred or Path(p).is_dir())
             else:
                 paths.append(raw)
         return list(dict.fromkeys(paths))
@@ -328,8 +333,15 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             modules[-1]["test_compiler"]["module_path"] = classpath(modules[-1]["test_compiler"]["module_path"])
         if not native:
             # JDT reads Gradle's prepared resources directly, so watch those outputs too.
-            resource_inputs = [p for s in (main, item.get("test", {})) for p in s.get("resourcePreparationInputs", ())]
+            resource_inputs = [p for s in (main, item.get("test", {})) for p in s.get("resourcePreparationInputs", ())
+                               if preparation_input(p)]
             for scope, key, task in (("main", "source_patterns", compile), ("test", "test_source_patterns", test)):
+                if task and (stage := task.get("generationStage")):
+                    module = modules[-1]
+                    compiler = module if scope == "main" else module["test_compiler"]
+                    compiler["generation_stage"] = dict(stage, root=model["rootDirectory"])
+                    roots = "source_roots" if scope == "main" else "test_source_roots"
+                    module[roots] = [p for p in module[roots] if p not in stage["sources"]]
                 if task and (patterns := _source_patterns(item[scope], task)):
                     modules[-1][key] = patterns
         else:

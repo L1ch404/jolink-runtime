@@ -33,7 +33,7 @@ def compilation_modules(modules):
         "output_directory", "test_output_directory", "classpath", "test_classpath",
         "source_encoding", "source_level", "target_java_home", "method_parameters",
         "processor_entries", "processor_names", "processor_options", "lombok_entries", "test_compiler",
-        "generated_source_directory",
+        "generated_source_directory", "generation_stage",
         "processor_source_roots", "processor_output_roots", "processor_cache_files",
         "module_name", "module_descriptor", "module_path", "patch_module", "add_reads", "add_exports",
         "add_modules", "enable_preview",
@@ -64,6 +64,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         split_tests: bool = False,
         runtime_resources: dict | None = None,
         runtime_output_aliases: dict | None = None,
+        generation_java_home=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -92,7 +93,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                     else module.get("test_source_roots", ()),
                 }
             )
-            if split_tests and module.get("test_source_roots"):
+            if split_tests and (module.get("test_source_roots") or module.get("test_compiler", {}).get("generation_stage")):
                 self.projects.append(
                     {
                         **module,
@@ -105,6 +106,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                         # never the production CLASS_OUTPUT resource view.
                         "processor_output_roots": (),
                         "processor_cache_files": {},
+                        "generation_stage": None,
                         **module.get("test_compiler", {}),
                         "name": name + "_test",
                         "scope": "test",
@@ -135,6 +137,24 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 )
         for alias, original in (runtime_output_aliases or {}).items():
             self._outputs[str(Path(alias))] = self._outputs[str(Path(original))]
+        self.stages = None
+        if generation_java_home:
+            from .gradle_stages import GradleStages
+            self.stages = GradleStages(self.root, self.projects, Path(generation_java_home), self.split_tests)
+
+    @property
+    def generation_pending(self):
+        return self.stages is not None and self.stages.pending()
+
+    def _build_frame(self, client, kind, touched_sources):
+        if not self.stages:
+            return super()._build_frame(client, kind, touched_sources)
+        return self.stages.build(client, kind, touched_sources, super()._build_frame)
+
+    def interrupt(self, reason="JDT_SESSION_INTERRUPTED"):
+        if self.stages:
+            self.stages.close()
+        super().interrupt(reason)
 
     def refresh_runtime_inputs(self, modules):
         self._runtime_resources = module_resources(modules)
@@ -202,11 +222,13 @@ class ModuleCompileSession(PersistentJdtCompileSession):
 
     def runtime_classpath(self, entries):
         result = []
+        generated = self.stages.paths if self.stages else {}
         for entry in entries:
             output = self._outputs.get(str(Path(entry)))
-            result.append(output if output is not None else Path(entry))
+            result.append(output if output is not None else generated.get(str(entry), Path(entry)))
             result.extend(
-                Path(p) for p in self._runtime_resources.get(str(Path(entry)), ()) if Path(p).is_dir()
+                generated.get(p, Path(p)) for p in self._runtime_resources.get(str(Path(entry)), ())
+                if p in generated or Path(p).is_dir()
             )
         return tuple(dict.fromkeys(result))
 
@@ -221,6 +243,12 @@ class ModuleCompileSession(PersistentJdtCompileSession):
     def _prepare_worker_command(self):
         # Reuse the existing JVM command/configuration materialization once.
         command = super()._prepare_worker_command()
+        generated = self.stages.paths if self.stages else {}
+        if self.stages:
+            for name in self.stages.stages:
+                (self.private_project / name / "generated-src").mkdir(parents=True, exist_ok=True)
+        for path in generated.values():
+            path.mkdir(parents=True, exist_ok=True)
         properties = []
         names = {str(Path(m["output_directory"])): m["name"] for m in self.projects}
         test_outputs = {
@@ -245,7 +273,10 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             )
             for entry in module["classpath"]:
                 local = names.get(str(Path(entry)))
-                entries.append("project:" + local if local else entry)
+                if entry in generated:
+                    entries.append("workspace:/" + generated[entry].relative_to(self.private_project).as_posix())
+                else:
+                    entries.append("project:" + local if local else entry)
             prefix = name + "."
             if module.get("enable_preview"):
                 properties.append(prefix + "enable_preview=true")

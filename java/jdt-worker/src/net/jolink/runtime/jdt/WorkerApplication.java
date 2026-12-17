@@ -450,6 +450,13 @@ public final class WorkerApplication implements IApplication {
                 new IPath[0],
                 output.getFullPath(),
                 new IClasspathAttribute[0]));
+        IFolder generated = project.getFolder("generated-src");
+        if (Files.isDirectory(generated.getLocation().toFile().toPath())) {
+            generated.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+            if (!requestedCharset.equals(Charset.forName(generated.getDefaultCharset(true))))
+                generated.setDefaultCharset(canonicalSourceEncoding, monitor);
+            classpath.add(JavaCore.newSourceEntry(generated.getFullPath()));
+        }
         for (String line : Files.readAllLines(
                 systemLibrariesFile, StandardCharsets.UTF_8)) {
             String value = line.trim();
@@ -460,6 +467,11 @@ public final class WorkerApplication implements IApplication {
                             new org.eclipse.core.runtime.Path("/" + value.substring(8)),
                             new org.eclipse.jdt.core.IAccessRule[0], false,
                             javaModules.attributes(value, project, JavaCore.newClasspathAttribute("without_test_code", Boolean.toString(!testsIncluded.contains(value.substring(8))))), false));
+                    continue;
+                }
+                if (value.startsWith("workspace:/")) {
+                    IPath folder = new org.eclipse.core.runtime.Path(value.substring("workspace:".length()));
+                    classpath.add(JavaCore.newLibraryEntry(folder, null, null));
                     continue;
                 }
                 Path entry = Paths.get(value);
@@ -843,12 +855,20 @@ public final class WorkerApplication implements IApplication {
             String[] parts = line.split("\t");
             String kind = parts[1];
             List<String> touchedSources = null;
-            if (parts.length > 2) {
+            boolean staged = modules != null && parts.length > 2 && parts[2].startsWith("@");
+            int firstPath = staged ? 3 : 2;
+            if (parts.length > firstPath) {
                 touchedSources = new ArrayList<>();
-                for (int index = 2; index < parts.length; index++) {
+                for (int index = firstPath; index < parts.length; index++) {
                     touchedSources.add(new String(Base64.getDecoder().decode(
                             parts[index]), StandardCharsets.UTF_8));
                 }
+            }
+            if (staged && (kind.equals("FULL") || kind.equals("INCREMENTAL"))) {
+                build(kind.equals("FULL") ? IncrementalProjectBuilder.FULL_BUILD
+                        : IncrementalProjectBuilder.INCREMENTAL_BUILD, kind, new NullProgressMonitor(),
+                        null, touchedSources, parts[2].substring(1));
+                return true;
             }
             if (kind.equals("FULL")) {
                 build(IncrementalProjectBuilder.FULL_BUILD, kind,
@@ -1051,11 +1071,23 @@ public final class WorkerApplication implements IApplication {
             NullProgressMonitor buildMonitor,
             ActiveBuild active,
             List<String> touchedSources) throws Exception {
-        SourcePathFiler.beginBuild();
-        ProcessorMessager.beginBuild();
+        build(buildKind, requestedKind, buildMonitor, active, touchedSources, null);
+    }
+
+    private void build(int buildKind, String requestedKind, NullProgressMonitor buildMonitor,
+            ActiveBuild active, List<String> touchedSources, String stage) throws Exception {
+        // A generator may separate two parts of one build. Keep APT reads
+        // across the parts until the client takes its single final snapshot.
+        if (stage == null || !stage.startsWith("+")) {
+            SourcePathFiler.beginBuild();
+            ProcessorMessager.beginBuild();
+        }
         BuildDecisionTrace.begin();
         try {
-            buildWithTrace(buildKind, requestedKind, buildMonitor, active, touchedSources);
+            if (modules != null)
+                emit(modules.build(buildKind, requestedKind, touchedSources, buildMonitor, stage));
+            else
+                buildWithTrace(buildKind, requestedKind, buildMonitor, active, touchedSources);
         } finally {
             BuildDecisionTrace.end();
         }
@@ -1064,10 +1096,6 @@ public final class WorkerApplication implements IApplication {
     private void buildWithTrace(
             int buildKind, String requestedKind, NullProgressMonitor buildMonitor,
             ActiveBuild active, List<String> touchedSources) throws Exception {
-        if (modules != null) {
-            emit(modules.build(buildKind, requestedKind, touchedSources, buildMonitor));
-            return;
-        }
         OutputChanges outputs = new OutputChanges(project);
         BuildObservation.begin();
         WorkerMetrics.resetPeaks();

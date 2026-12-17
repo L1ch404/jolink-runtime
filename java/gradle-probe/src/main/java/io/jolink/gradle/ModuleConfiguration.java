@@ -47,7 +47,8 @@ final class ModuleConfiguration {
 
     static Map<String, Object> runtime(JavaCompile compiler, GradleModuleGraph graph) throws Exception {
         JavaExec selected = graph.launch;
-        if (selected == null) return null;
+        // A JavaExec producing sources isn't the application's runtime classpath.
+        if (selected == null || graph.stages.producers.contains(selected.getPath())) return null;
         boolean module = JavaTaskCompatibility.since("6.4") && selected.getModularity().getInferModulePath().get()
                 && selected.getMainModule().isPresent();
         Map<String, Object> result = new LinkedHashMap<>();

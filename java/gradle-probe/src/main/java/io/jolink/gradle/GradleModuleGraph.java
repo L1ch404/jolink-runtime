@@ -23,6 +23,7 @@ final class GradleModuleGraph {
     final Map<Project, Set<SourceSet>> scopes = new LinkedHashMap<>();
     final SourceSet entry;
     final JavaExec launch;
+    final CompilationStages stages = new CompilationStages();
     final Map<SourceSet, Jar> selectedJars = new LinkedHashMap<>();
     final Set<String> includedRoots = new LinkedHashSet<>();
 
@@ -69,9 +70,21 @@ final class GradleModuleGraph {
                     }
                 }
                 Task compiler = project.getTasks().getByName(source.getCompileJavaTaskName());
-                if (compiler instanceof JavaCompile)
+                if (compiler instanceof JavaCompile) {
                     selectSourceOutputs(((JavaCompile) compiler).getClasspath(), compiler, pending);
-                selectSourceOutputs(source.getRuntimeClasspath(), compiler, pending);
+                    stages.discover((JavaCompile) compiler, source, task -> {
+                        Project owner = task.getProject();
+                        CompositeProjects.read(owner, () -> {
+                            for (SourceSet set : owner.getExtensions().getByType(SourceSetContainer.class))
+                                if (set.getCompileJavaTaskName().equals(task.getName())) select(owner, set, pending);
+                            return null;
+                        });
+                    });
+                }
+                // The test task owns the runtime path. main.runtimeClasspath
+                // may contain additional application-only generated variants.
+                if (tests == null)
+                    selectSourceOutputs(source.getRuntimeClasspath(), compiler, pending);
                 if (tests != null && source == tests.sources)
                     selectSourceOutputs(tests.task.getClasspath(), tests.task, pending);
                 if (launch != null && source == entry)

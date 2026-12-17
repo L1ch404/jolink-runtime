@@ -258,6 +258,14 @@ class ProductGradleProbe:
         ).unlink(missing_ok=True)
 
 
+def gradle_task_command(root, directory, scope, tasks, properties):
+    """Reuse Probe setup and user init scripts, without requesting another model."""
+    probe = ProductGradleProbe.load()
+    prepared = probe.prepare(root / "gradle-init", scope=scope)
+    args = probe.command(wrapper=gradle_wrapper(directory), prepared=prepared, arguments=gradle_arguments(directory))
+    return prepared, (*args[:-1], "-Djolink.gradle.nativeCompile=true", *properties, "--console=plain", *tasks)
+
+
 def wrapper_version(project: Path) -> str:
     properties = gradle_wrapper(project).parent / "gradle/wrapper/gradle-wrapper.properties"
     try:

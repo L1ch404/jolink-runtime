@@ -127,6 +127,21 @@ Fast Test 按选中的 Test 任务定位测试源码集；应用按入口类定�
 无变化不启动 Gradle；有变化则由 Gradle 决定哪些任务实际重做。
 回归入口：[Fast Test 与真实 HTTP 启动 / restart](../tests/e2e/test_gradle_declared_outputs.py)。
 
+### 生成器需要先读 class 时
+
+Gradle 6.1 起，对同一构建内、已声明源码输出和 JavaCompile 依赖的生成器，Probe 按
+任务关系划分批次，不匹配插件名或任务名。例如 Spring AOT、自定义 JavaExec：
+
+1. 一个 Worker 先编译生产者需要的项目。普通项目依赖仍由 JavaBuilder 排序。
+2. Gradle 执行原生成任务和资源处理，已编译的任务跳过，改用本次工作区的 class。
+3. 把生成的 Java、资源和二进制目录分别同步到私有工作区，按内容更新、删除消失的文件。
+   JDT 编译消费方；整轮只保存一次工作区，按配置请求一次 GC。
+
+Fast Test 与应用各自持久化。没有变化时不再启动 Gradle；上游 class（包括方法体）、
+资源或生成器声明的文件输入发生变化时，才重新请求对应任务，Gradle 仍可命中自己的缓存。
+这不保证非文件输入、未声明的副作用、任意打包或编译器内字节码变换也能拆分。
+回归：[独立工具源码集、二进制、资源、失败恢复和重开](../tests/e2e/test_gradle_stages.py)。
+
 ### 首次编译与后端选择
 
 Fast Test 与应用启动使用同一套选择规则，但分别保存测试和生产编译模型。
@@ -314,7 +329,7 @@ joLink 跟踪选中的输入，把成功产物放入各自的测试／应用工�
 
 - 无法从 SourceSet 输出或对应 Jar 任务识别的任意自定义 artifact 仍未宣称完整支持；
   不能把上述 Java/JVM 项目证据外推成 Android、Native 或所有自定义构建模型。
-- 已声明的生成任务由现有原生编译路径执行；未声明的外部输入与副作用仍需单独验证。
+- 生成任务由 Gradle 执行，可分离的 Java 编译交给 JDT；未声明的外部输入与副作用仍需单独验证。
 - main/test不同compiler/Processor配置已通过分工程接入，不再作为未支持项；
   其余Test filters等配置仍按[当前跟进清单](java-compatibility-followup-2026-09.md)推进。
 - Gradle 单Project此前的部分限制仍在；这轮接的是多Project公共模型。

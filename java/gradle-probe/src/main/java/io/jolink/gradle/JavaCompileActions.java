@@ -134,7 +134,7 @@ final class JavaCompileActions {
         }
     }
 
-    void describe(JavaCompile task, Map<String, Object> model) throws Exception {
+    void describe(JavaCompile task, Map<String, Object> model, Map<String, Object> stage) throws Exception {
         List<String> arguments = configuredArguments(task, model);
         boolean custom = arguments == null;
         if (custom) model.put("customCompileActions", true);
@@ -165,7 +165,8 @@ final class JavaCompileActions {
         sources.read(task.getSource());
         Set<String> generated = new LinkedHashSet<>();
         Set<Task> producers = new LinkedHashSet<>();
-        sources.followProducers(task, producers, generated);
+        if (stage != null) model.put("generationStage", stage);
+        else sources.followProducers(task, producers, generated);
         if (!generated.isEmpty()) {
             model.put("generatedSourceDependencies", true);
             // These tasks now run during preparation. Observe their own input

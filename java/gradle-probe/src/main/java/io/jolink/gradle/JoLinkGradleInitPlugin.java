@@ -43,7 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules30";
+    private static final String VERSION = "0.1.0-modules31";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -117,8 +117,11 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         gradle.projectsEvaluated(build -> {
             phase("task_graph");
             if (!nativeCompilation) GradleConfigurationInputs.capture(build, outputPath(), scriptInputs);
-            else if (build.getParent() == null && !JavaTaskCompatibility.since("6.8"))
-                CompositeProjects.routeIncludedTasks(build, exportTaskName + "_included");
+            else if (build.getParent() == null) {
+                CompilationStages.bind(build, invocationProperties);
+                if (!JavaTaskCompatibility.since("6.8"))
+                    CompositeProjects.routeIncludedTasks(build, exportTaskName + "_included");
+            }
         });
     }
 
@@ -213,7 +216,9 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                         Task copy = module.getTasks().getByName(s.getProcessResourcesTaskName());
                         Task compile = module.getTasks().getByName(s.getCompileJavaTaskName());
                         if (compile instanceof JavaCompile) {
-                            for (Task producer : JavaCompileActions.sourceProducers((JavaCompile) compile)) {
+                            Set<Task> producers = graph.stages.early.get(compile);
+                            if (producers == null) continue;
+                            for (Task producer : producers) {
                                 // A generator can write resources too. Prepare it
                                 // before Copy and the model snapshot, but preserve
                                 // resource -> generator dependencies already in
@@ -525,7 +530,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private Map<String, Object> compileTask(JavaCompile task, GradleModuleGraph graph)
             throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
-        compileActions.describe(task, result);
+        compileActions.describe(task, result, graph.stages.plan(task));
         if (ErrorPronePatching.inPlace((List<String>) result.get("compilerArgsPrivate")))
             throw boundary("ERROR_PRONE_IN_PLACE", ErrorPronePatching.MESSAGE);
         result.put("taskPath", task.getPath());

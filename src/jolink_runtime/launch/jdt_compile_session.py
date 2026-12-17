@@ -1347,7 +1347,7 @@ class PersistentJdtCompileSession:
             touched.extend(self._source_map[source].relative_to(self.private_project).as_posix()
                            for source in self._lombok.dirty if source in self._source_map)
             touched = list(dict.fromkeys(touched))
-            if touched:
+            if touched or self.generation_pending:
                 result = self._build(
                     "INCREMENTAL",
                     source_changes_pending=False,
@@ -2014,6 +2014,18 @@ class PersistentJdtCompileSession:
         )
         return client
 
+    generation_pending = False
+
+    @staticmethod
+    def _build_frame(client, kind, touched_sources, batch=""):
+        command = f"BUILD\t{kind}" + batch
+        if touched_sources:
+            command += "\t" + "\t".join(
+                base64.b64encode(path.encode("utf-8")).decode("ascii")
+                for path in touched_sources
+            )
+        return client.command(command)
+
     def _build(
         self,
         kind: str,
@@ -2040,13 +2052,7 @@ class PersistentJdtCompileSession:
             len(touched_sources), lambda: json.dumps(self._saved_build_states(), ensure_ascii=True),
         )
         try:
-            command = f"BUILD\t{kind}"
-            if touched_sources:
-                command += "\t" + "\t".join(
-                    base64.b64encode(path.encode("utf-8")).decode("ascii")
-                    for path in touched_sources
-                )
-            frame = client.command(command)
+            frame = self._build_frame(client, kind, touched_sources)
         except JdtCompileError as error:
             log_diagnostic(logger, logging.ERROR, "jdt.build.failed build_id=%s error_code=%s", build_id, error.error_code)
             self._poison(error.error_code)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .native_compile_session import NativeCompileSession
 from .gradle_diagnostics import GradleProgress
-from .gradle_probe import ProductGradleProbe, gradle_arguments, gradle_wrapper
+from .gradle_probe import gradle_task_command
 
 
 class GradleNativeSession(NativeCompileSession):
@@ -74,15 +74,10 @@ class GradleNativeSession(NativeCompileSession):
         return super()._committed_inputs(before)
 
     def _command(self, inputs):
-        wrapper = gradle_wrapper(self.directory)
-        # Keep the same Gradle initialization as preparation: otherwise Gradle
-        # invalidates user doFirst/doLast action implementations between calls.
-        # Request only the compiler tasks, not the model export task.
-        probe = ProductGradleProbe.load()
-        prepared = probe.prepare(self.root / "gradle-init", scope="test" if self.test_source_roots else "runtime")
+        deferred = (f"-Djolink.gradle.deferred.{i}={task}" for i, task in enumerate(self.deferred))
+        prepared, command = gradle_task_command(self.root, self.directory,
+            "test" if self.test_source_roots else "runtime", self.tasks, deferred)
         self.progress = GradleProgress(prepared)
         self.rewrite_marker = prepared.output_file.with_name("source-rewrite.txt")
         self.rewrite_marker.unlink(missing_ok=True)
-        args = probe.command(wrapper=wrapper, prepared=prepared, arguments=gradle_arguments(self.directory))
-        deferred = (f"-Djolink.gradle.deferred.{i}={task}" for i, task in enumerate(self.deferred))
-        return (*args[:-1], "-Djolink.gradle.nativeCompile=true", *deferred, "--console=plain", *self.tasks)
+        return command

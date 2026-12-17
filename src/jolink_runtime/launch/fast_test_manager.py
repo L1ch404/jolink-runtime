@@ -460,7 +460,7 @@ class FastTestManager:
                 attempt.source_scan_ms = round(
                     (time.monotonic() - source_scan_started) * 1000, 1
                 )
-                if selected_sources:
+                if selected_sources or getattr(project.compiler, "generation_pending", False):
                     if attempt.compile_backend in {"gradle_native", "maven_native"}:
                         attempt.compiled_source_count = None
                     attempt.state = "compiling"

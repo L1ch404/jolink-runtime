@@ -151,3 +151,18 @@ Gradle 小工程用同一 Java 8 目标、JUnit 4 资源断言和本机 HTTP 应
 回归入口：[编译配置动作](../tests/e2e/test_gradle_configuration_actions.py)与[编译产物改写](../tests/e2e/test_gradle_compile_actions.py)。
 离线测试需预热相应插件和处理器，处理器 JAR 也可通过测试专用的 `JOLINK_BOOT_PROCESSOR_HOME` 指向本机目录。
 静态审计只覆盖直接引用；读取陌生插件字节码属于可选能力，无法识别时保留原生路径。
+
+### Gradle 读编译产物的生成器（2026-12-17）
+
+按[生成器依赖和产物](gradle-modules.zh-CN.md#生成器需要先读-class-时)分批，不按任务名称分流。
+先用已知样本和两个自定义 JavaExec 用例实现并实测，再从 GitHub 选下面两个新样本。
+独立原生副本与 MCP 副本分开；只在临时副本加观察点或改返回值，未改编译配置。
+
+| 样本 | 真实 MCP 观察 |
+|---|---|
+| 已知 Spring AI `42bdf6dd`，Gradle 9.9.2，Java 25 | 隔离 Ollama 服务和自动拉取。带临时 HTTP 路由的 ChatbotTests 1/1，冷编 102、复跑 0、编辑后 1。启动冷编 94，restart 后 A→B。重开后用 JVM 参数 `-Dspring.aot.enabled=true` 确认启动日志为 AOT-processed，编辑后 B→C，再次 restart 编 0。 |
+| 自定义生成器，Gradle 8.14 | 生成器来自 main 或独立 tooling；后者还写入非空 class 目录。验证重开、源码与二进制变化、资源改名、删除、失败恢复，测试侧更新不改变旧 JVM。见[真实 MCP 用例](../tests/e2e/test_gradle_stages.py)。 |
+| [独立样本 demo-profile-aot](https://github.com/sdeleuze/demo-profile-aot/tree/f58b838f24787419de9a41e22d5e8af17822c10d)，Gradle 7.6，Java 17 | 原版 contextLoads 原生和 MCP 均 1/1；JDT 冷编 34、复跑 0。原程序是命令行应用，另加临时 HTTP 观察点读取 `AotDetector.useGeneratedArtifacts()`。强制 AOT，restart 增量编 2，HTTP 从 `aot=true/A` 变成 `aot=true/B`，无改动再次 restart 编 0。Gradle 日志中选中的 JavaCompile 为 SKIPPED，生成任务实际执行。 |
+| [独立样本 realworld](https://github.com/softwaremill/realworld-spring-boot-native/tree/bf9a2d961abde66f24602926ec90f98ea10b754b)，Gradle 7.6.1，Java 17 | 识别出生成任务，但上游编译动作仍走原生。启动、restart 和 HTTP 更新通过，选测因测试 JVM 的临时依赖被清除而失败，见[跟进记录](java-compatibility-followup-2026-12.md)。不计入 JDT 通过。 |
+
+独立样本通过同一临时 init 脚本补充插件和 Maven 仓库镜像。以上不是 GraalVM native-image 构建测试，也不覆盖未声明的外部输入。

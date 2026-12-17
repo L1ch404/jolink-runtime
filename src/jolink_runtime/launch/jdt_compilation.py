@@ -139,6 +139,7 @@ def capture_compilation_configuration(*, target_java_home, modules=(), target_mo
     scopes = [m for m in options.get("modules", {}).values()]
     if split_tests:
         scopes += [m["test_compiler"] for m in scopes if m.get("test_compiler")]
+    outputs.update(str(Path(p)) for scope in scopes for p in scope.get("generation_stage", {}).get("outputs", ()))
     binaries = dict.fromkeys((
         *options["classpath_entries"], *options["test_classpath_entries"],
         *options["processor_entries"],
@@ -159,6 +160,9 @@ def compile_session_identity(configuration, *, candidate, worker_java, build_jav
     if configuration.get("gradle_native") or configuration.get("maven_native"):
         return {**configuration, "build_java_home": str(build_java_home)}
     options = dict(configuration["options"])
+    if any(m.get("generation_stage") or m.get("test_compiler", {}).get("generation_stage")
+           for m in options.get("modules", {}).values()):
+        options["generation_java_home"] = str(build_java_home)
     options["extra_jvm_arguments"] = [
         *options["extra_jvm_arguments"],
         *lombok_worker_jvm_arguments(worker_java.major, lombok_enabled=bool(options["java_agents"])),
@@ -214,7 +218,7 @@ def initialize_compile_session(compiler, *, reuse_workspace, run_operation=None,
     result = compiler.start(reuse_workspace=True, build_on_reuse=False) if reuse_workspace else compiler.start()
     if reuse_workspace:
         changed = compiler.workspace_source_changes()
-        if changed:
+        if changed or getattr(compiler, "generation_pending", False):
             result = compiler.compile(changed)
     return result
 
