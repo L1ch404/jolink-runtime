@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
@@ -43,7 +44,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules33";
+    private static final String VERSION = "0.1.0-modules34";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -134,10 +135,25 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             if (task == null) break;
             outputs.put(task, outputPath().resolveSibling("producer-" + i + ".json"));
         }
-        if (outputs.isEmpty()) return;
+        boolean recordOutputs = Boolean.parseBoolean(property("jolink.gradle.recordOutputs", "false"));
+        if (outputs.isEmpty() && !recordOutputs) return;
         gradle.getTaskGraph().afterTask(task -> {
+            if (task.getState().getFailure() != null) return;
+            if (recordOutputs && (task.getDidWork() || "FROM-CACHE".equals(task.getState().getSkipMessage()))) {
+                // The producer may be an indirect dependency, not one of the
+                // selected SourceSets. Report declarations, not a file-tree scan.
+                try {
+                    Set<File> roots = task.getOutputs().getFiles().getFiles();
+                    if (!roots.isEmpty()) {
+                        Path report = outputPath().resolveSibling("native-outputs.jsonl");
+                        Files.write(report, (json(orderedFiles(roots)) + "\n").getBytes(StandardCharsets.UTF_8),
+                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                    }
+                } catch (IOException e) { throw new GradleException("Cannot record Gradle task outputs", e); }
+            }
+            if (outputs.isEmpty()) return;
             Path file = outputs.get(CompositeProjects.buildPath(task.getProject()) + task.getPath());
-            if (file == null || task.getState().getFailure() != null) return;
+            if (file == null) return;
             Map<String, Object> facts = new LinkedHashMap<>();
             DeclaredOutputs.Inputs inputs = new DeclaredOutputs.Inputs();
             inputs.read(task.getInputs().getFiles());

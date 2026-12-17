@@ -13,7 +13,7 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("layout", ["main", "upstream", "test-only", "fixture-main", "fixture-test", "mapped"])
+@pytest.mark.parametrize("layout", ["main", "upstream", "test-only", "fixture-main", "fixture-test", "fixture-joint", "mapped"])
 def test_declared_gradle_outputs_follow_their_producers_and_stay_isolated(tmp_path, layout):
     require_real_mcp_java_e2e()
     gradle = os.environ.get("JOLINK_FAST_TEST_GRADLE")
@@ -56,7 +56,9 @@ def test_declared_gradle_outputs_follow_their_producers_and_stay_isolated(tmp_pa
         if variant:
             dependency = f"testFixtures({dependency})"
         configuration = "testImplementation" if test_only else "implementation"
-        write(app / "build.gradle", plugin + consumer + f"dependencies {{ {configuration}({dependency}) }}\n")
+        # Exercise the whole native graph as well as the isolated upstream.
+        flags = "compileJava.options.compilerArgs += ['-XDenableSunApiLintControl']\n" if layout == "fixture-joint" else ""
+        write(app / "build.gradle", plugin + consumer + f"dependencies {{ {configuration}({dependency}) }}\n" + flags)
     # Both registrations are intentional: Mockito's directory has no builtBy; its
     # producer is instead a dependency of classes. The destination can be nested
     # inside the registered output, rather than exactly equal to it.
@@ -98,8 +100,21 @@ gradle.taskGraph.whenReady { graph ->
                    if layout in {"main", "mapped"} else "selected.output.dir([builtBy: assemblePayload], generated)")
     extra = ""
     if variant:
-        extra = ("apply plugin:'java-test-fixtures'\ntestFixturesJar {from('archive-only.txt')}\n"
-                 "sourceSets { unused }\n")
+        # An indirect task writes a directory also watched as a Jar input.
+        # It is not part of the SourceSet's declared classes/resources outputs.
+        extra = """
+apply plugin:'java-test-fixtures'
+def metadata = tasks.register('makeMetadata', Copy) {
+    from('archive-only.txt')
+    into('staging/metadata')
+}
+testFixturesJar {
+    dependsOn metadata
+    from('staging/metadata')
+    inputs.file('archive-only.txt')
+}
+sourceSets { unused }
+"""
         write(owner / "archive-only.txt", "packaged")
         write(owner / "src/unused/java/Broken.java", "intentionally not Java")
     write(owner / "build.gradle", plugin + extra + ("" if multi else consumer) + script.replace("REGISTRATION", declaration))
@@ -193,9 +208,14 @@ package fixture; public class PayloadTest {
                         return result
                     try:
                         before = marker.read_bytes() if marker.exists() else b""
-                        if layout == "main":
+                        if layout == "main" or variant:
                             # Cold Fast Test without an application's prior build.
-                            await check()
+                            cold = await check()
+                            if layout == "fixture-joint":
+                                assert cold.get("compile_backend") == "gradle_native", cold
+                            if variant and not reopened:
+                                assert (owner / "staging/metadata/archive-only.txt").read_text() == "packaged"
+                                assert marker.read_text().splitlines() == ["requested"]
                         started = await call(session, "java_application", launch)
                         assert started.get("startup_state") == "ready", started
                         assert http() == ("absent" if test_only else expected.read_text())

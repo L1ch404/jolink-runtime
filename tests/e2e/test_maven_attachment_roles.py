@@ -95,18 +95,26 @@ public class Library {
                     async def test():
                         result=await call("java_fast_test",**common,tests=["example.ReadyTest"])
                         assert result.get("passed") and result["tests"]==1,result
-                        assert (result.get("compile_backend")=="maven_native") is execute,result
+                        # The upstream attachment can need Maven without
+                        # forcing the consumer off the incremental JDT path.
+                        assert result.get("compile_backend") is None,result
                         return result
                     try:
                         first=await test()
-                        if not execute and not reopened: assert first["compiled_source_count"]>0,first
+                        if not reopened: assert first["compiled_source_count"]>0,first
                         warm=await test()
-                        if not execute: assert warm.get("compiled_source_count")==0 and "bootstrap_ms" not in warm,warm
+                        assert warm.get("compiled_source_count")==0 and "bootstrap_ms" not in warm,warm
                         archives=list((lib/"target").glob("*-javadoc.jar"))+list((lib/"target").glob("*-sources.jar"))
                         assert bool(archives) is execute,archives
+                        if execute:
+                            cache = tmp_path / "cache/jolink-runtime"
+                            world = next((cache / "fast-test").glob("*/build-world.json"))
+                            deps = json.loads(world.read_text())["world"]["main_dependencies"]
+                            assert any(Path(p).name == "lib-1.jar" and Path(p).is_relative_to(cache)
+                                       and Path(p).is_file() for p in deps), deps
                         launch=await call("java_application",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get("ok") and http()==("B" if reopened else "A"),launch
-                        if not execute: assert launch["fast_update"]["strategy"]=="jdt_incremental",launch
+                        assert launch["fast_update"]["strategy"]=="jdt_incremental",launch
                         if not reopened:
                             producer.write_text(producer.read_text().replace('return "A";','return "B";'));expected.write_text("B")
                             await test();assert http()=="A"

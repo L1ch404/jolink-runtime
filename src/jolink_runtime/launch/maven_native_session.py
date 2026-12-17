@@ -15,7 +15,6 @@ from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
 from .maven_reactor_plugins import add_local_fallback, repository_arguments
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
-from .configuration_inputs import preparation_stamps
 
 
 def _deletion_refresh(modules, previous, current, config_roots=()):
@@ -207,9 +206,6 @@ class MavenNativeSession(NativeCompileSession):
             Path(r) for m in modules for roots, compiler in (("source_roots", m), ("test_source_roots", m.get("test_compiler", {})))
             if native_lombok_reason(compiler.get("lombok_entries", ())) for r in m[roots]}
         self._config_roots_changed = set()
-        self.product_files = {p for m in modules for p in m.get("post_test_products", ())}
-        self.artifact_products = {p for m in modules for p in m.get("artifact_products", ())
-                                  if not any(Path(p).is_relative_to(out) for out in self._outputs)}
         self.aliases = {}
         for m in modules:
             for test in ("", "test_"):
@@ -219,23 +215,8 @@ class MavenNativeSession(NativeCompileSession):
     def runtime_classpath(self, entries):
         return super().runtime_classpath(self.aliases.get(Path(p), p) for p in entries)
 
-    def _committed_inputs(self, before):
-        # Tests may open a generated file relative to the project directory
-        # instead of using their private classpath. Observe only named files,
-        # not every generated class or an entire target tree.
-        result = dict(before)
-        result.update(preparation_stamps(self.artifact_products, named_outputs=self.artifact_products, baseline=self.stamps))
-        for name in self.product_files:
-            path = Path(name)
-            if path.is_file():
-                st = path.stat()
-                result[name] = [st.st_mtime_ns, st.st_size]
-            else:
-                result.pop(name, None)
-        return result
-
     def _inputs(self):
-        inputs = self._committed_inputs(super()._inputs())
+        inputs = super()._inputs()
         self._config_roots_changed.clear()
         if self._lombok_config_roots:
             directories = {Path(p).parent for p in inputs if p.endswith(".java")}

@@ -44,6 +44,9 @@ class NativeCompileSession:
         self.generated_outputs = set(self._outputs) | produced
         self.named_preparation_outputs = {str(p) for m in modules for p in m.get("preparation_named_outputs", ())}
         self.generated_java_roots = generated_java_roots(modules)
+        self.product_files = {p for m in modules for p in m.get("post_test_products", ())}
+        self.artifact_products = {p for m in modules for p in m.get("artifact_products", ())
+                                  if not any(Path(p).is_relative_to(out) for out in self._outputs)}
         self.producer_inputs = []
         for m in modules:
             plan = m["native_compile"]
@@ -98,14 +101,34 @@ class NativeCompileSession:
                         stat = path.stat()
                         result[str(path)] = [stat.st_mtime_ns, stat.st_size]
         result.update(self._producer_stamps(self.producer_inputs))
+        self._stamp_named(result, generated)
+        self._refresh_products(result)
+        return result
+
+    def _stamp_named(self, result, generated=()):
+        # Launch and tests can prepare the same resource. Compare contents
+        # consistently both after compilation and on subsequent input scans.
         named = self.named_preparation_outputs & result.keys()
         named.update(generated)
         if named:
-            # Launch and tests can prepare the same generated resource. Use the
-            # same content-aware comparison as their Probe caches, rather than
-            # recompiling because the other consumer rewrote identical bytes.
             result.update(preparation_stamps(named, named_outputs=named, baseline=self.stamps))
-        return result
+
+    def _refresh_products(self, result):
+        # Some tests read named build products directly from the project.
+        if self.artifact_products:
+            result.update(preparation_stamps(self.artifact_products, named_outputs=self.artifact_products,
+                                             baseline=self.stamps))
+        for name in self.product_files:
+            path = Path(name)
+            if path.is_file():
+                st = path.stat()
+                result[name] = [st.st_mtime_ns, st.st_size]
+            else:
+                result.pop(name, None)
+
+    def _build_outputs(self):
+        """Additional outputs of the tasks that actually ran in this invocation."""
+        return set()
 
     def workspace_source_changes(self):
         now = self._inputs()
@@ -115,15 +138,54 @@ class NativeCompileSession:
         return tuple(Path(p) for p in self.stamps.keys() | now.keys() | failed.keys()
                      if self.stamps.get(p) != now.get(p) or failed.get(p) != now.get(p))
 
+    def _refresh_intermediates(self, result):
+        # A task output can also be an input to a later task (e.g. a
+        # generator jar). Refresh only the intersection with watched inputs.
+        outputs = self._build_outputs()
+        if not outputs:
+            return
+
+        def owned(path):
+            return path in outputs or not outputs.isdisjoint(path.parents)
+
+        parents = {parent for output in outputs for parent in output.parents}
+        specs = [*self.producer_inputs, *((root, {}, ()) for root in self.resources)]
+        affected = [spec for spec in specs if spec[0] in parents or owned(spec[0])]
+        if not affected:
+            return
+
+        def intermediate(name):
+            path = Path(name)
+            if not owned(path):
+                return False
+            # A broad producer declaration must not swallow edits to real sources.
+            return path.suffix not in LANGUAGE_SUFFIXES or not any(
+                path.is_relative_to(root) for root in self.workspace_source_roots())
+
+        for name in tuple(result):
+            if intermediate(name):
+                del result[name]
+        refreshed = {name: stamp for name, stamp in self._producer_stamps(affected) if intermediate(name)}
+        self._stamp_named(refreshed)
+        result.update(refreshed)
+
     def _committed_inputs(self, before):
         # Generators create/change Java files during compilation. Record those
         # owned outputs after the build, keeping the pre-build snapshot of other
         # inputs so concurrent edits remain pending. Do not stop watching a
         # source directory merely because a generator declares it as an output.
         roots = self.generated_java_roots
+        result = dict(before)
+        self._refresh_intermediates(result)
+        self._refresh_products(result)
         if not roots:
-            return before
-        result = {p: stamp for p, stamp in before.items() if not any(Path(p).is_relative_to(r) for r in roots)}
+            return result
+        # A single directory can also be a resource root. Replace only the
+        # source entries, not the products/resources we just recorded.
+        for name in tuple(result):
+            path = Path(name)
+            if path.suffix in LANGUAGE_SUFFIXES and (path in roots or not roots.isdisjoint(path.parents)):
+                del result[name]
         generated = (path for root in roots for path in (root.rglob("*") if root.is_dir() else (root,))
                      if path.suffix in LANGUAGE_SUFFIXES and path.is_file())
         result.update(preparation_stamps(generated, baseline=before, generated_roots=roots))
@@ -175,7 +237,7 @@ class NativeCompileSession:
                                            **(self.progress.failure() if self.progress else {}),
                                            **({"source_rewrite": "Error Prone IN_PLACE"} if rewrite else {}),
                                            "compile_log": str(log), "return_code": result.return_code})
-        # Gradle owns its task caches. Test and Runtime read separate, stable
+        # The build tool owns its caches. Test and Runtime read separate, stable
         # directories and only receive changed bytes after their own build.
         digests = {}
         for original, private in self._outputs.items():
