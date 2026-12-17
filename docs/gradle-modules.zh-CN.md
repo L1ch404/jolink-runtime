@@ -109,6 +109,14 @@ Fast Test 按选中的 Test 任务定位测试源码集；应用按入口类定�
 `compileClasspath += sourceSets.codec.output`，以及只加在 Test 或 JavaExec 上的运行依赖。
 不需要先构建出 class，也不会因为存在一个源码集就选跑其中的测试。
 
+直接启动 Java 主类默认使用入口 SourceSet 的 `runtimeClasspath`，不执行 JavaExec。
+只有启用的任务明确配置了同一个主类、且运行路径包含入口源码集的 classes 或 JAR 时，
+才采用任务的 classpath 和模块配置。优先匹配 Application 插件的 `run`；否则要求
+只有一个明确匹配的自定义任务。任务名、数量或依赖了 main 输出都不能单独证明关联。
+未知或冲突时保持默认，不为识别主类执行生成任务或求值动态 Provider。
+Fast Test 独立使用选中 Test 任务的配置。
+见[入口选择与 HTTP 重启回归](../tests/e2e/test_gradle_launch_selection.py)。
+
 普通 Java 源码集复用多模块编译：一个 Worker，额外源码集各自对应一个持久 JDT 工程，
 分别使用自己的源码筛选、编译参数、处理器、依赖和资源。源码集可共用物理目录并按各自
 规则筛选；如果同一个文件需要编译到多个输出，仍由 Gradle 编译。依赖普通源码集 JAR 时，

@@ -43,7 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules32";
+    private static final String VERSION = "0.1.0-modules33";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -206,7 +206,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                 target = match.getKey();
                 selection = exportScope.equals("test") ? selectTests(target, match.getValue()) : null;
                 phase("dependency_resolution");
-                graph = new GradleModuleGraph(target, entrySet(target, match.getValue()), selection);
+                graph = new GradleModuleGraph(target, entrySet(target, match.getValue()), selection,
+                        property("jolink.gradle.mainClass", ""));
                 phase("producer_selection");
             }
             List<Object> resources = new ArrayList<>();

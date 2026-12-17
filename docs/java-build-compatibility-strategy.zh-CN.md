@@ -187,3 +187,19 @@ Gradle 小工程用同一 Java 8 目标、JUnit 4 资源断言和本机 HTTP 应
 两项均用 JDK 25 启动构建，先选测原测试类，另在隔离副本中增加调用库 API 的 HTTP 入口。
 修改调用方后均再次选测，实际增量 restart 编 1、无改动重启编 0，已恢复临时改动。
 这不代表运行了全套测试，也不把联网后成功计作离线启动通过。新问题见[跟进文档](java-compatibility-followup-2026-12.md)。
+
+### Gradle 主类与 JavaExec 识别（2026-12-17）
+
+按[源码集与主类](gradle-modules.zh-CN.md#java-sourceset-与额外输出)选择应用运行依赖。
+先验收无关、歧义、惰性、显式匹配、JPMS 等场景，再冻结产品和测试。按 GitHub
+CLI、JSON 主题的 Java 仓库 star 排序，排除既有样本，选择有 Gradle Wrapper 和
+Java 测试的 JVM 项目，不按是否存在 JavaExec 或插件类型筛选。
+
+| 仓库 | 选测（原生 XML / 真实 MCP） | 应用与 restart |
+|---|---|---|
+| [JReleaser de919ec](https://github.com/jreleaser/jreleaser/tree/de919ece89ba7cb79dc96ef7f63993d07e9996e0) | `SemanticVersionTest` 两边均 45/45 | Gradle 8.14.3，保留自定义编译动作，原生后端。HTTP 从 `1.2.3` 变为 `2.3.4` |
+| [Pkl bc54f45](https://github.com/apple/pkl/tree/bc54f45dc750c04a81cab4a81c2396143a9ea6a4) | `JavaTypeTest` 两边均 24/24，额外输出使用原生后端 | Gradle 9.8.1，原生上游、JDT 入口；应用未混入测试代码生成器。修改后增量编 1，HTTP 从 `Optional<String>` 变为 `Optional<Integer>` |
+
+初次下载遇到 TLS、插件解析失败和外层测试脚本超时。补齐原版本依赖、延长临时脚本等待后复测；
+JReleaser 使用同版本发行包提供的 Wrapper JAR。原项目只跑上述选测，另在隔离副本添加
+临时 HTTP 调用方验证库 API；两项目无改动复测、再重启均编 0，已恢复临时源码。

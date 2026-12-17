@@ -5,12 +5,32 @@ import java.util.Map;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.testing.Test;
+import org.gradle.api.tasks.JavaExec;
 import org.gradle.util.GradleVersion;
 
 /** Read the same Java model through the APIs provided by each Gradle version. */
 final class JavaTaskCompatibility {
     static boolean since(String version) {
         return GradleVersion.current().getBaseVersion().compareTo(GradleVersion.version(version)) >= 0;
+    }
+
+    static String declaredMain(JavaExec task) {
+        if (since("6.4")) return MainClass.fixed(task);
+        // Gradle 4/5 use a String getter, removed from modern JavaExec.
+        try { return (String) JavaExec.class.getMethod("getMain").invoke(task); }
+        catch (ReflectiveOperationException ignored) { return null; }
+    }
+
+    private static final class MainClass {
+        static String fixed(JavaExec task) {
+            // Property.getOrNull() would run arbitrary providers. Follow only
+            // property-to-property conventions (application -> run) and constants.
+            Object value = task.getMainClass();
+            while (value instanceof org.gradle.api.internal.provider.DefaultProperty)
+                value = ((org.gradle.api.internal.provider.DefaultProperty<?>) value).getProvider();
+            return value instanceof org.gradle.api.internal.provider.Providers.FixedValueProvider
+                    ? (String) ((org.gradle.api.provider.Provider<?>) value).getOrNull() : null;
+        }
     }
 
     @SuppressWarnings("deprecation")

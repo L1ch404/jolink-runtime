@@ -51,7 +51,7 @@ def main() -> int:
     )
     if completed.returncode != 0:
         raise SystemExit(completed.stdout + completed.stderr)
-    jar = PROJECT / "build/libs/jolink-gradle-probe-0.1.0-modules32.jar"
+    jar = PROJECT / "build/libs/jolink-gradle-probe-0.1.0-modules33.jar"
     raw = jar.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     with zipfile.ZipFile(jar) as archive:
@@ -64,7 +64,7 @@ def main() -> int:
         raise SystemExit(f"Unexpected Probe class majors: {sorted(majors)}")
     lock = {
         "schema": "jolink.gradle-build-world-probe.product-lock.v1",
-        "probe_version": "0.1.0-modules32",
+        "probe_version": "0.1.0-modules33",
         "sha256": digest,
         "class_major": 52,
         "supported_gradle_versions": ["4.10.2", "5.2.1", "6.7.1", "6.8.3", "7.4.2", "8.10", "8.14", "9.9.2"],

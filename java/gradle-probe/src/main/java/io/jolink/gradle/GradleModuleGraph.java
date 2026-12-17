@@ -22,17 +22,16 @@ final class GradleModuleGraph {
     final Map<String, Map<String, String>> artifacts = new LinkedHashMap<>();
     final Map<Project, Set<SourceSet>> scopes = new LinkedHashMap<>();
     final SourceSet entry;
-    final JavaExec launch;
+    JavaExec launch;
     final CompilationStages stages = new CompilationStages();
     final Map<SourceSet, Jar> selectedJars = new LinkedHashMap<>();
     final Set<String> includedRoots = new LinkedHashSet<>();
 
-    GradleModuleGraph(Project target, SourceSet entry, TestSelection tests) throws IOException {
+    GradleModuleGraph(Project target, SourceSet entry, TestSelection tests, String mainClass) throws IOException {
         this.entry = entry;
         List<Map.Entry<Project, SourceSet>> pending = new ArrayList<>();
         if (!CompositeProjects.buildPath(target).isEmpty()) includedRoots.add(target.getRootDir().getCanonicalPath());
         select(target, entry, pending);
-        launch = tests == null ? CompositeProjects.read(target, () -> ModuleConfiguration.launchTask(target, this)) : null;
         if (tests != null) select(target, tests.sources, pending);
         for (int i = 0; i < pending.size(); i++) {
             Project project = pending.get(i).getKey();
@@ -87,8 +86,12 @@ final class GradleModuleGraph {
                     selectSourceOutputs(source.getRuntimeClasspath(), compiler, pending);
                 if (tests != null && source == tests.sources)
                     selectSourceOutputs(tests.task.getClasspath(), tests.task, pending);
-                if (launch != null && source == entry)
-                    selectSourceOutputs(launch.getClasspath(), launch, pending);
+                if (tests == null && source == entry) {
+                    // Discover source producers first; an unrelated JavaExec
+                    // must not pull its configurations into this graph.
+                    launch = ModuleConfiguration.launchTask(project, this, mainClass);
+                    if (launch != null) selectSourceOutputs(launch.getClasspath(), launch, pending);
+                }
                 return null;
             });
         }

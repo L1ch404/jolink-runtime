@@ -25,24 +25,30 @@ final class ModuleConfiguration {
         return result;
     }
 
-    static JavaExec launchTask(Project project, GradleModuleGraph graph) {
-        JavaExec selected = null;
-        // The application's run task remains the launch authority when the
-        // caller overrides its main class (as IDE launch configurations do).
-        Object run = project.getTasks().findByName("run");
-        if (run instanceof JavaExec) selected = (JavaExec) run;
-        if (selected == null) {
-            // Discover names without realizing every task or reading mainClass:
-            // that Provider may depend on a compiler/generated file. The caller
-            // already supplies the entry point. Multiple tasks do not establish
-            // an unambiguous runtime authority for a direct-main launch.
-            Set<String> names = project.getTasks().withType(JavaExec.class).getNames();
-            if (names.size() == 1)
-                selected = (JavaExec) project.getTasks().getByName(names.iterator().next());
+    static JavaExec launchTask(Project project, GradleModuleGraph graph, String mainClass) {
+        if (mainClass.isEmpty()) return null;
+        Set<String> names = new LinkedHashSet<>(project.getTasks().withType(JavaExec.class).getNames());
+        if (project.getPluginManager().hasPlugin("application") && names.remove("run")) {
+            JavaExec run = matchingTask(project, graph, "run", mainClass);
+            if (run != null && graph.containsMainOutput(project, run.getClasspath())) return run;
         }
-        if (selected == null || (selected == run && graph.entry.getName().equals("main"))) return selected;
-        // A maintenance task or a run task for a different source set is not this launch.
-        return graph.containsMainOutput(project, selected.getClasspath()) ? selected : null;
+        JavaExec match = null;
+        for (String name : names) {
+            JavaExec task = matchingTask(project, graph, name, mainClass);
+            if (task == null) continue;
+            if (match != null) return null;
+            match = task;
+        }
+        // Resolving a classpath can itself fetch dependencies or fail offline.
+        // Only inspect it once a single task has claimed this entry point.
+        return match != null && graph.containsMainOutput(project, match.getClasspath()) ? match : null;
+    }
+
+    private static JavaExec matchingTask(Project project, GradleModuleGraph graph, String name, String mainClass) {
+        JavaExec task = (JavaExec) project.getTasks().getByName(name);
+        if (!task.getEnabled() || graph.stages.producers.contains(task.getPath())
+                || !mainClass.equals(JavaTaskCompatibility.declaredMain(task))) return null;
+        return task;
     }
 
     static Map<String, Object> runtime(JavaCompile compiler, GradleModuleGraph graph) throws Exception {

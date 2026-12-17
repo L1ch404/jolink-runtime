@@ -65,9 +65,9 @@ tasks.register('lazyExec', JavaExec) {
             if facts["projectDirectory"] != str(project)} == expected - {str(project)}
     if scope == "runtime":
         if additional_exec:
-            assert "runtimeLaunch" not in model
+            assert model["runtimeLaunch"]["taskPath"] == ":anotherExec"
         else:
-            assert model["runtimeLaunch"]["taskPath"] == ":lazyExec"
+            assert "runtimeLaunch" not in model
     assert not (project / "build/main-name.txt").exists()
 
 

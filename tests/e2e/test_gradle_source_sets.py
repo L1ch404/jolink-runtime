@@ -67,7 +67,10 @@ dependencies { desktopImplementation sourceSets.codec.output; testImplementation
     codec { java.srcDirs = ['src/shared']; java.include 'local/**' }
     main { java.srcDirs = ['src/shared']; java.include 'example/**' }
 }
-tasks.register('run', JavaExec) { classpath = sourceSets.main.runtimeClasspath + sourceSets.banner.output }
+tasks.register('run', JavaExec) {
+    mainClass = 'example.App'
+    classpath = sourceSets.main.runtimeClasspath + sourceSets.banner.output
+}
 """
         write("app/src/banner/java/banner/Banner.java", "package banner; public class Banner {}")
     suite = "acceptance" if mode == "custom-entry" else "test"
