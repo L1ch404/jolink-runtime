@@ -163,12 +163,16 @@ final class JavaCompileActions {
         // Keep their original inputs, including empty file trees, for warm builds.
         DeclaredOutputs.Inputs sources = new DeclaredOutputs.Inputs();
         sources.read(task.getSource());
+        // followProducers adds grammar/template inputs to this collection.
+        // Preserve only JavaCompile's original file selection for the mirror.
+        List<Map<String, Object>> sourceTrees = new ArrayList<>(sources.trees);
         Set<String> generated = new LinkedHashSet<>();
         Set<Task> producers = new LinkedHashSet<>();
         if (stage != null) model.put("generationStage", stage);
         else sources.followProducers(task, producers, generated);
         if (!generated.isEmpty()) {
             model.put("generatedSourceDependencies", true);
+            model.put("taskSourceTrees", sourceTrees);
             // These tasks now run during preparation. Observe their own input
             // selections and outputs, not the consuming JavaCompile's sources.
             // A grammar edit or removed output must prepare resources again.

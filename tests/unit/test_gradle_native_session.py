@@ -93,6 +93,7 @@ def test_native_snapshots_follow_successful_builds_and_keep_gradle_output_order(
     def unexpected(_):
         pytest.fail("Gradle must not start on an unchanged warm workspace")
     assert restored.start(reuse_workspace=True, run_operation=unexpected).actual_build_kind is None
+    assert restored.start(reuse_workspace=True, probe_refreshed=True, run_operation=unexpected).actual_build_kind is None
     source.write_text("new version")
     binary.write_bytes(b"partial native output")
     def failed(spec):

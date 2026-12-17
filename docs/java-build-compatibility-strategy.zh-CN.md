@@ -166,3 +166,24 @@ Gradle 小工程用同一 Java 8 目标、JUnit 4 资源断言和本机 HTTP 应
 | [独立样本 realworld](https://github.com/softwaremill/realworld-spring-boot-native/tree/bf9a2d961abde66f24602926ec90f98ea10b754b)，Gradle 7.6.1，Java 17 | 识别出生成任务，但上游编译动作仍走原生。启动、restart 和 HTTP 更新通过，选测因测试 JVM 的临时依赖被清除而失败，见[跟进记录](java-compatibility-followup-2026-12.md)。不计入 JDT 通过。 |
 
 独立样本通过同一临时 init 脚本补充插件和 Maven 仓库镜像。以上不是 GraalVM native-image 构建测试，也不覆盖未声明的外部输入。
+
+### 任务、模块和构建图：交叉验证与领域盲测（2026-12-17）
+
+在 `8471338` 上继续实现，先用已知用例交叉验证，冻结产品和测试后再选新仓库。
+按 GitHub 的 csv、compression 主题中 Java 仓库的 star 次序，排除既有回归集，
+选有 Gradle Wrapper 和 Java 测试的普通 JVM 项目。没有按构建插件或成功率筛选。
+
+- 任务：[共享生成源码](../tests/e2e/test_preparation_reuse.py)只生成一次，按主、测各自的文件选择同步；
+  JSqlParser 的应用修改语法输入后增量编 1 个文件，测试工程仍有独立的泛型诊断，走 Gradle。
+- 模块：[上游编译动作](../tests/e2e/test_gradle_compile_actions.py)验证任务图。上游原生加工后，
+  测试和启动复用同一个输入版本。只改下游 Java 不调用 Gradle，改上游后新版本只编一次。
+- 原生图：RealWorld 保留原生增强。Agent JAR 未被 clean 破坏，选测 3/3，无改动测试和重启均编 0。
+
+| 独立样本 | 原生 / 真实 MCP 选测 | 临时调用方与限制 |
+|---|---|---|
+| [FastCSV 7f5cb19](https://github.com/osiegmar/FastCSV/tree/7f5cb19e6ac06f412ffcd41706032b2562c35245) | `CsvScannerTest` 均 65/65，JDT 冷编 67，复跑 0 | Gradle 9.8.2，两个入口使用同一临时依赖仓库补齐固定版本。写入 CSV 的 HTTP 返回从 `"A,B",one` 变到 `"A,B",two`。 |
+| [Junrar 51ea7dc](https://github.com/junrar/junrar/tree/51ea7dc09262bd56cd191159acddea31bee65c5b) | `ArchiveTest` 均 26/26，JDT 冷编 229，复跑 0 | Gradle 9.7.1，同版本 bin 替代 all。离线启动多解析了测试依赖，联网后成功。分卷名 HTTP 返回从 `one.part02.rar` 变到 `two.part02.rar`。 |
+
+两项均用 JDK 25 启动构建，先选测原测试类，另在隔离副本中增加调用库 API 的 HTTP 入口。
+修改调用方后均再次选测，实际增量 restart 编 1、无改动重启编 0，已恢复临时改动。
+这不代表运行了全套测试，也不把联网后成功计作离线启动通过。新问题见[跟进文档](java-compatibility-followup-2026-12.md)。

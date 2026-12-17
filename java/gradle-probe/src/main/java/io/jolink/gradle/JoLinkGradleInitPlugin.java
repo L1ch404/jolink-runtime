@@ -43,7 +43,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules31";
+    private static final String VERSION = "0.1.0-modules32";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -450,6 +450,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         root.put("projectPath", project.getPath());
         root.put("projectName", project.getName());
         root.put("projectDirectory", canonical(project.getProjectDir()));
+        root.put("buildDirectory", canonical(project.getBuildDir()));
         root.put("rootDirectory", canonical(project.getRootDir()));
         root.put("gradleDaemonJavaHome", canonical(new File(
                 System.getProperty("java.home"))));

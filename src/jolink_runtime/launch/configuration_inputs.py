@@ -166,7 +166,7 @@ def preparation_stamps(paths, roots=(), resource_sets=(), named_outputs=(), base
     result.update({"root:" + str(path): Path(path).is_dir() for path in roots})
     for resource in resource_sets:
         root = Path(resource["directory"])
-        for path in selected_files(root, resource):
+        for path in selected_files(root, resource, tuple(map(Path, resource.get("excluded_outputs", ())))):
             stat = path.stat()
             # A generated resource may also be an explicitly observed output.
             # Preserve that content-aware comparison over the broad resource tree.

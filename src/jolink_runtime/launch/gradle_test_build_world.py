@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import tempfile
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,6 +14,7 @@ from typing import Any
 from .jdt_compile_session import SUPPORTED_JAVA_LEVELS
 from .compiler_profile import classify_compiler_arguments, skipped_compiler_checks
 from .test_build_world import JavaTestBuildWorld
+from .jdt_workspace_store import jolink_cache_root
 
 
 class GradleBuildWorldError(RuntimeError):
@@ -356,7 +359,7 @@ def create_gradle_test_build_world(
         javac_executable=javac_executable(main_home),
         configuration_inputs=configuration,
         configuration_environment_names=tuple(
-            sorted({*configuration_environment_names, *overrides})
+            sorted({*configuration_environment_names, *(k for k, v in overrides.items() if v is not None)})
         ),
         runner_support_provenance={
             "build_system": "gradle",
@@ -371,6 +374,30 @@ def create_gradle_test_build_world(
             for name in classify_compiler_arguments(task["compilerArgsPrivate"]).skipped_checks
         ))),
     )
+
+
+def _retain_runner_files(args, directory, build_dirs):
+    """A later compile can run clean. Keep the resolved input, not its temporary path."""
+    for i, arg in enumerate(args):
+        if arg.startswith("-javaagent:"):
+            prefix = "-javaagent:"
+            name, sep, options = arg[len(prefix):].partition("=")
+        elif arg.startswith("@") and not arg.startswith("@@"):
+            prefix, name, sep, options = "@", arg[1:], "", ""
+        else:
+            continue
+        path = (directory / name).resolve()
+        if not any(path.is_relative_to(root) for root in build_dirs) or not path.is_file():
+            continue
+        data = path.read_bytes()
+        target = jolink_cache_root() / "runner-inputs" / hashlib.sha256(data).hexdigest() / path.name
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+                tmp.write(data)
+            os.replace(tmp.name, target)
+        args[i] = prefix + str(target) + sep + options
+        yield str(target)
 
 
 def _runtime_options(runtime):
@@ -398,6 +425,9 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         "Unsupported Gradle test framework.",
     )
     args, runner_environment = _runtime_options(runtime)
+    jvm = list(args)
+    builds = [Path(m["buildDirectory"]) for m in model["modules"] if m.get("buildDirectory")]
+    target["preparation_inputs"].extend(_retain_runner_files(jvm, Path(runtime["workingDirectory"]), builds))
     home = Path(target["target_java_home"])
     outputs = {Path(target["output_directory"]), Path(target["test_output_directory"])}
     configuration = tuple(
@@ -448,9 +478,10 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         javac_executable=javac_executable(home),
         configuration_inputs=configuration,
         configuration_environment_names=tuple(
-            dict.fromkeys((*environment_names, *runner_environment))
+            # A removed variable is not an input: its host value never reaches the runner.
+            dict.fromkeys((*environment_names, *(k for k, v in runner_environment.items() if v is not None)))
         ),
-        test_jvm_arguments=tuple(args),
+        test_jvm_arguments=tuple(jvm),
         modules=modules,
         skipped_compiler_checks=skipped_compiler_checks(modules, include_tests=True),
         framework_options={target: ",".join(runtime.get(source, ())) for source, target in (

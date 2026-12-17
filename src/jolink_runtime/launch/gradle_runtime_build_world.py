@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import hashlib
+import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -406,11 +408,38 @@ def create_gradle_runtime_build_world(
     )
 
 
+def _application_resources(modules, classpath):
+    """A later Test or clean can replace Gradle's shared processResources output."""
+    from .jdt_workspace_store import jolink_cache_root
+
+    snapshots = {}
+    cache = jolink_cache_root() / "gradle-resources"
+    for module in modules:
+        deferred = module.get("generation_stage", {}).get("outputs", ())
+        for entry in module["resource_roots"]:
+            path = Path(entry)
+            if entry in deferred or entry == module["output_directory"] or not path.is_dir():
+                continue
+            target = cache / resource_tree_fingerprint((path,))
+            if not target.is_dir():
+                cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                    staged = shutil.copytree(path, Path(tmp) / "tree")
+                    if not target.exists():
+                        staged.rename(target)
+            snapshots[path] = target
+            module.setdefault("preparation_roots", []).append(str(target))
+        module["resource_roots"] = [str(snapshots.get(Path(p), p)) for p in module["resource_roots"]]
+    return tuple(snapshots.get(p, p) for p in classpath)
+
+
 def _module_runtime_world(model, project_root, inputs, environment_names):
     from .gradle_module_world import module_world
 
     project_root = project_root.expanduser().resolve(strict=False)
     modules, target, classpath = module_world(model)
+    if "native_compile" not in target:
+        classpath = _application_resources(modules, classpath)
     inputs = (*inputs, *descriptor_inputs(modules))
     configuration = tuple(
         dict.fromkeys(

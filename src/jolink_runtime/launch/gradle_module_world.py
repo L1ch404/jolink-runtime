@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -56,6 +57,36 @@ def dormant_language_roots(modules):
     return next((m["dormant_language_roots"] for m in modules if m.get("dormant_language_roots")), {})
 
 
+def _trees(values):
+    # File selectors form a union. Their discovery order isn't compiler order.
+    return sorted(values, key=lambda t: json.dumps(t, sort_keys=True))
+
+
+def _prepared_sources(source, task):
+    """Additional generated Java trees attached to JavaCompile, not its SourceSet."""
+    roots = tuple(map(Path, source["javaSourceDirectories"]))
+    outputs = tuple(map(Path, task.get("extraGeneratedPaths", ())))
+    if not outputs or not task.get("sourcePreparation"):
+        return None
+    trees = [t for t in task.get("taskSourceTrees", ())
+             if not any(Path(t["directory"]).is_relative_to(root) for root in roots)
+             and any(Path(t["directory"]).is_relative_to(out) for out in outputs)]
+    if not trees:
+        return [] if all(any(out.is_relative_to(root) for root in roots) for out in outputs) else None
+    # Some Gradle file collections flatten their PatternSet during visitation.
+    # The completed task selection is authoritative, including custom filters.
+    selected = {Path(t["directory"]): [] for t in trees}
+    for path in map(Path, task["sourceFiles"]):
+        if path.suffix != ".java" or any(path.is_relative_to(root) for root in roots):
+            continue
+        root = next((r for r in selected if path.is_relative_to(r)), None)
+        if root is None:
+            return None
+        selected[root].append(path.relative_to(root).as_posix())
+    return [{"directory": str(root), "includes": sorted(files)}
+            for root, files in sorted(selected.items()) if files]
+
+
 def _native_reason(model, scopes, candidates):
     # A target inside an included build is not itself a cross-build dependency.
     if model.get("compositeCompilation"):
@@ -63,10 +94,10 @@ def _native_reason(model, scopes, candidates):
         if len(builds) != 1 or "" in builds:
             return "CROSS_BUILD_DEPENDENCY"
     root_owners = {}
-    outputs = {task["destinationDirectory"] for _, task in scopes}
+    compiler_outputs = {task["destinationDirectory"] for _, task in scopes}
     for source, task in scopes:
         if stage := task.get("generationStage"):
-            if not outputs.issuperset(stage["compilers"].values()):
+            if not compiler_outputs.issuperset(stage["compilers"].values()):
                 return "EXTERNAL_GENERATOR_COMPILER"
         # Different filters may share a directory. The incremental mirror only
         # has one destination per actual file, not per compilation of that file.
@@ -96,10 +127,7 @@ def _native_reason(model, scopes, candidates):
         if task.get("generatedSourceDependencies"):
             # The Probe already ran the producers. JDT can consume their
             # declared Java roots if changes will also refresh preparation.
-            roots = tuple(Path(p) for p in source["javaSourceDirectories"])
-            outputs = task.get("extraGeneratedPaths")
-            if (not outputs or not task.get("sourcePreparation")
-                    or not all(any(Path(path).is_relative_to(root) for root in roots) for path in outputs)):
+            if _prepared_sources(source, task) is None:
                 return "UNMAPPED_SOURCE_PRODUCER"
         if task.get("fileBackedCompilerArguments") or task.get("compilerArgumentProvidersUnmodeled"):
             return "DYNAMIC_COMPILER_INPUT"
@@ -192,8 +220,14 @@ def _projects(modules, native):
                        "main": source, "compileJava": source["compileTask"]}
 
 
-def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]:
-    facts = {item["projectDirectory"]: item for item in model["modules"]}
+def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]:
+    prepared = model.get("preparedUpstreams") if model.get("verifiedBackend") != "gradle_native" else None
+    upstream = prepared["paths"] if prepared else {}
+    upstream_sets = {(m["projectDirectory"], name): source for m in model["modules"]
+                     if prepared and m["projectDirectory"] in prepared["roots"]
+                     for name, source, _ in source_sets(m)}
+    facts = {item["projectDirectory"]: item for item in model["modules"]
+             if not prepared or item["projectDirectory"] not in prepared["roots"]}
     selected = model["projectDirectory"]
     owners = {(m["projectDirectory"], name): (source, task)
               for m in facts.values() for name, source, task in source_sets(m)}
@@ -205,8 +239,9 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
     if not reason and model.get("verifiedBackend") == "gradle_native":
         reason = JDT_FAILED
     native = reason is not None
-    logger.info("gradle.backend.select scope=%s module=%s compile_backend=%s reason=%s",
-                model["exportScope"], selected, "gradle_native" if native else "jdt", reason or "JDT_ELIGIBLE")
+    if not planning:
+        logger.info("gradle.backend.select scope=%s module=%s compile_backend=%s reason=%s",
+                    model["exportScope"], selected, "gradle_native" if native else "jdt", reason or "JDT_ELIGIBLE")
     output_sources = {
         s["resourcesDirectory"]: s.get("preparedResourceDirectories", s["resourceDirectories"])
         for s, _ in scopes_and_tasks if s.get("resourcesDirectory")
@@ -233,8 +268,21 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
         paths = []
         for raw in entries:
             artifact = model.get("projectArtifacts", {}).get(raw)
+            if raw in upstream:
+                paths.append(upstream[raw])
+                continue
             if artifact:
-                source, task = owners[artifact["projectDirectory"], artifact.get("sourceSet", "main")]
+                key = artifact["projectDirectory"], artifact.get("sourceSet", "main")
+                if key in upstream_sets:
+                    # A plain project JAR can be an alias of the classes and
+                    # resources directories. Transformed archives retain their own path.
+                    source = upstream_sets[key]
+                    paths.extend(upstream[p] for p in source["classesDirectories"])
+                    if runtime:
+                        paths.extend(upstream[p] for p in (*source.get("preparedResourceDirectories", ()),
+                                                          *source.get("extraOutputDirs", ())) if p in upstream)
+                    continue
+                source, task = owners[key]
                 if native and (artifact.get("sourceSet", "main") != "main" or source.get("archive") == raw):
                     # Preserve the actual resolved variant (including archive-only
                     # resources); the native session maps it to the consumer's copy.
@@ -342,6 +390,12 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                     compiler["generation_stage"] = dict(stage, root=model["rootDirectory"])
                     roots = "source_roots" if scope == "main" else "test_source_roots"
                     module[roots] = [p for p in module[roots] if p not in stage["sources"]]
+                elif task and task.get("generatedSourceDependencies") and (trees := _prepared_sources(item[scope], task)):
+                    # Probe ran the producer. Give each consuming project its own
+                    # generated-src mirror, even when main and test share files.
+                    compiler = modules[-1] if scope == "main" else modules[-1]["test_compiler"]
+                    compiler["generation_stage"] = dict(tasks=[], compilers={}, outputs=[], sources=[],
+                                                         extraInputTrees=trees, extraInputFiles=[])
                 if task and (patterns := _source_patterns(item[scope], task)):
                     modules[-1][key] = patterns
         else:
@@ -351,14 +405,20 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
             outputs = list(dict.fromkeys(p for s in scopes for p in
                            (*s["classesDirectories"], *s.get("preparedResourceDirectories", ()),
                             *s.get("extraOutputDirs", ())) if p))
-            resource_inputs = list(dict.fromkeys(
+            stages = [task["generationStage"] for _, _, task in source_sets(item) if task.get("generationStage")]
+            owned = tuple(Path(p) for stage in stages for p in stage["outputs"])
+            def original(path):
+                return not any(Path(path).is_relative_to(out) for out in owned)
+            resource_inputs = sorted(set(
                 p for s in scopes for p in (*s["resourceDirectories"], *s.get("resourcePreparationInputs", ()))
-                if p not in outputs and preparation_input(p)
+                if p not in outputs and preparation_input(p) and original(p)
             ))
             tasks = [t for s in scopes for t in (s["classesTask"], *s.get("extraOutputTasks", ()))]
             tasks.extend(s["archiveTask"] for s in scopes if "archiveTask" in s)
             modules[-1]["native_compile"] = {
                 "build_root": model["rootDirectory"],
+                "compiler_arguments": {t["taskPath"]: t.get("compilerArgsIdentity")
+                    for _, _, t in source_sets(item) if t.get("taskPath")},
                 "tasks": list(dict.fromkeys(item.get("buildPath", "") + t for t in tasks)),
                 "outputs": [*outputs, *archives],
                 "archives": archives,
@@ -374,17 +434,39 @@ def module_world(model: dict) -> tuple[tuple[dict, ...], dict, tuple[Path, ...]]
                                          *(s.get("compileTask", {}) for s in variants),
                                          *(s.get("archiveInputs", {}) for s in scopes)) for v in part.get(field, ())]
                 if values:
-                    modules[-1]["native_compile"][field] = values
-            modules[-1]["source_roots"] = list(dict.fromkeys(p for s in (main, *variants) for p in s["languageRoots"]))
-            modules[-1]["test_source_roots"] = item["test"]["languageRoots"] if test else []
+                    modules[-1]["native_compile"][field] = (_trees(values) if field == "extraInputTrees"
+                        else values if field == "deferredInputTasks" else sorted(set(values)))
+            # Native compilation also owns these producers. Watch the original
+            # inputs, never invalidate the build with its own generated files.
+            plan = modules[-1]["native_compile"]
+            if stages:
+                plan["extraGeneratedPaths"] = sorted({*plan.get("extraGeneratedPaths", ()), *map(str, owned)})
+                plan["extraInputTrees"] = _trees([*plan.get("extraInputTrees", ()),
+                    *(t for stage in stages for t in stage["extraInputTrees"] if original(t["directory"]))])
+                plan["extraInputFiles"] = sorted({*plan.get("extraInputFiles", ()),
+                    *(p for stage in stages for p in stage["extraInputFiles"] if original(p))})
+            modules[-1]["source_roots"] = list(dict.fromkeys(
+                p for s in (main, *variants) for p in s["languageRoots"] if original(p)))
+            modules[-1]["test_source_roots"] = [p for p in item["test"]["languageRoots"] if original(p)] if test else []
             if test and item["projectDirectory"] != selected:
                 # Track upstream test outputs as producer inputs, not selectable tests.
                 modules[-1]["source_roots"].extend(modules[-1]["test_source_roots"])
-        modules[-1]["preparation_inputs"] = list(dict.fromkeys([
+        modules[-1]["preparation_resource_sets"] = _trees(modules[-1]["preparation_resource_sets"])
+        modules[-1]["preparation_inputs"] = sorted(set([
             *resource_inputs,
             *(p for facts in preparations for p in facts.get("extraInputFiles", ()) if preparation_input(p)),
         ]))
     target = next(item for item in modules if item["module_root"] == selected)
+    if prepared:
+        target["preparation_inputs"].extend(prepared["inputs"])
+        target["preparation_resource_sets"].extend(prepared["trees"])
+        target["preparation_roots"] = [p for p in upstream.values() if Path(p).is_dir()]
+        target["preparation_inputs"].extend(p for p in upstream.values() if Path(p).is_file())
+        for module in modules:
+            for settings in (module, module.get("test_compiler", {})):
+                for field in ("processor_entries", "lombok_entries"):
+                    if field in settings:
+                        settings[field] = [upstream.get(path, path) for path in settings[field]]
     if native:
         target["native_compiler_reasons"] = [reason]
     if model.get("gradleSelection") and reason in (None, JDT_FAILED):

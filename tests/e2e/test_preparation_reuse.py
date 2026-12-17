@@ -13,7 +13,8 @@ from test_build_configuration_mcp import project_fixture
 
 @pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize("mode", ["maven", "maven-custom-build", "gradle-side-effect", "gradle-resource-first",
-                                  "gradle-native-resources", "gradle-included-generator", "gradle-source-tree"])
+                                  "gradle-native-resources", "gradle-included-generator", "gradle-source-tree",
+                                  "gradle-task-only"])
 def test_preparation_reuse_edits_recovery_and_restart_arguments(tmp_path, mode):
     require_real_mcp_java_e2e()
     home = os.environ.get("JOLINK_TEST_JAVA17_HOME")
@@ -99,6 +100,17 @@ compileJava.dependsOn(generate)
             if resource_first else "inputs.files(fileTree('schema') { include '**/*.txt'; exclude 'ignored/**' })")
             .replace("ORIGIN", "layout.buildDirectory.file('resources/main/value.txt').get().asFile" if resource_first else "file('schema/value.txt')")
             .replace("SIDE_EFFECT", "" if resource_first else "file('src/main/resources/value.txt').text=value"))
+        if mode == "gradle-task-only":
+            generator = generator.replace("sourceSets.main.java.srcDir(generated)", "").replace(
+                "output.parentFile.mkdirs()", """output.parentFile.mkdirs()
+  new File(output.parentFile, 'Input.jj').text='not a Java source'
+  new File(output.parentFile, 'Unused.java').text='excluded by both tasks'""")
+            generator += """
+def shared = fileTree(generated) { exclude '**/Unused.java' }
+compileJava.source(shared)
+compileTestJava.source(shared)
+compileTestJava.dependsOn(generate)
+"""
         if mode == "gradle-native-resources":
             # A native classes task can publish metadata after processResources.
             # Record every Gradle invocation, including probes and UP-TO-DATE builds.
@@ -169,6 +181,12 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                                        jdwp_port=reserve_local_port(),app_args=["A"],vm_args=["-Ddiag=A"])
                         assert r.get("ok") and http()=="A/A|A|A|1",r
                         if launch_first: await run_test()
+                        if mode == "gradle-task-only":
+                            assert r["fast_update"]["strategy"] == "jdt_incremental"
+                            copies = list((tmp_path / "cache").rglob("generated-src/example/Generated.java"))
+                            assert len(copies) == 3  # launch, Fast Test main, Fast Test test
+                            assert not list((tmp_path / "cache").rglob("generated-src/example/Unused.java"))
+                            assert all(b'return "A"' in p.read_bytes() for p in copies)
                         await warm()  # Another consumer's build must not invalidate this test session.
                         if mode == "gradle-native-resources":
                             assert (root / "build/resources/main/META-INF/receipt.txt").is_file()
@@ -191,6 +209,8 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                         assert r.get("ok") and http()=="B/B|B|B|1",r
                         assert compiler_records() == before
                         if system == "gradle": await run_test()
+                        if mode == "gradle-task-only":
+                            assert all(b'return "B"' in p.read_bytes() for p in copies)
                         await warm()
                         # Config refresh after a previous override must retain it.
                         config.write_text(config.read_text()+ ("\n<!-- change -->" if system=="maven" else "\n// change\n"))

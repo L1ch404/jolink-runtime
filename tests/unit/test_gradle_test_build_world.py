@@ -440,6 +440,8 @@ def test_gradle_runtime_configuration_keeps_removals_and_allows_new_working_dire
     assert world.test_working_directory == project / "not-yet-created"
     assert not world.test_working_directory.exists()
     assert world.runner_environment == runtime["environmentOverridesPrivate"]
+    assert "REMOVE" not in world.configuration_environment_names
+    assert {"VALUE", "EMPTY"} <= set(world.configuration_environment_names)
     assert world.test_jvm_arguments == ("-da",)
 
 

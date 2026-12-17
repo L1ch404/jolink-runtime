@@ -153,6 +153,4 @@ compileJava {
                     await session.call_tool("java_application", {"action": "stop"})
 
     live = anyio.run(scenario)
-    if layout == "resources" and live == "B":
-        pytest.xfail("Fast Test refreshed the live Gradle resources directory before restart")
     assert live == "A"

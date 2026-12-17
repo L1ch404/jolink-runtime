@@ -930,6 +930,8 @@ class FastTestManager:
             return self._start_build_world(attempt=attempt, world=world, build_jdk=build_jdk)
 
         model = remember_choice(model, build_jdk.home, choice)
+        from .gradle_upstreams import prepare_upstreams
+        model = prepare_upstreams(model, build_jdk.home, execute)
         result = verify_gradle_backend(model, start, attempt.require_not_cancelled)
         shutil.rmtree(session_root, ignore_errors=True)
         with self._lock:

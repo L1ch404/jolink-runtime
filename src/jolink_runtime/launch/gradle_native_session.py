@@ -8,6 +8,9 @@ from .gradle_probe import gradle_task_command
 
 
 class GradleNativeSession(NativeCompileSession):
+    # Refreshing the model alone doesn't change a compile. The workspace
+    # identity captures task settings; the input index covers producer edits.
+    rebuild_on_probe = False
     strategy = "gradle_native"
     operation_name = "gradle_joint_compile"
 

@@ -714,6 +714,8 @@ class ProjectLaunchPipeline:
         )
         model = run_gradle_probe(probe, prepared_probe, spec, context.run_operation)
         model = remember_choice(model, build_jdk.home, choice)
+        from .gradle_upstreams import prepare_upstreams
+        model = prepare_upstreams(model, build_jdk.home, context.run_operation)
         configuration_inputs, environment_names = self._gradle_inputs(project)
         try:
             world = create_gradle_runtime_build_world(

@@ -20,6 +20,7 @@ from .configuration_inputs import generated_java_roots, is_generated_java, prepa
 
 
 class NativeCompileSession:
+    rebuild_on_probe = True
     rewrite_marker = None
     progress = None
     source_suffixes = LANGUAGE_SUFFIXES
@@ -135,7 +136,7 @@ class NativeCompileSession:
             self.stamps, self.digests = saved["inputs"], saved["outputs"]
             self.ready = True
             self.working_compile_state = "valid"
-            if not probe_refreshed and not self.workspace_source_changes():
+            if not (probe_refreshed and self.rebuild_on_probe) and not self.workspace_source_changes():
                 return self._result(None, 0)
         return self._build(run_operation)
 

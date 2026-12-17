@@ -14,7 +14,7 @@ from .java_source_layout import source_relative_path
 from .jdt_compile_session import JdtCompileError
 from .jdt_workspace_store import _atomic_json
 from .process_supervisor import AttemptToken, ProcessSupervisor
-from .source_selection import selected_files
+from .source_selection import SourceSelection, selected_files
 
 logger = logging.getLogger(__name__)
 
@@ -100,9 +100,13 @@ class GradleStages:
         plan = self.stages[name]
         generated = self.root / "workspace" / name / "generated-src"
         mirrors = {generated: {}}
-        for source in plan["sources"]:
-            for file in selected_files(Path(source), project.get("source_patterns", {})):
-                if file.suffix == ".java":
+        trees = ([{"directory": root} for root in plan["sources"]]
+                 if plan["tasks"] else plan["extraInputTrees"])
+        patterns = SourceSelection(project.get("source_patterns", {}))
+        for tree in trees:
+            source = Path(tree["directory"])
+            for file in selected_files(source, tree):
+                if file.suffix == ".java" and (not plan["tasks"] or patterns.accepts(file.relative_to(source).as_posix())):
                     data = file.read_bytes()
                     rel = source_relative_path(data, file.name, project["source_encoding"]) or file.relative_to(source)
                     if rel in mirrors[generated] and mirrors[generated][rel] != data:
@@ -146,7 +150,8 @@ class GradleStages:
                 inputs = self._inputs(plan)
                 upstream = {self.owners[path] for path in plan["compilers"].values()}
                 if kind == "FULL" or changed & upstream or self.previous.get(name) != inputs:
-                    self._execute(plan, name)
+                    if plan["tasks"]:
+                        self._execute(plan, name)
                     generated, runtime_changed = self._mirror(project)
                     paths.extend(generated)
                     if runtime_changed:

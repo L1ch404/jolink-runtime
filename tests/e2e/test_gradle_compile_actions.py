@@ -87,7 +87,12 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
     else:
         transform = transform.replace("PREFIX", "'new'")
     if multi:
-        _write(root / "build.gradle", "")
+        events = tmp_path / "scheduled.txt"
+        _write(root / "build.gradle", """
+gradle.taskGraph.whenReady { graph ->
+    file(EVENTS).append(graph.allTasks.collect { it.path }.join(',') + '\\n')
+}
+""".replace("EVENTS", json.dumps(events.as_posix())))
         _write(app / "build.gradle", java + consumer + "dependencies {implementation project(':producer')}\n")
         # A plugin, applied before the Java plugin, configures a lazily created task.
         plugin = """
@@ -167,6 +172,8 @@ public class PayloadTest {
                              "--tests", "example.PayloadTest"], cwd=oracle, env=env, capture_output=True, text=True, timeout=180)
     (tmp_path / "native.log").write_text(native.stdout + native.stderr, encoding="utf-8")
     assert native.returncode == 0, native.stdout + native.stderr
+    if multi:
+        events.write_text("")
     if native_args:
         _write(oracle / "warning-mode", "deny")
         strict = subprocess.run([str(oracle / wrapper.name), "--offline", "--no-scan", "--no-daemon", ":testClasses"],
@@ -217,15 +224,26 @@ public class PayloadTest {
                     started = await call("java_application", dict(launch, timeout=0))
                     assert started.get("startup_state") == "ready", started
                     assert http() == expected()
-                    if test_only:
+                    if test_only or multi:
                         assert started["fast_update"]["strategy"] == "jdt_incremental", started
                     first = await check()
+                    if multi:
+                        assert first.get("compile_backend") != "gradle_native"
+                        assert events.read_text().count(":producer:compileJava") == (2 if reopened else 1)
+                        assert ":app:compileJava" not in events.read_text()
                     if native_args:
                         assert first.get("compile_backend") == "gradle_native", first
                     if reopened:
                         assert first.get("compiled_source_count") == 0, first
                         return
                     assert (await check()).get("compiled_source_count") == 0
+                    if multi:
+                        before = events.read_text()
+                        source = app / "src/main/java/example/App.java"
+                        source.write_text(source.read_text().replace("Payload.value()", 'Payload.value().trim()'))
+                        assert (await check())["compiled_source_count"] == 1
+                        assert (await call("java_application", dict(action="restart", hotswap=False)))["ok"]
+                        assert http() == expected() and events.read_text() == before
                     if native_args:
                         # Only change the provider's declared input: no Java change masks a stale native session.
                         _write(root / "warning-mode", "deny")
@@ -246,6 +264,9 @@ public class PayloadTest {
                     assert http() == previous, "test compilation changed the live application"
                     updated = await call("java_application", dict(action="restart", timeout=0))
                     assert updated.get("ok") and http() == expected(), updated
+                    if multi:
+                        assert events.read_text().count(":producer:compileJava") == 2
+                        assert ":app:compileJava" not in events.read_text()
                     if test_only:
                         assert updated.get("compile_backend") != "gradle_native", updated
                     if main_action:
