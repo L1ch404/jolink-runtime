@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/L1ch404/jolink-runtime",
-  "version": "0.1.0a11",
+  "version": "0.1.0a12",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "jolink-runtime",
-      "version": "0.1.0a11",
+      "version": "0.1.0a12",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
