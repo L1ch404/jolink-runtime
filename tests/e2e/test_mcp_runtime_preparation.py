@@ -17,6 +17,7 @@ import anyio
 import pytest
 from java_support import (
     REPOSITORY_ROOT,
+    call_workflow,
     require_real_mcp_java_e2e,
     reserve_local_port,
     temporary_stderr,
@@ -28,7 +29,7 @@ from jolink_runtime.launch.jdt_compile_session import JdtCandidate
 
 
 @contextmanager
-def paused_mirror(candidate, blocked_index, runtime_archive=None):
+def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=False):
     release = threading.Event()
     requests = Counter()
     artifacts = [a["filename"] for a in candidate.lock["artifacts"]]
@@ -48,15 +49,23 @@ def paused_mirror(candidate, blocked_index, runtime_archive=None):
                 if runtime_archive is not None and name == runtime_archive.name
                 else candidate.root / "plugins" / name
             )
-            self.send_response(200)
-            self.send_header("Content-Length", str(path.stat().st_size))
+            size = path.stat().st_size
+            offset = 0
+            if self.headers.get("Range") == "bytes=65536-":
+                offset = 65536
+                requests["range:" + name] += 1
+            self.send_response(206 if offset else 200)
+            if offset:
+                self.send_header("Content-Range", f"bytes {offset}-{size - 1}/{size}")
+            self.send_header("Content-Length", str(size - offset))
             self.end_headers()
             try:
                 with path.open("rb") as stream:
-                    if name == blocked:
+                    stream.seek(offset)
+                    if name == blocked and not offset:
                         self.wfile.write(stream.read(65536))
                         self.wfile.flush()
-                        if not release.wait(45):
+                        if not release.wait(45) or (interrupt and requests[name] == 1):
                             return
                     shutil.copyfileobj(stream, self.wfile, 65536)
             except (BrokenPipeError, ConnectionResetError):
@@ -218,7 +227,7 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
         )
 
     blocked_index = len(candidate.lock["artifacts"]) if private_runtime else 0
-    with paused_mirror(candidate, blocked_index, archive) as (
+    with paused_mirror(candidate, blocked_index, archive, interrupt=True) as (
         mirror,
         release,
         requests,
@@ -278,18 +287,27 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                     assert result.get("launch_phase") == "runtime_active", json.dumps(
                         result
                     )
-                    connection = http.client.HTTPConnection(
-                        "127.0.0.1", port, timeout=5
-                    )
-                    try:
-                        connection.request("GET", "/")
-                        response = connection.getresponse()
-                        assert response.status == 200 and response.read() == b"42"
-                    finally:
-                        connection.close()
+                    def http_value():
+                        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        try:
+                            connection.request("GET", "/")
+                            response = connection.getresponse()
+                            assert response.status == 200
+                            return response.read()
+                        finally:
+                            connection.close()
+
+                    assert http_value() == b"42"
+                    main = project / "src/main/java/example/App.java"
+                    main.write_text(main.read_text().replace('"42"', '"43"'))
+                    restarted = await call_workflow(session, "java_application", {
+                        "action": "restart", "hotswap": False, "timeout": 30,
+                    })
+                    assert restarted.get("applied") and http_value() == b"43", restarted
                     await session.call_tool("java_application", {"action": "stop"})
                 assert "runtime_preparation" not in final
-            assert all(requests[name] == 1 for name in names)
+            assert requests["range:" + names[blocked_index]] == 1
+            assert all(requests[name] == 1 + (i == blocked_index) for i, name in enumerate(names))
             before = requests.copy()
             async with mcp(tmp_path, env, "cached") as session:
                 assert "runtime_preparation" not in await status(session)

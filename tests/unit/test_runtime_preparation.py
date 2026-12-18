@@ -43,7 +43,8 @@ def test_failed_batch_retains_verified_jars(tmp_path, monkeypatch):
     requests = []
     fail = True
 
-    def download(url, destination, *, artifact):
+    def download(url, destination, *, artifact, expected_sha256):
+        assert expected_sha256 == hashlib.sha256(artifact.encode()).hexdigest()
         requests.append(artifact)
         if artifact == "second.jar" and fail:
             raise URLError(TimeoutError("network timeout"))

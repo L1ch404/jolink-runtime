@@ -1584,7 +1584,8 @@ def test_product_candidate_installs_bundles_worker_and_config_atomically(
     }
     downloads: list[str] = []
 
-    def download(url: str, destination: Path, *, artifact: str) -> str:
+    def download(url: str, destination: Path, *, artifact: str, expected_sha256: str) -> str:
+        assert expected_sha256 == hashlib.sha256(bundle).hexdigest()
         downloads.append(url)
         assert artifact == "launcher.jar"
         destination.write_bytes(bundle)

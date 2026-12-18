@@ -32,7 +32,7 @@ from .lombok_configuration import LombokConfigurationInputs
 from .processor_file_inputs import ProcessorFileInputs
 from .process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from .product_assets import canonical_lf_bytes
-from .runtime_download import download_file
+from .runtime_download import DownloadIntegrityError, download_file
 from .runtime_install import PreparationCancelled, check_cancelled, create_directory, error_details, report_progress
 from .toolchain import JavaToolchainCandidate
 
@@ -302,20 +302,19 @@ class JdtCandidate:
                 )
                 if source is not None:
                     shutil.copyfile(source, destination)
-                    actual_sha = _sha256_file(destination)
+                    if _sha256_file(destination) != expected:
+                        raise JdtCompileError(
+                            "JDT_CANDIDATE_INTEGRITY_MISMATCH",
+                            f"Copied JDT artifact failed verification: {artifact_name}.",
+                            context={"artifact": artifact_name},
+                        )
                 else:
-                    actual_sha = cls._download_product_artifact(
+                    cls._download_product_artifact(
                         f"{repository}/plugins/{artifact_name}",
                         destination,
                         artifact=artifact_name,
+                        expected_sha256=expected,
                     )
-                if actual_sha != expected:
-                    raise JdtCompileError(
-                        "JDT_CANDIDATE_INTEGRITY_MISMATCH",
-                        f"Downloaded JDT artifact failed verification: {artifact_name}.",
-                        context={"artifact": artifact_name},
-                    )
-
                 cached = jar_cache / artifact_name
                 if source != cached:
                     partial = jar_cache / f".{uuid.uuid4().hex}.{artifact_name}.part"
@@ -400,6 +399,7 @@ class JdtCandidate:
         destination: Path,
         *,
         artifact: str,
+        expected_sha256: str,
     ) -> str:
         parsed = urllib.parse.urlsplit(url)
         try:
@@ -408,7 +408,14 @@ class JdtCandidate:
                 mirror_path=parsed.path.lstrip("/")
                 if parsed.hostname == "download.eclipse.org" else None,
                 max_bytes=64 * 1024 * 1024,
+                expected_sha256=expected_sha256,
             )
+        except DownloadIntegrityError as error:
+            raise JdtCompileError(
+                "JDT_CANDIDATE_INTEGRITY_MISMATCH",
+                f"Downloaded JDT artifact failed verification: {artifact}.",
+                context={"artifact": artifact},
+            ) from error
         except PreparationCancelled:
             raise
         except Exception as error:

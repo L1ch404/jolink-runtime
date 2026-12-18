@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import logging
 import os
+import re
 import ssl
 import time
 import urllib.error
@@ -52,48 +53,89 @@ def _download_sources(
     return [("mirror", f"{mirror}/{path}")] + official
 
 
+class DownloadIntegrityError(http.client.HTTPException):
+    """No source delivered the pinned digest."""
+
+
+def _response_window(response, offset: int, expected: int | None) -> tuple[int, int | None]:
+    """Only append a tail covering the requested offset through the known end."""
+    headers = getattr(response, "headers", {})
+    length = headers.get("Content-Length")
+    length = int(length) if length and str(length).isdigit() else None
+    if getattr(response, "status", 200) != 206:
+        return 0, length
+    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", headers.get("Content-Range", ""), re.I)
+    if offset and match:
+        start, end, total = map(int, match.groups())
+        if (start == offset and total == expected and end == total - 1
+                and length in (None, total - offset)):
+            return start, total
+    raise http.client.HTTPException("Invalid Content-Range for runtime download")
+
+
+def _retryable(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in {408, 500, 502, 503, 504}
+    return not isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError)
+
+
+def _wait_for_retry():
+    progress = progress_context.get()
+    if progress is None:
+        time.sleep(1)
+    else:
+        progress.cancelled.wait(1)
+
+
 def download_file(
     official_url: str,
     destination: Path,
     *,
     mirror_path: str | None,
     max_bytes: int | None = None,
+    expected_sha256: str | None = None,
 ) -> str:
-    """Retry a transient network failure once; never retry local file errors."""
+    """Two full attempts per source, plus up to three same-source continuations."""
     sources = _download_sources(official_url, mirror_path)
     for index, (source, url) in enumerate(sources):
-        for attempt in (1, 2):
+        offset = full_attempts = resumes = 0
+        while True:
             check_cancelled()
+            headers = {"User-Agent": "joLink-Runtime"}
+            if offset:
+                resumes += 1
+                headers["Range"] = f"bytes={offset}-"
+            else:
+                full_attempts += 1
+                digest = hashlib.sha256()
+                expected = None
+            total = offset
+            attempt = full_attempts + resumes
             report_progress(
-                current_artifact=destination.name,
-                source=source,
-                attempt=attempt,
-                downloaded_bytes=0,
-                total_bytes=None,
-                last_error=None,
+                current_artifact=destination.name, source=source, attempt=attempt,
+                downloaded_bytes=offset, total_bytes=expected, last_error=None,
             )
             logger.info(
-                "jdt.download.started source=%s artifact=%s attempt=%s",
-                source,
-                destination.name,
-                attempt,
+                "jdt.download.started source=%s artifact=%s attempt=%s offset=%s",
+                source, destination.name, attempt, offset,
             )
-            request = urllib.request.Request(
-                url, headers={"User-Agent": "joLink-Runtime"}
-            )
+            request = urllib.request.Request(url, headers=headers)
             phase = "connect"
             try:
-                digest = hashlib.sha256()
-                total = 0
                 with urllib.request.urlopen(request, timeout=30) as response:
-                    length = getattr(response, "headers", {}).get("Content-Length")
-                    report_progress(
-                        total_bytes=int(length)
-                        if length and str(length).isdigit()
-                        else None
-                    )
+                    phase = "response_headers"
+                    total, expected = _response_window(response, offset, expected)
+                    if offset:
+                        logger.info(
+                            "jdt.download.range source=%s artifact=%s requested=%s accepted=%s",
+                            source, destination.name, offset, total,
+                        )
+                    if offset and not total:
+                        # Server ignored Range and returned the entire file.
+                        digest = hashlib.sha256()
+                    report_progress(downloaded_bytes=total, total_bytes=expected)
                     phase = "open_local_file"
-                    with destination.open("wb") as output:
+                    with destination.open("ab" if total else "wb") as output:
                         while True:
                             check_cancelled()
                             phase = "read_network"
@@ -102,56 +144,57 @@ def download_file(
                                 break
                             total += len(chunk)
                             if max_bytes is not None and total > max_bytes:
-                                raise ValueError(
-                                    "Runtime artifact exceeded the download limit."
-                                )
+                                raise ValueError("Runtime artifact exceeded the download limit.")
                             phase = "write_local_file"
                             output.write(chunk)
                             digest.update(chunk)
                             report_progress(downloaded_bytes=total)
                         phase = "close_local_file"
+                phase = "read_network"
+                if expected is not None and total != expected:
+                    raise http.client.HTTPException("Runtime download length mismatch")
+                phase = "checksum"
+                actual = digest.hexdigest()
+                if expected_sha256 is not None and actual != expected_sha256:
+                    raise DownloadIntegrityError("Runtime artifact checksum mismatch")
                 logger.info(
                     "jdt.download.finished source=%s artifact=%s bytes=%s",
-                    source,
-                    destination.name,
-                    total,
+                    source, destination.name, total,
                 )
-                return digest.hexdigest()
+                return actual
             except (OSError, http.client.HTTPException) as error:
                 details = error_details(error)
                 logger.warning(
-                    "jdt.download.failed source=%s artifact=%s phase=%s details=%s",
-                    source,
-                    destination.name,
-                    phase,
-                    details,
+                    "jdt.download.failed source=%s artifact=%s phase=%s attempt=%s "
+                    "expected_bytes=%s received_bytes=%s expected_sha256=%s actual_sha256=%s details=%s",
+                    source, destination.name, phase, attempt, expected, total,
+                    expected_sha256, digest.hexdigest() if total else None, details,
                 )
                 report_progress(last_error=details)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-                if phase not in {"connect", "read_network"}:
+                if phase not in {"connect", "response_headers", "read_network", "checksum"}:
                     raise
-                transient = not isinstance(
-                    getattr(error, "reason", error), ssl.SSLCertVerificationError
+                refused_range = (
+                    offset and isinstance(error, urllib.error.HTTPError)
+                    and error.code in {400, 416, 501}
                 )
-                if isinstance(error, urllib.error.HTTPError):
-                    transient = error.code in {408, 500, 502, 503, 504}
-                if transient and attempt == 1:
-                    progress = progress_context.get()
-                    if progress is None:
-                        time.sleep(1)
-                    else:
-                        progress.cancelled.wait(1)
+                # A truncated transfer can continue; a bad checksum or bad
+                # range must start over. Never carry a prefix between mirrors.
+                can_resume = (
+                    phase in {"connect", "read_network"} and not refused_range
+                    and resumes < 3 and expected is not None and 0 < total < expected
+                )
+                offset = total if can_resume else 0
+                if (refused_range or _retryable(error)) and (can_resume or full_attempts < 2):
+                    _wait_for_retry()
                     continue
                 if index == len(sources) - 1:
                     raise
                 logger.warning(
                     "jdt.download.fallback source=%s artifact=%s error=%s status=%s next=%s",
-                    source,
-                    destination.name,
-                    type(error).__name__,
-                    getattr(error, "code", None),
-                    sources[index + 1][0],
+                    source, destination.name, type(error).__name__,
+                    getattr(error, "code", None), sources[index + 1][0],
                 )
                 break
     raise AssertionError("No runtime download source")

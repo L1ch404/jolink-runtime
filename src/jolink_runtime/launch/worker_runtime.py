@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from .runtime_download import download_file
+from .runtime_download import DownloadIntegrityError, download_file
 from .runtime_install import (
     check_cancelled,
     create_directory,
@@ -79,13 +80,12 @@ def managed_worker_java_home() -> Path:
                 lock["version"],
                 key,
             )
-            actual_sha = download_file(
+            download_file(
                 lock["release_url"] + "/" + archive.name,
                 archive,
                 mirror_path=f"{lock['image_type']}/temurin-{lock['version']}/{archive.name}",
+                expected_sha256=distribution["sha256"],
             )
-            if actual_sha != distribution["sha256"]:
-                raise WorkerRuntimeError("Worker Java runtime archive checksum mismatch.")
             check_cancelled()
             report_progress(phase="install_java_runtime", completed_files=1)
             unpacked = staging / "runtime"
@@ -107,7 +107,9 @@ def managed_worker_java_home() -> Path:
                 if not (home / executable).is_file():
                     raise
             return home
-        except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
+        except DownloadIntegrityError as error:
+            raise WorkerRuntimeError("Worker Java runtime archive checksum mismatch.") from error
+        except (OSError, ValueError, http.client.HTTPException, tarfile.TarError, zipfile.BadZipFile) as error:
             details = error_details(error)
             logger.exception("jdt.worker.runtime.install_failed details=%s", details)
             raise WorkerRuntimeError(
