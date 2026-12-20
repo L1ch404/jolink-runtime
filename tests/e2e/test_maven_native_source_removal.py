@@ -29,7 +29,7 @@ def test_maven_compiler_rechecks_dependents_of_removed_java(tmp_path, layout):
     properties = """<properties><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 <maven.compiler.source>8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target></properties>"""
     compiler = f"""<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>{plugin}</version>
-<configuration><compilerArgs><arg>-XDignore.symbol.file</arg></compilerArgs>
+<configuration><implicit>none</implicit>
 <useIncrementalCompilation>{str(not untracked).lower()}</useIncrementalCompilation></configuration></plugin></plugins></build>"""
     pom = "<project><modelVersion>4.0.0</modelVersion>"
     junit = "<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>"

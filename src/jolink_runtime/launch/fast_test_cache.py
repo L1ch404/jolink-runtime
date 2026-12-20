@@ -20,10 +20,10 @@ from .configuration_inputs import (
     preparation_stamps,
     module_preparation_fields,
 )
-from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
+from .probe_configuration import recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v43" if build_system == "maven" else "jolink.fast-test-world.v37"
+    return "jolink.fast-test-world.v44" if build_system == "maven" else "jolink.fast-test-world.v38"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -72,11 +72,8 @@ class FastTestCache:
     def workspace_store(self, project: Path, build_system: str) -> JdtWorkspaceStore:
         return JdtWorkspaceStore(self._directory(project, build_system) / "workspace")
 
-    def configuration_inputs(self, project: Path, build_system: str) -> tuple[Path, ...]:
-        return recorded_configuration_inputs(self._directory(project, build_system) / "build-world.json", "inputs")
-
-    def gradle_probe_inputs(self, project):
-        return recorded_probe_inputs(self._directory(project, "gradle") / "build-world.json", "inputs", _schema("gradle"))
+    def probe_inputs(self, project, system):
+        return recorded_probe_inputs(self._directory(project, system) / "build-world.json", "inputs", _schema(system))
 
     def is_current(self, project: Path, build_system: str, *, build_preferences=None) -> bool:
         path = self._directory(project, build_system) / "build-world.json"
@@ -101,6 +98,7 @@ class FastTestCache:
             return (
                 JavaTestBuildWorld(
                     compilation_configuration=dict(world["compilation_configuration"]),
+                    backend_selection=world.get("backend_selection"),
                     configuration_stamps=dict(raw["inputs"]),
                     preparation_baseline=raw["preparation_stamps"],
                     build_preferences=dict(raw["build_preferences"]),
@@ -180,6 +178,7 @@ class FastTestCache:
             },
             "world": {
                 "compilation_configuration": world.compilation_configuration,
+                "backend_selection": world.backend_selection,
                 "project_root": str(world.project_root), "module_root": str(world.module_root),
                 "main_source_roots": values(world.main_source_roots),
                 "test_source_roots": values(world.test_source_roots),

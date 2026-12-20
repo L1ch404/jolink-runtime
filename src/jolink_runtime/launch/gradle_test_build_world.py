@@ -12,6 +12,7 @@ from .module_configuration import main_module_fields, descriptor_inputs
 from typing import Any
 
 from .jdt_compile_session import SUPPORTED_JAVA_LEVELS
+from .compiler_backend import backend_selection
 from .compiler_profile import classify_compiler_arguments, skipped_compiler_checks
 from .test_build_world import JavaTestBuildWorld
 from .jdt_workspace_store import jolink_cache_root
@@ -483,6 +484,7 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         ),
         test_jvm_arguments=tuple(jvm),
         modules=modules,
+        backend_selection=backend_selection(model, target),
         skipped_compiler_checks=skipped_compiler_checks(modules, include_tests=True),
         framework_options={target: ",".join(runtime.get(source, ())) for source, target in (
             ("includeTags", "groups"), ("excludeTags", "excluded_groups"),

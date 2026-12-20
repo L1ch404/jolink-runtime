@@ -225,7 +225,7 @@ def test_auxiliary_source_set_keeps_its_compiler_and_artifact_owner(tmp_path, sc
     assert auxiliary["method_parameters"] and not target["method_parameters"]
     assert auxiliary["source_patterns"]["excludes"] == ["**/Ignore.java"]
     assert "test_output_directory" not in auxiliary
-    previous = {"key": remember_choice(model, "jdk", None)["gradleSelection"], "backend": "jdt"}
+    previous = {"key": remember_choice(model, "jdk", None)["selectionKey"], "backend": "jdt"}
     compile_messages["sourceExcludes"] = []
     assert "verifiedBackend" not in remember_choice(model, "jdk", previous)
 

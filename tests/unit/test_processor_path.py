@@ -5,6 +5,21 @@ from jolink_runtime.launch.maven import MavenBuildSystemAdapter
 from jolink_runtime.launch.processor_path import jdt_processor_paths, processor_path
 
 
+@pytest.mark.parametrize(("major", "activation", "enabled"), [
+    (17, {}, True), (22, {}, True), (23, {}, False), (25, {}, False),
+    (25, {"processingMode": "FULL"}, True),
+    (25, {"processingMode": "ONLY"}, True),
+    (25, {"discoveryMode": "EXPLICIT_PROCESSOR_PATH"}, True),
+    (25, {"explicitProcessorNames": ["p.Processor"]}, True),
+])
+def test_classpath_discovery_respects_compiler_jdk(tmp_path, major, activation, enabled):
+    jar = tmp_path / "processor.jar"
+    jar.touch()
+    facts = {"discoveryMode": "IMPLICIT_COMPILE_CLASSPATH", "processorPath": [str(jar)],
+             "processingMode": "DEFAULT", **activation}
+    assert processor_path(facts, compiler_major=major) == ((jar,) if enabled else ())
+
+
 def test_complete_explicit_path_keeps_non_processor_helpers_in_order(tmp_path):
     paths = []
     for name, contents in (

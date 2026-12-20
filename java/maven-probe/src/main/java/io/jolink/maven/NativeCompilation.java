@@ -31,7 +31,8 @@ final class NativeCompilation {
 
     // Set these before resolving reactor dependencies: the workspace reader
     // and the plugins must see the same JDT outputs, including upstream ones.
-    static void usePreparedOutputs(List<MavenProject> projects, File directory, boolean postOnly) throws Exception {
+    static Set<MavenProject> usePreparedOutputs(List<MavenProject> projects, File directory, boolean postOnly) throws Exception {
+        Set<MavenProject> compile = new LinkedHashSet<>();
         Map<File, MavenProject> byRoot = new HashMap<>();
         for (MavenProject project : projects) byRoot.put(project.getBasedir().getCanonicalFile(), project);
         NodeList modules = modules(directory);
@@ -50,12 +51,14 @@ final class NativeCompilation {
                 }
                 continue;
             }
+            compile.add(project);
             if (!postOnly) continue;
             project.setContextValue("jolink.original.build", project.getBuild().getDirectory());
             project.getBuild().setOutputDirectory(item.getAttribute("classes"));
             project.getBuild().setTestOutputDirectory(item.getAttribute("testClasses"));
             project.getBuild().setDirectory(item.getAttribute("build"));
         }
+        return compile;
     }
 
     static void execute(MavenSession session, MavenProject project, LifecycleExecutionPlanCalculator plans,
@@ -96,6 +99,7 @@ final class NativeCompilation {
             if (postOnly && post.isEmpty()) return;
             String last = tests ? (post.isEmpty() ? "test-compile" : "process-test-classes")
                     : (post.isEmpty() ? "compile" : "process-classes");
+            Set<String> compiled = new HashSet<>();
             for (MojoExecution e : plans.calculateExecutionPlan(session, project,
                     Collections.<Object>singletonList(new LifecycleTask(last)), false).getMojoExecutions()) {
                 String identity = e.getGroupId() + ":" + e.getArtifactId() + ":" + e.getGoal() + "@" + e.getExecutionId();
@@ -107,7 +111,9 @@ final class NativeCompilation {
                     if (compiler && tests) ReactorTestPatches.redirect(session, project, e.getConfiguration());
                     RequestedTests.configure(project, e, e.getConfiguration());
                     if (!e.getForkedExecutions().isEmpty()) throw new MojoExecutionException("Native compilation cannot replay a fork: " + identity);
-                    if (compiler && refresh.containsKey(e.getGoal()))
+                    // A later pass can inline constants or load a processor from
+                    // an earlier one. Its own source timestamps miss those inputs.
+                    if (compiler && (!compiled.add(e.getGoal()) || refresh.containsKey(e.getGoal())))
                         refreshCompilerInputs(session, project, e, refresh.get(e.getGoal()), directory, log);
                     log.info((postOnly ? "joLink test post-processing: " : "joLink native compilation: ") + identity);
                     plugins.executeMojo(session, e);
@@ -145,7 +151,7 @@ final class NativeCompilation {
         Xpp3Dom incremental = config.getChild("useIncrementalCompilation");
         Object setting = incremental == null || incremental.getValue() == null ? null
                 : new PluginParameterExpressionEvaluator(session, e).evaluate(incremental.getValue());
-        if (Boolean.parseBoolean(change.getAttribute("removed")) &&
+        if (change != null && Boolean.parseBoolean(change.getAttribute("removed")) &&
                 ("false".equalsIgnoreCase(String.valueOf(setting)) || !Files.isRegularFile(inputs) || !Files.isRegularFile(outputs))) {
             Path classes = compilerOutput(session, project, e);
             if (Files.isDirectory(classes)) try (java.util.stream.Stream<Path> tree = Files.walk(classes)) {
@@ -159,9 +165,15 @@ final class NativeCompilation {
             }
         }
         if (e.getMojoDescriptor().getParameterMap().containsKey("useIncrementalCompilation")) {
-            // On an empty source set keep the previous list: it is how Maven
-            // notices the last input was removed. Maven owns class cleanup.
-            if (Boolean.parseBoolean(change.getAttribute("sources"))) Files.deleteIfExists(inputs);
+            // A module may have sources but this particular pass may have
+            // lost its last input. Maven needs that list to remove its classes.
+            if (Files.isRegularFile(inputs) && (change == null || Boolean.parseBoolean(change.getAttribute("sources")))) {
+                boolean live;
+                try (java.util.stream.Stream<String> lines = Files.lines(inputs, java.nio.charset.Charset.defaultCharset())) {
+                    live = lines.anyMatch(path -> new File(path).isFile());
+                }
+                if (live) Files.delete(inputs);
+            }
             if (incremental == null) {
                 incremental = new Xpp3Dom("useIncrementalCompilation");
                 config.addChild(incremental);

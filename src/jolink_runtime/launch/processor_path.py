@@ -6,7 +6,13 @@ from .compiler_profile import classify_compiler_arguments
 from .maven import MavenBuildSystemAdapter
 
 
-def processor_path(processing: dict, *, local_outputs=()) -> tuple[Path, ...]:
+def processor_path(processing: dict, *, local_outputs=(), compiler_major=None) -> tuple[Path, ...]:
+    # Since javac 23 a service entry by itself no longer enables processing.
+    # Use the selected compiler JDK, not --release or the Worker JVM.
+    if ((compiler_major or 0) >= 23 and processing.get("processingMode") == "DEFAULT"
+            and processing.get("discoveryMode") == "IMPLICIT_COMPILE_CLASSPATH"
+            and not processing.get("explicitProcessorNames")):
+        return ()
     # Only outstanding reactor outputs may be absent. Prepared processor JARs
     # are already materialized and behave like other resolved dependencies.
     local = {Path(value).resolve(strict=False) for value in local_outputs}

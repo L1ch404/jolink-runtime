@@ -759,6 +759,7 @@ class JdtBuildWorldPlan:
     configuration_stamps: dict[str, str] | None = None
     preparation_baseline: dict[str, Any] | None = None
     compilation_configuration: dict[str, Any] = field(default_factory=dict)
+    backend_selection: dict[str, str] | None = None
     generated_source_directory: Path | None = None
     processor_source_roots: tuple[Path, ...] | None = None
     module_name: str | None = None

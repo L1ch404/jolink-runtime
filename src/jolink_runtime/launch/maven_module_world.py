@@ -163,8 +163,8 @@ def load_module_worlds(
             if path in local_outputs or maven._jdt_dependency_facts(Path(path))[0]:
                 classpath.append(path)
         processing = snapshot["annotationProcessing"]
-        factories, lombok = jdt_processor_paths(processing, processor_path(processing, local_outputs=local_outputs),
-                                                local_outputs=local_outputs)
+        paths = processor_path(processing, local_outputs=local_outputs, compiler_major=main_jdk.major_version)
+        factories, lombok = jdt_processor_paths(processing, paths, local_outputs=local_outputs)
         lombok_reason = native_lombok_reason(lombok)
         replacements = tuple(Path(p) for p in snapshot.get("preparedSourceFiles", {}))
         def source_root(path):
@@ -280,9 +280,8 @@ def load_module_worlds(
             if unrepresented_patches(test_profile, allowed_patches, directory):
                 raise MavenProbeError("MAVEN_COMPILER_ARGUMENT_UNSUPPORTED", "External test --patch-module inputs are not mapped to the JDT project.")
             processing = snapshot["testAnnotationProcessing"]
-            factories, lombok = jdt_processor_paths(
-                processing, processor_path(processing, local_outputs=local_outputs), local_outputs=local_outputs
-            )
+            paths = processor_path(processing, local_outputs=local_outputs, compiler_major=test_jdk.major_version)
+            factories, lombok = jdt_processor_paths(processing, paths, local_outputs=local_outputs)
             if any(str(path) in local_outputs for path in factories):
                 modules[-1]["native_test_compile"] = True
             if reason := native_lombok_reason(lombok):

@@ -211,6 +211,8 @@ def classify_compiler_arguments(
     modules = []
     preview = False
     skipped = _skipped_check_arguments(arguments)
+    has_plugin = any(i not in skipped and str(item).strip().startswith("-Xplugin:")
+                     for i, item in enumerate(arguments))
     index = 0
     while index < len(arguments):
         raw = arguments[index]
@@ -251,6 +253,18 @@ def classify_compiler_arguments(
             decisions.append(
                 CompilerArgumentDecision(argument, "SKIPPED_FOR_JDT", "javac_check")
             )
+            index += 1
+            continue
+        # These options change javac's scheduling / use of ct.sym. A normal
+        # JavaBuilder compile can try its configured platform directly; keep
+        # the original arguments for a cold native retry. Do not generalize
+        # this to arbitrary -XD options or extensions that depend on ordering.
+        if not has_plugin and argument in {
+            "-XDcompilePolicy=simple", "-XDcompilePolicy=byfile", "-XDcompilePolicy=bytodo",
+            "-XDignore.symbol.file",
+        }:
+            category = "platform_symbols" if argument == "-XDignore.symbol.file" else "compile_order"
+            decisions.append(CompilerArgumentDecision(argument, "JDT_FIRST", category))
             index += 1
             continue
         if argument.startswith("-A") and len(argument) > 2:

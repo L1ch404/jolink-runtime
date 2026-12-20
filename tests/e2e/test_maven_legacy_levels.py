@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 from urllib.request import urlopen
 
 import anyio
@@ -58,10 +59,18 @@ public class AppTest { @Test public void works() throws Exception {
  assertEquals("A",App.value()); assertEquals(MAJOR,App.major(App.class)); assertEquals(TEST_VERSION,App.major(AppTest.class)); }
 }""".replace("MAJOR", str(main_level + 44)).replace("TEST_VERSION", str(test_level + 44))
     if platform_symbols:
-        # The real javac8 symbol file hides this type. Merely dropping the
-        # option would change what the compiler accepts.
+        # javac8's ct.sym hides this type. Check the real option, then verify
+        # JDT's target boot libraries expose the same executable class.
         app = app.replace('return "A";', 'if (sun.invoke.util.Wrapper.INT.wrapperType() != Integer.class) throw new AssertionError(); return "A";')
     source.write_text(app, encoding="utf-8")
+    if platform_symbols:
+        output = tmp_path / "javac"
+        output.mkdir()
+        javac = str(Path(jdk) / "bin" / ("javac.exe" if os.name == "nt" else "javac"))
+        args = ["-d", str(output), str(source)]
+        plain = subprocess.run([javac, *args], capture_output=True, timeout=30)
+        assert plain.returncode and b"sun.invoke.util" in plain.stderr
+        subprocess.run([javac, "-XDignore.symbol.file", *args], check=True, timeout=30)
     test.write_text(check, encoding="utf-8")
     common = dict(project_path=str(project), build_java_home=jdk, java_home=jdk, timeout=30)
     if os.getenv("JOLINK_TEST_MAVEN_SETTINGS"):
@@ -81,14 +90,15 @@ public class AppTest { @Test public void works() throws Exception {
                 async def run():
                     return await call_workflow(session, "java_fast_test", dict(common, tests=["example.AppTest"]))
                 cold = await run()
-                assert cold.get("passed") and cold["compile_backend"] == "maven_native", cold
+                assert cold.get("passed"), cold
+                assert cold.get("compile_backend") == (None if platform_symbols else "maven_native"), cold
                 assert (await run()).get("compiled_source_count") == 0
                 try:
                     started = await call_workflow(session, "java_application", dict(
                         common, action="launch", main_class="example.App", app_args=[str(port)],
                         jdwp_port=reserve_local_port(), ready_port=port))
                     assert started.get("startup_state") == "ready", started
-                    expected_backend = "maven_native" if main_level == 6 or platform_symbols else "jdt_incremental"
+                    expected_backend = "maven_native" if main_level == 6 else "jdt_incremental"
                     assert started["fast_update"]["strategy"] == expected_backend
                     assert http() == f"A:{44 + main_level}"
                     source.write_text(app.replace('return "A"', 'return "B"'), encoding="utf-8")
@@ -104,7 +114,8 @@ public class AppTest { @Test public void works() throws Exception {
                     invalid = "missingType broken;" if platform_symbols else "Runnable r = () -> {};"
                     test.write_text(green.replace("@Test public", invalid + " @Test public"), encoding="utf-8")
                     error = await run()
-                    assert error.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", error
+                    expected_error = "JDT_TEST_COMPILE_FAILED" if platform_symbols else "MAVEN_NATIVE_COMPILE_FAILED"
+                    assert error.get("error_code") == expected_error, error
                     assert http() == f"B:{44 + main_level}"
                     test.write_text(green, encoding="utf-8")
                     assert (await run()).get("passed")

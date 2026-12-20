@@ -1035,9 +1035,10 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
     }
 
     private static String processingMode(String proc) {
-        if (proc == null || proc.isEmpty() || "full".equalsIgnoreCase(proc)) {
+        if (proc == null || proc.isEmpty()) {
             return "DEFAULT";
         }
+        if ("full".equalsIgnoreCase(proc)) return "FULL";
         if ("none".equalsIgnoreCase(proc)) {
             return "NONE";
         }

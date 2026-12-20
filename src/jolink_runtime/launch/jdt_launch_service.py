@@ -21,7 +21,7 @@ from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
 from .jpms_runtime import compiler_vm_arguments, module_runtime, module_vm_arguments
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
-from .gradle_backend import verify_gradle_backend
+from .compiler_backend import verify_backend
 
 
 logger = logging.getLogger(__name__)
@@ -145,16 +145,16 @@ class JdtLaunchService:
         return refreshed, jvm_plan != prepared.jvm_plan
 
     def prepare(self, runtime, context, request, prepared):
-        model = getattr(prepared, "gradle_model", None)
+        model = getattr(prepared, "backend_model", None)
         if model is None:
             return self._prepare(runtime, context, request, prepared)
 
         def start(facts):
-            current = (replace(prepared, gradle_model=None) if facts is model
-                       else runtime._project_pipeline.native_gradle_launch(prepared, facts))
+            current = (replace(prepared, backend_model=None) if facts is model
+                       else runtime._project_pipeline.native_launch(prepared, facts))
             return self._prepare(runtime, context, request, current)
 
-        return verify_gradle_backend(model, start, context.check_cancelled)
+        return verify_backend(model, start, context.check_cancelled)
 
     def _prepare(self, runtime, context, request, prepared):
         plan = prepared.jdt_build_world_plan

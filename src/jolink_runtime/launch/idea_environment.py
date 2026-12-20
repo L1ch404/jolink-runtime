@@ -56,6 +56,8 @@ class IdeaBuildPreferences:
     def cache_values(self) -> dict[str, object]:
         values = self.redacted_summary()
         values.pop("warnings", None)
+        # An annotation processor that failed to load in one Worker may run in another.
+        values["worker_java_home"] = os.environ.get("JOLINK_WORKER_JAVA_HOME") or None
         values["jdk_homes_by_name"] = {
             name: [str(path) for path in paths]
             for name, paths in self.jdk_homes_by_name.items()
@@ -77,6 +79,7 @@ def build_preferences_key(values: Mapping[str, Any] | None, build_system: str) -
     if not reference or reference in {"#USE_PROJECT_JDK", "Project JDK"}:
         reference = values.get("project_jdk_name")
     key["build_jdk_reference"] = reference
+    key["worker_java_home"] = values.get("worker_java_home")
     key["build_jdk_homes"] = values.get("jdk_homes_by_name", {}).get(reference, [])
     return key
 

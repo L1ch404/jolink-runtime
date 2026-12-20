@@ -1,8 +1,56 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-16。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
+更新：2026-12-20。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
 
 长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
+## 12 月 20 日：冷编译选择、上游制品与 javac 参数
+
+共用[后端决策](../src/jolink_runtime/launch/compiler_backend.py)，按项目、编译设置和作用域记忆。
+每步先实现、再做盲测，固定提交和测试入口见[三轮实测](java-build-compatibility-strategy.zh-CN.md#三轮盲测)。
+
+- **U2 / U5：产品可用，ECJ 差异仍在。** Guava 31.1 的 `StringsTest` 与 `ImmutableListTest`
+  原生与 MCP 均 4,274 项通过，独立 ECJ 仍有 4 个预期失败的最小例。隔离副本的
+  `guava-testlib` 临时 HTTP 入口调用 `Strings` 和 `FakeTicker`，应用单独用 JDT；
+  Fast Test 后旧进程仍返回原值，重启编 1 个文件并返回新值，重开 MCP 后选测编 0。
+  Checkstyle `b54819d1` 原有 5 条诊断后回退到 Maven，`DefaultConfigurationTest` 与
+  `CheckerTest` 58/58，无改动编 0。应用独立选择 JDT，临时 HTTP 入口经重启由 1.2.3 变为 2.3.4。
+  不代表另一个提交的 P2-2 已解决。
+- **c033 light-4j** `1f9a11ca`：JDK 25 默认构建，Maven 提供多次编译的 `config` 和前置制品，
+  JDT 编译下游，`MaskTest` 原生与 MCP 均 8/8。冷编、无改动、编辑、重开分别编 31、0、1、0，
+  临时 HTTP 入口重启后读到新值。显式开启 `schema-generation` 后，Worker 21 无法加载
+  Java 25 的处理器，Maven 回退选测 8/8；同缓存改用 Worker 25 后重新选择 JDT，8/8。
+  这里核验了编译、选测和应用行为，未比较生成的 schema 内容。
+- **c044 AntiVPN** `bcd30595`：保留 `-XDignore.symbol.file`，Gradle 9.5、JDK 21，
+  离线并沿用 Maven Central 优先的仓库配置。原生与 MCP 均 1/1，JDT 对应编译数 90、0、1、0，
+  临时 HTTP 入口重启后读到新值。没有对未知插件或所有 `-XD` 放宽限制。
+
+### 新发现：Maven Surefire 的 TestNG 监听器被当作 JUnit 4（待处理）
+
+[Failsafe ed3f927](https://github.com/failsafe-lib/failsafe/tree/ed3f92739669769274cf5c9567fd422929c20ad2)
+的 `core / RateLimiterBuilderTest` 原生 2/2。JDT 在 `Fallback.java` 出现 3 条泛型推断错误，
+冷编回退 Maven 编译成功。父 POM 的 `properties.listener` 指向 TestNG 6.9.10 的
+`IInvokedMethodListener` 实现 `TestCaseLogger`，[配置转换](../src/jolink_runtime/launch/test_execution.py)
+统一写成 `junit4_listeners`，[Runner](../java/test-runner/src/net/jolink/runtime/test/TestRunner.java)
+在启动测试前拒绝，返回 `TEST_RUNNER_FAILED`，重开仍失败。应用使用 Maven 后端，重启后 HTTP 1 → 2。
+后续按实际测试框架传递并验证回调，不能移除监听器来宣称选测通过。
+
+## 12 月 20 日：RefactorFirst · 单独的 javac 调度参数触发原生编译（0.1.0a12 基线）
+
+- [RefactorFirst 44aa0778](https://github.com/refactorfirst/RefactorFirst/tree/44aa0778ce53eebc27a75eb8e7d98c0dd6404523)，
+  joLink `0.1.0a12`、macOS ARM64、JDK 17、Maven 3.9.11。父 POM 保留
+  `-XDcompilePolicy=simple`，但已注释 `-Xplugin:ErrorProne`。
+  [参数分类器](../src/jolink_runtime/launch/compiler_profile.py)只在跳过已识别的 Error Prone
+  检查时一并处理该参数。这里在编译前触发 `UNMAPPED_COMPILER_ARGUMENT`，不是 ECJ 编译失败。
+- 真实 MCP 冷启动对照：两个独立副本分别跑 `report` 的 InteractiveTemplateTest、
+  ReportGuideTest、SimpleHtmlReportTemplateTest、ViewModelFactoryTest。原样用
+  `maven_native`，仅撤掉这一行的副本 JDT FULL 编译 169 个源文件，均 70/70 通过，
+  无改动复跑均编译 0 个文件。撤参仅用于定位，未改原项目；不能据此放行全部 `-XD`。
+- 原配置另测 9 个模块、125 个类：818 项中 786 通过、26 跳过、6 失败。临时目录使用
+  非符号链接且不在 Git 工作树中的路径。6 项均为 ReportWriterTest，原生 Maven 同名失败。
+  CLI 未列入默认 reactor，先在隔离仓库安装上游快照后，joLink 启动原入口生成了 HTML，
+  退出码 0。撤参对照只覆盖上述选测，未验收 JDT 启动、编辑与 restart。
+  本条独立保留发布版观察，不据后续通用参数分类的改动推断该项目已通过新版本回归。
 
 ## 12 月 16 日：APT 读取 CLASS_OUTPUT 资源
 
@@ -39,10 +87,10 @@
 | 已修：原生构建清除测试 JVM 的临时依赖 | [realworld-spring-boot-native](https://github.com/softwaremill/realworld-spring-boot-native/tree/bf9a2d961abde66f24602926ec90f98ea10b754b) 的 `clean` 清除了解出的测试 agent。保留构建目录内 JVM 参数引用的文件后，原生和 MCP 的 `TagTest` 均为 3/3；应用重启后 HTTP 更新，重复测试和无改动重启均编 0。 | 保留原生编译动作及 Hibernate 增强，不把它计作 JDT 命中。 |
 | 部分：JSqlParser 的生成源码与泛型诊断 | [bfcfd546](https://github.com/JSQLParser/JSqlParser/tree/bfcfd5469942f43d7488af50eb5e5ec9d0a02f52) 的 JavaCompile 主、测任务共享 16 个生成 Java 文件和一个中间文件。修复后应用使用 JDT，改 .jjt 后实际增量编译 1 个文件，HTTP 读到新生成值。 | 测试工程中 `MySqlAlterAddGroupAstTest.java:88` 的 AssertJ 泛型调用报 JDT 诊断。Fast Test 回退 Gradle，`CCJSqlParserUtilTest` 53 通过，2 跳过，与原生一致。 |
 | 已修：Gradle 维护任务与应用启动路径混用 | [Junrar 51ea7dc](https://github.com/junrar/junrar/tree/51ea7dc09262bd56cd191159acddea31bee65c5b) 的唯一 JavaExec 指向维护主类。按入口匹配后，离线 Fast Test 的 `ArchiveTest` 26/26，应用 classpath 只有 main 与 SLF4J，不再混入 regressionTest 和 JUnit。 | 隔离副本用 Gradle 9.7.1 bin，临时 HTTP 调用方验证增量 restart 更新分卷名，无修改再重启编译 0。见[入口选择](gradle-modules.zh-CN.md#java-sourceset-与额外输出)。 |
-| 上游多次编译与自举处理器 · c033 light-4j | `mask` 两边 8/8，编辑标记也通过，但整个模块链由 Maven 编译。`config` 先以 `-proc:none` 单编处理器，再执行 `compile-project`；实测 `compilerNativeSourcePasses=true`，下游处理器路径包含该模块输出。 | 复用已有上游制品缓存，先让 Maven 完成有顺序要求的模块并发布处理器制品，下游再判断 JDT 可用性；验证处理器改动、删除、重开和无改动复用。 |
-| javac 专属参数触发不必要回退 · c044 AntiVPN | 原项目 Gradle 9.5.0 通过 1/1，MCP 记录 `UNMAPPED_COMPILER_ARGUMENT`。主模块、上游和 testFixtures 都带 `-XDignore.symbol.file`。最小例只加这一个参数就改走原生；原项目固定仓库优先级、用临时 init 脚本只撤此参数，JDT 编译 90 个文件、1/1 通过。 | 区分平台符号可见性需求和历史兼容参数。优先复用已有的首次编译验证和后端缓存，并覆盖真依赖非公开 API 的反例；不把整类 `-XD` 当警告忽略。 |
+| 已切分：上游多次编译与自举处理器 · c033 light-4j | 原先 `config` 两次执行 compiler 令整个模块链选 Maven。现在按执行计划缓存上游 JAR，默认 `mask` 使用 JDT 8/8。 | 见 12 月 20 日记录。显式处理器还须能在当前 Worker 上加载。 |
+| 已修：javac 专属参数触发不必要回退 · c044 AntiVPN | 原先主模块、上游和 testFixtures 都带 `-XDignore.symbol.file`，触发 `UNMAPPED_COMPILER_ARGUMENT`；现在原参数下 JDT 1/1 通过。 | 已补 JDK 8 实际依赖非公开 API 的对照。未知插件与其他 `-XD` 仍按实际能力选择后端。 |
 
-AntiVPN 的原样和撤参对照均通过原生选测、MCP 冷跑、复用与一次编辑后的字节码检查。
+12 月 15 日的 AntiVPN 原样和撤参对照均通过原生选测、MCP 冷跑、复用与一次编辑后的字节码检查。
 撤参后首编 90、复跑 0、编辑 1 个文件，实际为 INCREMENTAL。单次编辑端到端分别为 7.32 秒和
 1.65 秒；两轮联网条件不同且各一次，只作方向性参考。撤参是临时试验，清单保留原配置。
 
@@ -239,8 +287,8 @@ AntiVPN 的原样和撤参对照均通过原生选测、MCP 冷跑、复用与�
 
 | 编号或领域 | 问题及验收方向 |
 |---|---|
-| U2 · Guava 31.1 | 暂缓。javac 原选测 4,274 项通过，独立 ECJ 3.46 复现同样的 14 条诊断：递归/交叉上界、捕获通配符强转、方法推断、重载与条件表达式。保留[最小样例](../tests/fixtures/compiler_compatibility/)与[严格对照](../tests/e2e/test_guava_compiler_compatibility.py)，不能把预期失败算通过。 |
-| U5 · Checkstyle | 暂缓。泛型方法类型参数之后的注解归属在新版 ECJ 与原生 Eclipse Java Builder 上都出现 5 条错误。不同于已修的生成步骤和包目录映射。见 [JDT 升级记录](jdt-346-upgrade.zh-CN.md)。 |
+| U2 · Guava 31.1 | 产品已通过 Maven 回退选测，ECJ 差异暂缓。javac 原选测 4,274 项通过，独立 ECJ 3.46 复现同样的 14 条诊断：递归/交叉上界、捕获通配符强转、方法推断、重载与条件表达式。保留[最小样例](../tests/fixtures/compiler_compatibility/)与[严格对照](../tests/e2e/test_guava_compiler_compatibility.py)，不能把预期失败算通过。 |
+| U5 · Checkstyle | `b54819d1` 已通过 Maven 回退选测，ECJ 差异暂缓。泛型方法类型参数之后的注解归属在新版 ECJ 与原生 Eclipse Java Builder 上都出现 5 条错误。不同于已修的生成步骤和包目录映射。见 [JDT 升级记录](jdt-346-upgrade.zh-CN.md)。 |
 | U8 · Lombok | 除上表外，1.18.20 的部分 `@Builder(toBuilder=true)`、Keyist 使用的 1.18.12 也有历史不兼容证据。不代表所有注解都失败；继续报告实际版本和异常。 |
 | U6 · 准备成本 | MyBatis 的 whitespace 已解决。真实生成器输入变化仍会重新准备，没有逐 goal 的独立调度。 |
 | 资源覆盖 | 仍为 XFAIL，见[复现条件与验收](#jolink-待修与性能优化)。 |

@@ -7,7 +7,8 @@ import logging
 from pathlib import Path
 
 from .compiler_profile import classify_compiler_arguments
-from .gradle_backend import JDT_FAILED, source_sets
+from .compiler_backend import JDT_FAILED
+from .gradle_backend import source_sets
 from .jdt_compile_session import JdtCompileError, select_target_system_home
 from .module_configuration import module_configuration, unrepresented_patches
 
@@ -469,8 +470,6 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
                         settings[field] = [upstream.get(path, path) for path in settings[field]]
     if native:
         target["native_compiler_reasons"] = [reason]
-    if model.get("gradleSelection") and reason in (None, JDT_FAILED):
-        target["gradle_selection"] = {"key": model["gradleSelection"], "backend": "gradle_native" if native else "jdt"}
     if "runtimeLaunch" in model:
         target["runtime_module_path"] = classpath(model["runtimeLaunch"]["modulePath"], runtime=True)
     if candidates and not native:

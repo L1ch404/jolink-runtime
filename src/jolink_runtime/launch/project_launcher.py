@@ -79,7 +79,9 @@ from .toolchain import (
 )
 from .test_build_world import build_input_manifest
 from .build_environment import apply_build_preferences, maven_local_repository
-from .maven_native_session import attach_maven_native
+from .maven_native_session import maven_backend, maven_modules
+from .maven_upstreams import prepare_upstreams as prepare_maven_upstreams, consumer_snapshot
+from .compiler_backend import backend_selection
 from .maven_reactor_plugins import run_reactor_probe
 from .lombok_capabilities import native_compiler_warnings
 
@@ -128,7 +130,7 @@ class PreparedProjectLaunch:
     probe_cache_reused: bool = False
     launch_intent: LaunchIntent | None = None
     build_preferences_identity: dict[str, Any] | None = None
-    gradle_model: dict | None = field(default=None, repr=False, compare=False)
+    backend_model: dict | None = field(default=None, repr=False, compare=False)
 
 
 class ProjectLaunchPipeline:
@@ -159,10 +161,7 @@ class ProjectLaunchPipeline:
     def forward_restart(self, request, prepared):
         # A model refresh can require a new compiler. Pass that Probe to the
         # replacement attempt once; it is not yet a verified disk cache entry.
-        if prepared.build_system == "gradle":
-            self._restart_preparation = (request, prepared)
-        else:
-            self.save_cache(prepared, request)
+        self._restart_preparation = (request, prepared)
 
     def create_attempt_directory(self, attempt_id: str) -> Path:
         directory = Path(
@@ -411,10 +410,11 @@ class ProjectLaunchPipeline:
         settings_input = settings if settings is not None else Path.home() / ".m2/settings.xml"
         if settings is None and settings_input.is_file():
             settings = settings_input
+        previous_inputs, choice = self._launch_cache.probe_inputs(request.project_path, intent.launch_name, "maven")
         configuration = ProbeConfiguration.capture(request.project_path, "maven", (
             workspace.root_pom, *(m.pom_file for m in workspace.modules), settings_input,
             *((maven.home / "conf/settings.xml",) if maven.home is not None else ()),
-            *self._launch_cache.configuration_inputs(request.project_path, intent.launch_name),
+            *previous_inputs,
         ))
         local_repository = maven_local_repository(preferences, maven, settings)
         offline = "-o" in shlex.split(os.environ.get("MAVEN_ARGS", "")) or "--offline" in shlex.split(os.environ.get("MAVEN_ARGS", ""))
@@ -449,10 +449,14 @@ class ProjectLaunchPipeline:
             if module is None:
                 context.set_build_plan(replace(build_plan, target_module=os.path.relpath(selected, workspace.build_root)))
             modules = load_module_worlds(prepared.output_directory, selected, build_jdk, tests=False)
-            attach_maven_native(modules, target=selected, build_root=workspace.build_root, maven_argv=maven.argv_prefix,
-                settings=settings, local_repository=local_repository, offline=offline, profiles=preferences.active_profiles, tests=False)
-            target = next(m for m in modules if Path(m["module_root"]) == selected)
             snapshot = probe.load_snapshot(prepared, module_root=selected)
+            model = maven_backend(modules, snapshot, build_jdk.home, prepared.version, choice,
+                target=selected, build_root=workspace.build_root, maven_argv=maven.argv_prefix,
+                settings=settings, local_repository=local_repository, offline=offline, profiles=preferences.active_profiles, tests=False)
+            model = prepare_maven_upstreams(model, build_jdk.home, snapshot, prepared.version, context.run_operation)
+            snapshot = consumer_snapshot(model, snapshot)
+            modules = maven_modules(model)
+            target = next(m for m in modules if Path(m["module_root"]) == selected)
         except MavenResolutionError as error:
             raise self._maven_failure(error) from error
         except MavenProbeError as error:
@@ -500,6 +504,7 @@ class ProjectLaunchPipeline:
             worker_max_heap_mb=max(m["worker_max_heap_mb"] for m in modules),
             skipped_compiler_checks=skipped_compiler_checks(modules),
             skipped_build_steps=skipped_preparation_steps(modules),
+            backend_selection=backend_selection(model, target),
             modules=modules if len(modules) > 1 or any(target.get(key) for key in
                 ("source_patterns", "processor_output_roots", "native_compile", "maven_post", "enable_preview", "add_modules")) else ())
         plan = configuration.bind(plan, native=(snapshot,))
@@ -520,7 +525,8 @@ class ProjectLaunchPipeline:
             build_world_inputs=plan.configuration_inputs, jvm_plan=jvm, command=materialized,
             warnings=(*compiler_check_warnings(plan.skipped_compiler_checks), *preparation_warnings(plan.skipped_build_steps),
                       *native_compiler_warnings(modules)),
-            attempt_directory=directory, jdt_build_world_plan=plan, launch_intent=intent)
+            attempt_directory=directory, jdt_build_world_plan=plan, launch_intent=intent,
+            backend_model=None if "native_compile" in target else model)
 
     @staticmethod
     def _stabilize(prepared: PreparedProjectLaunch) -> PreparedProjectLaunch:
@@ -677,7 +683,7 @@ class ProjectLaunchPipeline:
             )
         gradle_args = gradle_arguments(project)
         offline = gradle_args.offline
-        previous_inputs, choice = self._launch_cache.gradle_probe_inputs(request.project_path, imported.intent.launch_name)
+        previous_inputs, choice = self._launch_cache.probe_inputs(request.project_path, imported.intent.launch_name, "gradle")
         configuration = ProbeConfiguration.capture(request.project_path, "gradle", (
             *gradle_configuration_inputs(request.project_path), *previous_inputs,
         ))
@@ -812,13 +818,24 @@ class ProjectLaunchPipeline:
             source_manifest_before_ms=source_before_ms,
             source_manifest_after_ms=source_after_ms,
             launch_intent=imported.intent,
-            gradle_model=None if native else model,
+            backend_model=None if native else model,
         )
 
     @staticmethod
-    def native_gradle_launch(prepared, facts):
-        """Translate the same export with Gradle's output roots and runtime classpath."""
+    def native_launch(prepared, facts):
+        """Reuse the same export; only Gradle needs a different runtime classpath."""
         plan = prepared.jdt_build_world_plan
+        if prepared.build_system == "maven":
+            modules = maven_modules(facts)
+            target = next(m for m in modules if Path(m["module_root"]) == plan.module_root)
+            native = replace(plan, modules=modules, skipped_compiler_checks=(),
+                             backend_selection=backend_selection(facts, target))
+            original = {Path(v): Path(k) for k, v in facts.get("upstreamPaths", {}).items()}
+            jvm = replace(prepared.jvm_plan, classpath=tuple(original.get(p, p) for p in prepared.jvm_plan.classpath))
+            old = compiler_check_warnings(plan.skipped_compiler_checks)
+            return ProjectLaunchPipeline._stabilize(replace(
+                prepared, backend_model=None, jdt_build_world_plan=native, jvm_plan=jvm,
+                warnings=tuple(w for w in prepared.warnings if w not in old) + native_compiler_warnings(modules)))
         world = create_gradle_runtime_build_world(model=facts, project_root=plan.project_root,
             configuration_inputs=plan.configuration_inputs,
             configuration_environment_names=plan.configuration_environment_names)
@@ -826,7 +843,7 @@ class ProjectLaunchPipeline:
         jvm = replace(prepared.jvm_plan, classpath=world.runtime_classpath, module_path=world.runtime_module_path)
         old = compiler_check_warnings(plan.skipped_compiler_checks)
         return ProjectLaunchPipeline._stabilize(replace(
-            prepared, gradle_model=None, jdt_build_world_plan=native, jvm_plan=jvm,
+            prepared, backend_model=None, jdt_build_world_plan=native, jvm_plan=jvm,
             generation_input_roots=world.generation_input_roots, module_output=world.module_output,
             resource_source_roots=world.resource_source_roots,
             warnings=tuple(w for w in prepared.warnings if w not in old) + native_compiler_warnings(native.modules)))

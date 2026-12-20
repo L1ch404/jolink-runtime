@@ -20,12 +20,12 @@ from .toolchain import JavaToolchainCandidate
 from .gradle_probe import environment_input_stamps as _environment_inputs
 from .configuration_inputs import build_configuration_stamps
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
-from .probe_configuration import recorded_configuration_inputs, recorded_probe_inputs
+from .probe_configuration import recorded_probe_inputs
 from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v36" if build_system == "maven" else "jolink.project-launch-cache.v32"
+    return "jolink.project-launch-cache.v37" if build_system == "maven" else "jolink.project-launch-cache.v33"
 
 
 def _path(value: Any) -> Path:
@@ -134,11 +134,8 @@ class ProjectLaunchCache:
         ).hexdigest()[:24]
         return self.root / key / "build-world.json"
 
-    def configuration_inputs(self, project_root: Path, launch_name: str) -> tuple[Path, ...]:
-        return recorded_configuration_inputs(self._file(project_root, launch_name), "configuration_stamps")
-
-    def gradle_probe_inputs(self, project_root, launch_name):
-        return recorded_probe_inputs(self._file(project_root, launch_name), "configuration_stamps", _schema("gradle"))
+    def probe_inputs(self, project_root, launch_name, system):
+        return recorded_probe_inputs(self._file(project_root, launch_name), "configuration_stamps", _schema(system))
 
     def load(
         self,
@@ -224,6 +221,7 @@ class ProjectLaunchCache:
                 target_level=int(plan_raw["target_level"]),
                 fingerprint=str(plan_raw["fingerprint"]),
                 compilation_configuration=dict(plan_raw["compilation_configuration"]),
+                backend_selection=plan_raw.get("backend_selection"),
                 configuration_inputs=inputs,
                 configuration_environment_names=tuple(
                     str(value)
@@ -361,6 +359,7 @@ class ProjectLaunchCache:
                 "target_level": jdt_plan.target_level,
                 "fingerprint": jdt_plan.fingerprint,
                 "compilation_configuration": jdt_plan.compilation_configuration,
+                "backend_selection": jdt_plan.backend_selection,
                 "configuration_inputs": [
                     str(path) for path in jdt_plan.configuration_inputs
                 ],

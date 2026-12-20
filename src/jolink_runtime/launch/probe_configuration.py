@@ -123,15 +123,9 @@ def recorded_probe_inputs(cache_path, key, schema):
         raw = json.loads(Path(cache_path).read_text(encoding="utf-8"))
         values = raw.get(key) if isinstance(raw, dict) else None
         paths = tuple(Path(name) for name in values if Path(name).is_absolute()) if isinstance(values, dict) else ()
-        if schema and raw.get("schema") == schema:
+        if raw.get("schema") == schema:
             plan = raw.get("world") or raw.get("jdt_plan") or {}
-            for module in plan.get("modules", ()):
-                if choice := module.get("gradle_selection"):
-                    return paths, choice
+            return paths, plan.get("backend_selection")
         return paths, None
     except (OSError, ValueError, TypeError, AttributeError):
         return (), None
-
-
-def recorded_configuration_inputs(cache_path, key):
-    return recorded_probe_inputs(cache_path, key, None)[0]

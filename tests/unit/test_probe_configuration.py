@@ -12,7 +12,7 @@ from jolink_runtime.launch import probe_configuration as module
 from jolink_runtime.launch.probe_configuration import (
     ProbeConfiguration,
     ProbeConfigurationChanged,
-    recorded_configuration_inputs,
+    recorded_probe_inputs,
 )
 
 
@@ -329,9 +329,10 @@ def test_recorded_paths_ignore_stale_model_and_values(tmp_path, key):
     cache = tmp_path / "cache.json"
     cache.write_text(json.dumps({key: {str(config): {"invalid": "old value"}, "": "not a path"},
                                 "world": "not a model", "schema": "obsolete"}))
-    assert recorded_configuration_inputs(cache, key) == (config,)
+    paths, backend = recorded_probe_inputs(cache, key, "current")
+    assert paths == (config,) and backend is None
     config.write_text("version='new'")
-    captured = ProbeConfiguration.capture(tmp_path, "gradle", recorded_configuration_inputs(cache, key))
+    captured = ProbeConfiguration.capture(tmp_path, "gradle", paths)
     assert captured.finish((config,))[str(config)] == hashlib.sha256(config.read_bytes()).hexdigest()
 
 
@@ -340,4 +341,4 @@ def test_missing_or_malformed_recorded_inventory_is_empty(tmp_path, raw):
     cache = tmp_path / "cache.json"
     if raw is not None:
         cache.write_text(raw)
-    assert recorded_configuration_inputs(cache, "inputs") == ()
+    assert recorded_probe_inputs(cache, "inputs", "current") == ((), None)

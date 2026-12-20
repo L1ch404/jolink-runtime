@@ -13,7 +13,7 @@ from test_build_configuration_mcp import project_fixture
 
 @pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize("system", ["maven", "gradle"])
-@pytest.mark.parametrize("mode", ["modules", "preview", "legacy-preview", "doclint"])
+@pytest.mark.parametrize("mode", ["modules", "preview", "legacy-preview", "doclint", "javac-preferences"])
 def test_compiler_options_across_tests_launch_and_restart(tmp_path, system, mode):
     require_real_mcp_java_e2e()
     level = 26 if mode == "preview" else 17
@@ -31,6 +31,7 @@ def test_compiler_options_across_tests_launch_and_restart(tmp_path, system, mode
         "preview": ["--enable-preview"],
         "legacy-preview": ["--enable-preview"],
         "doclint": ["-Xdoclint:all", "-Xdoclint:-missing"],
+        "javac-preferences": ["-XDcompilePolicy=byfile", "-XDignore.symbol.file", "-parameters"],
     }[mode]
     if system == "maven":
         options = ("<enablePreview>true</enablePreview>" if mode == "preview" else
@@ -56,6 +57,7 @@ def test_compiler_options_across_tests_launch_and_restart(tmp_path, system, mode
         "preview": "int i = 42; if (!(i instanceof byte b) || b != 42) throw new AssertionError();",
         "legacy-preview": 'Object i = 42; int n = switch(i) { case Integer v -> v; default -> 0; }; if(n != 42) throw new AssertionError();',
         "doclint": "",
+        "javac-preferences": "",
     }[mode]
     original = source.read_text().replace("public class App", "/** App. */ public class App")
     original = original.replace('try(java.io.InputStream s=App.class.getResourceAsStream("/value.txt")){return Character.toString((char)s.read());}',

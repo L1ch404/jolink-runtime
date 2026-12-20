@@ -6,6 +6,28 @@ from jolink_runtime.launch.compiler_profile import (
 )
 
 
+@pytest.mark.parametrize("flag", ["-XDcompilePolicy=simple", "-XDcompilePolicy=byfile",
+                                  "-XDcompilePolicy=bytodo", "-XDignore.symbol.file"])
+def test_javac_preferences_allow_an_initial_jdt_build_without_losing_native_arguments(flag):
+    profile = classify_compiler_arguments([flag, "-parameters"])
+    assert profile.native_reason() is None and profile.method_parameters
+    assert profile.arguments_without_checks == (flag, "-parameters")
+    assert not profile.skipped_checks
+
+
+@pytest.mark.parametrize("flag", ["-XDcompilePolicy=custom", "-XDignore.symbol.file.typo",
+                                  "-XDstringConcat=inline", "-XDunknown", "-Xplugin:Custom"])
+def test_unsupported_compiler_extensions_still_need_the_native_build(flag):
+    assert classify_compiler_arguments([flag]).native_reason() == "UNMAPPED_COMPILER_ARGUMENT"
+
+
+def test_only_known_diagnostic_plugins_leave_jdt_preferences_available():
+    profile = classify_compiler_arguments(["-XDignore.symbol.file", "-Xplugin:ErrorProne"])
+    assert profile.skipped_checks == ("Error Prone",)
+    assert profile.native_reason() is None
+    assert classify_compiler_arguments(["-XDignore.symbol.file", "-Xplugin:Weave"]).native_reason()
+
+
 def test_compiler_process_memory_is_mapped_without_hiding_unknowns() -> None:
     profile = classify_compiler_arguments(["-J-Xms512m", "-J-Xmx3g", "-Xplugin:Custom"])
 

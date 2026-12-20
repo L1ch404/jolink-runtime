@@ -444,8 +444,9 @@ def test_pre_guard_cache_requires_probe_but_its_known_inputs_remain_useful(model
     raw["schema"] = old_schema
     path.write_text(json.dumps(raw))
     assert model.load(kind) is None
-    known = (model.launch.configuration_inputs(model.root, model.intent.launch_name) if kind == "launch"
-             else model.fast.configuration_inputs(model.root, "maven"))
+    known, backend = (model.launch.probe_inputs(model.root, model.intent.launch_name, "maven") if kind == "launch"
+                      else model.fast.probe_inputs(model.root, "maven"))
+    assert backend is None
     assert model.pom in known
     assert path.is_file(), "Refresh Probe, not the compile cache or the retained input inventory"
 

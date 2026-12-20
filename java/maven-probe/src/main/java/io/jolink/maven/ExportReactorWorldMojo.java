@@ -53,7 +53,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             output.mkdirs();
             boolean postOnly = "post".equals(System.getProperty("jolink.probe.nativeCompile"));
             boolean nativeBuild = System.getProperty("jolink.probe.nativeCompile") != null;
-            if (nativeBuild) NativeCompilation.usePreparedOutputs(session.getProjects(), output, postOnly);
+            Set<MavenProject> compile = nativeBuild
+                    ? NativeCompilation.usePreparedOutputs(session.getProjects(), output, postOnly) : Collections.emptySet();
             if (testClasses != null && !testClasses.trim().isEmpty()) {
                 selected = SourceModuleSelection.select(session.getProjects(), selected, target,
                         testClasses, true, sourceFiles, output.toPath());
@@ -82,6 +83,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             }
             final WorkspaceReader previous = session.getRepositorySession().getWorkspaceReader();
             Set<MavenProject> packaged = new LinkedHashSet<>();
+            for (MavenProject p : projects.values())
+                if (p.getContextValue(ReactorArtifacts.KEY) != null) packaged.add(p);
             ReactorArtifacts production = new ReactorArtifacts(session, executionPlans, pluginManager, mojoExecutor);
             DefaultRepositorySystemSession repositorySession = new DefaultRepositorySystemSession(session.getRepositorySession());
             repositorySession.setWorkspaceReader(new WorkspaceReader() {
@@ -105,7 +108,8 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 }
             });
             Deque<MavenProject> pending = new ArrayDeque<>();
-            pending.add(selected);
+            if ("upstream".equals(System.getProperty("jolink.probe.nativeCompile"))) pending.addAll(compile);
+            else pending.add(selected);
             Set<String> visited = new HashSet<>();
             Set<String> testsRequired = new HashSet<>();
             Map<MavenProject, Set<MavenProject>> required = new LinkedHashMap<>();
@@ -164,6 +168,11 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 // compiler runs. Packaging can invoke javac during Probe itself.
                 CompilerExecutions compilers = CompilerExecutions.resolve(session, p, executionPlans, pluginManager, configuration);
                 compilersByProject.put(p, compilers);
+                // Distinct compiler passes cannot share one JDT project. Materialize
+                // only an upstream producer and its prerequisites, never the entry.
+                if (!nativeBuild && p != selected && "jar".equals(p.getPackaging())
+                        && (compilers.main.nativeSourcePasses() || (tests && compilers.test.nativeSourcePasses())))
+                    packaged.add(p);
                 // Ordinary classpath fixtures stay as live JDT projects. A
                 // modular fixture needs a binary patch view for its consumers.
                 if (tests && p != selected && ModuleConfiguration.descriptor(p.getCompileSourceRoots()) != null)

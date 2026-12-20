@@ -73,7 +73,7 @@
 ### 如何选择编译后端
 
 - 直接建模的普通 Java 走 JDT。上游要原生加工时，优先寻找最小可复用边界，不让一个任务无条件拖走全工程。今天仍会整链原生的场景保持记录，不能当作已经实现混合编译。
-- **编译器能否接受源码**与**是否必须执行某个构建动作**分开判断。对于仅有编译器兼容性疑问且输入完整的项目，复用[首次编译与后端记忆](../src/jolink_runtime/launch/gradle_backend.py)思路。JDT 成功不再附加一次原生对照。普通编辑报错不换后端掩盖错误。首次编译成功不能证明漏掉的织入、资源和处理器也正确。
+- **编译器能否接受源码**与**是否必须执行某个构建动作**分开判断。对于仅有编译器兼容性疑问且输入完整的项目，复用[首次编译与后端记忆](../src/jolink_runtime/launch/compiler_backend.py)。JDT 成功不再附加一次原生对照。普通编辑报错不换后端掩盖错误。首次编译成功不能证明漏掉的织入、资源和处理器也正确。
 - 后端选择跟随现有构建配置与编译环境失效。区分 test 与应用、不同的目标任务和工具链。只因换会话或普通 Java 编辑，不重复做首次验证。原生路径必须暴露选择原因，区分“必须原生”“可优化回退”和“尚无证据”。
 - 若原生也不能完成，定位最早的真实错误，记录失败任务、后端、必要的日志和环境条件。只有同一提交、模块、工具链与选测下的原生对照，才能判断是否为 joLink 差异。
 
@@ -203,3 +203,61 @@ Java 测试的 JVM 项目，不按是否存在 JavaExec 或插件类型筛选。
 初次下载遇到 TLS、插件解析失败和外层测试脚本超时。补齐原版本依赖、延长临时脚本等待后复测；
 JReleaser 使用同版本发行包提供的 Wrapper JAR。原项目只跑上述选测，另在隔离副本添加
 临时 HTTP 调用方验证库 API；两项目无改动复测、再重启均编 0，已恢复临时源码。
+
+## 2026-12-20：Maven 与 Gradle 的后端决策及上游边界
+
+[后端决策](../src/jolink_runtime/launch/compiler_backend.py)在两种构建工具、Fast Test 和应用间共用。
+只有首次 JDT 编译诊断会触发一次同范围的原生编译；Gradle 配置动作的旧 Lombok 例外沿用。
+JDT 成功不会再跑原生对照。两边都失败时保留源码诊断与原生错误和日志，不记为成功。
+选择存在各自的 Build World 中，不在测试和应用之间互相覆盖。已确认的后端不因普通编辑报错而改变。
+命中原生不意味着执行整个 test 生命周期，Runner 仍独立运行。首次两边都编会增加冷启动耗时；
+仅修源码不重新比选，编译模型改变后才会重选。[同源对照](../tests/e2e/test_compiler_backend.py)
+覆盖上游已经拆分、下游 JDT 又失败时恢复原生依赖图，以及 JDK 25 下显式 `proc=full`
+与默认 classpath 处理器发现的区别。
+
+- 任务：保留 Maven 准备/后处理、Gradle 生成器分阶段执行；不尝试把任意用户动作翻译给 JDT。
+- 模块：Maven 能从执行计划判明的上游多次编译沿用 reactor 制品缓存。其余可分离的
+  原生主编译按 [Maven](../src/jolink_runtime/launch/maven_upstreams.py) 或
+  [Gradle](../src/jolink_runtime/launch/gradle_upstreams.py) 的依赖事实，
+  [取上游闭包并按输入版本复用私有产物](../src/jolink_runtime/launch/native_upstreams.py)。
+  上游有独立测试输出时不以主 class 目录冒充测试制品。下游编辑不重复编上游；跨版本的二进制
+  变动可能让下游 FULL。若目标本身要求原生，或上游反向依赖目标，则保留原生构建图。
+- 参数：允许独立的 `-XDcompilePolicy=simple|byfile|bytodo` 和 `-XDignore.symbol.file`
+  首次使用 JDT 的目标平台。没有把 `-XD` 一律当警告，也不改正式构建参数。
+  [JDK 8 符号控制](../tests/e2e/test_maven_legacy_levels.py)对照真实 javac 的带参和无参结果。
+  [双模块回归](../tests/e2e/test_maven_upstreams.py)另验多次编译、javac 设置和旧 Lombok。
+
+多次编译还有一种容易漏掉的变化：第一次执行产出常量，第二次执行将常量内联。
+只改常量 A → B，原生 Maven Compiler 3.13.0 对第二次执行报告无改动，`javap` 仍见 A，
+干净编译才是 B。只在实际运行同一模块的后续同名 compiler goal 时复用输入刷新逻辑，
+保留已失去最后一个源文件的执行记录，让 Maven 自己清理旧 class。命中上游制品缓存不执行编译。
+测试同时核对 A → B、分别删除两轮的源文件、恢复、无改动重开及下游独立 HotSwap。
+
+### 三轮盲测
+
+每轮先将当时的产品源码复制到独立目录，再按 GitHub Java 主题星数顺序选取回归集外的项目，
+没有依据测试结果换掉失败样本。三轮分别使用 semver、barcode 与 feature-flags、rate-limiter，
+上游多轮编译补测后另从 cron 主题取前两项。
+从同一提交的独立副本做原生对照；Maven 3.9.11 或项目 Gradle Wrapper。表中为原选测通过数，
+不是全库测试或抽样成功率。Togglz 的 POM 禁止上游 0 测试，原生另选了 core 的
+`NamedFeatureTest` 1 项，不计入表内。
+
+| 轮次 | 仓库与固定提交 | 构建 / JDK | 模块与选测 | 原生 / MCP | 后端与 HTTP 实际响应 |
+|---|---|---|---|---|---|
+| 1 | [zafarkhaja/jsemver 75b5abe](https://github.com/zafarkhaja/jsemver/tree/75b5abe97ca55c4569ea84e09330db22a0df2db7) | Maven / 8 | `VersionTest` | 202 / 202 | JDT，1.2.3 → 2.3.4 |
+| 1 | [jgitver/jgitver f02ab85](https://github.com/jgitver/jgitver/tree/f02ab852cb8409fd01eb47e9cdd6b3655fde1fb7) | Maven / 8 | `VersionTest` | 18 / 18 | JDT，1.2.3 → 2.3.4 |
+| 2 | [zxing/zxing bd7c658](https://github.com/zxing/zxing/tree/bd7c658ddf73b7ae8dd8c48d216366c4012e1dfd) | Maven / 17 | `javase / BufferedImageLuminanceSourceTest` | 6 / 6 | core 缓存 JAR + JDT，1 → 2 |
+| 2 | [togglz/togglz 9fe5d44](https://github.com/togglz/togglz/tree/9fe5d441766f207a96ece815e13a97facdf6742c) | Maven / 17 | `testing / TestFeatureManagerTest` | 5 / 5 | 两个模块均 JDT，1.2.3 → 2.3.4 |
+| 3 | [resilience4j/resilience4j 2671d78](https://github.com/resilience4j/resilience4j/tree/2671d78c7b9852f9947199a932b26e050c0c6d65) | Gradle 9.4.1 / 21 | `resilience4j-ratelimiter / RateLimiterRegistryTest` | 24 / 24 | Gradle 生产 core，JDT 编译限流模块，1 → 2 |
+| 3 | [failsafe-lib/failsafe ed3f927](https://github.com/failsafe-lib/failsafe/tree/ed3f92739669769274cf5c9567fd422929c20ad2) | Maven / 17 | `core / RateLimiterBuilderTest` | 2 / 未执行 | JDT 冷编回退 Maven；TestNG 监听器失败。应用 1 → 2 |
+| 3 | [bucket4j/bucket4j 64dd591](https://github.com/bucket4j/bucket4j/tree/64dd5917e5b66ebf9294de77c7aba5b64b7bffd1) | Maven / 17 | `bucket4j-core / ConsumptionProbeTest` | 2 / 2 | JDT，1 → 2 |
+| 补测 | [xuxueli/xxl-job 693d276](https://github.com/xuxueli/xxl-job/tree/693d27640be76d02ed7214ede57ce75f7f9ebb71) | Maven / 17 | `xxl-job-core / XxlJobFileAppenderTest` | 未执行 / 未执行 | JDT 编译 53 个文件；两边均缺 JUnit 类。应用 1.2.3 → 2.3.4 |
+| 补测 | [apache/shardingsphere-elasticjob cb3494c](https://github.com/apache/shardingsphere-elasticjob/tree/cb3494ccb3d2d68ac3aa6d0bf01c879b406c383f) | Maven / 17 | `api / JobConfigurationTest` | 13 / 13 | JDT，1.2.3 → 2.3.4 |
+
+所有原选测均在添加临时入口前运行。应用侧在隔离副本用临时 HTTP 入口调用库 API，
+先观察旧值，改入口后再次选测，确认旧 JVM 仍返回旧值，强制 restart 后验证新值；
+无改动再重启及重开 MCP 后核对输出。临时源码已移除。七个通过的 JDT 选测无改动均编 0，编辑后均编 1。
+XXL-JOB 的 POM 默认 `maven.test.skip=true`；原生显式开启测试后与 MCP 一样缺少
+`org.junit.jupiter.api.io.TempDirDeletionStrategy`，不以 Maven 显示构建成功作为选测通过。
+Failsafe 的 Runner 失败没有因重开而消失，不算通过。Resilience4j 的测试还需
+`testFixtures`，和应用依赖的上游任务集合不同，不能据此声称两边共用了同一份制品。

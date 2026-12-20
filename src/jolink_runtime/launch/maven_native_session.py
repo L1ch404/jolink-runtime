@@ -15,6 +15,8 @@ from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
 from .maven_reactor_plugins import add_local_fallback, repository_arguments
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
+from .compiler_backend import JDT_FAILED, remember_backend
+from .jdt_modules import compilation_modules
 
 
 def _deletion_refresh(modules, previous, current, config_roots=()):
@@ -111,10 +113,28 @@ def _config_stub(dest, original, *, imports=True):
         dest.write_text(contents, encoding="utf-8")
 
 
-def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None):
+def maven_backend(modules, snapshot, build_home, probe_version, previous, **options):
+    """Keep the resolved reactor and native command available only until cold compile."""
+    model = {"modules": modules, "options": options, "exportScope": "test" if options["tests"] else "runtime"}
+    # Compiler inputs only: no request directory, source file list or run-time arguments.
+    inputs = [options, build_home, probe_version, snapshot.get("configurationStamps"),
+              sorted(compilation_modules(modules), key=lambda m: m["module_root"])]
+    return remember_backend(model, "maven", inputs, previous)
+
+
+def maven_modules(model):
+    # Native compilation owns its post-processing. Do not reuse the JDT post plan.
+    retry = model.get("verifiedBackend") == "maven_native"
+    graph = model["modules"] if retry else model.get("consumers", model["modules"])
+    modules = tuple(m.copy() for m in graph)
+    attach_maven_native(modules, **model["options"], retry=retry)
+    return modules
+
+
+def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None, retry=False):
     post = [m for m in modules if m.get("post_test_executions")
             and (tests or "plugin-descriptor" in m.get("post_test_kinds", ()))]
-    native = any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
+    native = retry or any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
     if not native and not post:
         return
     plan = {
@@ -142,7 +162,7 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         # that would have been skipped on the JDT path.
         m["skipped_compiler_checks"] = []
         if tests and "test_compiler" in m:
-            m["test_compiler"]["skipped_compiler_checks"] = []
+            m["test_compiler"] = dict(m["test_compiler"], skipped_compiler_checks=[])
         outputs = [m["output_directory"]]
         archives = [m["produced_artifact"]] if m.get("produced_artifact") else []
         outputs.extend(archives)
@@ -157,6 +177,8 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         }
         if Path(m["module_root"]) == target:
             m["native_compile"]["maven"] = plan
+            if retry:
+                m["native_compiler_reasons"] = [JDT_FAILED]
 
 
 def maven_execution_command(plan, directory, target, probe, manifest, *, post_only=False):
@@ -164,13 +186,14 @@ def maven_execution_command(plan, directory, target, probe, manifest, *, post_on
         entry = ET.SubElement(manifest, "module", root=root, artifact=jar)
         entry.attrib.update(plan.get("prepared_test_outputs", {}).get(root, {}))
     ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
+    mode = "post" if post_only else "upstream" if plan.get("upstream") else "true"
     return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), *probe.settings_arguments,
             *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
             *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
             *repository_arguments(plan["repository"], **(plan.get("plugin_repository") or {})),
             *(("--offline",) if plan["offline"] else ()),
             *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
-            probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=" + ("post" if post_only else "true"),
+            probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=" + mode,
             "-Djolink.probe.scope=" + plan["scope"], "-Djolink.probe.targetDirectory=" + str(target),
             "-Djolink.probe.outputDirectory=" + str(probe.output_directory))
 
@@ -206,6 +229,7 @@ class MavenNativeSession(NativeCompileSession):
             Path(r) for m in modules for roots, compiler in (("source_roots", m), ("test_source_roots", m.get("test_compiler", {})))
             if native_lombok_reason(compiler.get("lombok_entries", ())) for r in m[roots]}
         self._config_roots_changed = set()
+        self.configuration_inputs = set()
         self.aliases = {}
         for m in modules:
             for test in ("", "test_"):
@@ -218,11 +242,13 @@ class MavenNativeSession(NativeCompileSession):
     def _inputs(self):
         inputs = super()._inputs()
         self._config_roots_changed.clear()
+        self.configuration_inputs.clear()
         if self._lombok_config_roots:
             directories = {Path(p).parent for p in inputs if p.endswith(".java")}
             directories.update(Path(p).parent for m in self.modules for p in m.get("prepared_source_files", {}))
             for root in self._lombok_config_roots:
                 config = _config_inputs(d for d in directories if d.is_relative_to(root))
+                self.configuration_inputs.update(config)
                 if any(p not in self.stamps or self.stamps[p] != stamp for p, stamp in config.items()):
                     self._config_roots_changed.add(root)
                 inputs.update(config)

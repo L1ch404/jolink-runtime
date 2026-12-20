@@ -186,7 +186,8 @@ Fast Test 与应用启动使用同一套选择规则，但分别保存测试和�
 普通 JDT 项目原有的 Lombok 版本不兼容诊断不变；原来因额外配置动作使用 Gradle 的项目
 遇到该兼容错误，可以继续使用原生编译，不修改依赖。
 
-回归入口：[首次选择、双失败、跨进程复用与配置切换](../tests/e2e/test_gradle_backend_selection.py)。
+回归入口：[Gradle 主／测隔离](../tests/e2e/test_gradle_backend_selection.py)、
+[两种构建工具的首次选择、双失败、跨进程复用与配置切换](../tests/e2e/test_compiler_backend.py)。
 
 ### 编译配置动作与原地改写 class
 

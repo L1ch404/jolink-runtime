@@ -13,7 +13,7 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
 from test_build_configuration_mcp import project_fixture
 
 
-def _processor(root, home):
+def javac_only_processor(root, home):
     source = root / "OnlyJavac.java"
     source.write_text("""import java.util.Set;
 import javax.annotation.processing.*;
@@ -44,7 +44,7 @@ def test_gradle_first_build_decision_crosses_sessions_not_scopes(tmp_path):
     if not java:
         pytest.skip("JDK 17 required")
     root, _, config, source, port = project_fixture(tmp_path, "gradle", False)
-    jar = _processor(tmp_path, java)
+    jar = javac_only_processor(tmp_path, java)
     cache = tmp_path / "cache"
     env = {**os.environ, "JAVA_HOME": java, "XDG_CACHE_HOME": str(cache),
            "GRADLE_ARGS": "--offline", "JOLINK_LOG_LEVEL": "INFO"}
@@ -111,55 +111,3 @@ gradle.taskGraph.whenReady { g ->
 
     anyio.run(run, False)
     anyio.run(run, True)
-
-
-@pytest.mark.mcp_java_e2e
-def test_gradle_two_failed_compilers_never_pin_a_backend(tmp_path):
-    require_real_mcp_java_e2e()
-    java = os.environ.get("JOLINK_TEST_JAVA17_HOME")
-    if not java:
-        pytest.skip("JDK 17 required")
-    root, _, _, source, port = project_fixture(tmp_path, "gradle", False)
-    cache = tmp_path / "cache"
-    env = {**os.environ, "JAVA_HOME": java, "GRADLE_ARGS": "--offline",
-           "XDG_CACHE_HOME": str(cache), "JOLINK_LOG_LEVEL": "INFO"}
-    if os.name == "nt":
-        env["LOCALAPPDATA"] = str(cache)
-    common = dict(project_path=str(root), java_home=java, build_java_home=java, timeout=30)
-    test = dict(common, tests=["example.ReadyTest"])
-    launch = dict(common, action="launch", main_class="example.App", ready_port=port,
-                  jdwp_port=reserve_local_port())
-    valid = source.read_text()
-    broken = valid.replace("return Character", "return missing + Character")
-    source.write_text(broken)
-
-    async def run():
-        with (tmp_path / "mcp.log").open("w") as log:
-            async with open_mcp_session(log, environment=env) as session:
-                async def call(tool, **args):
-                    return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-
-                try:
-                    failed = await call("java_fast_test", **test)
-                    assert failed.get("error_code") == "JDT_TEST_FULL_COMPILE_FAILED", failed
-                    assert failed["diagnostics"] and "missing" in str(failed["diagnostics"])
-                    assert failed["gradle_error_code"] == "GRADLE_NATIVE_COMPILE_FAILED"
-                    failed = await call("java_application", **launch)
-                    error = failed.get("launch_error") or failed
-                    assert error.get("error_code") == "JDT_STARTUP_COMPILE_FAILED", failed
-                    assert error["gradle_error_code"] == "GRADLE_NATIVE_COMPILE_FAILED"
-                    assert not list(cache.rglob("build-world.json"))
-                    source.write_text(valid)
-                    assert (await call("java_fast_test", **test)).get("passed")
-                    app = await call("java_application", **launch)
-                    assert app.get("startup_state") == "ready" and app["fast_update"]["strategy"] == "jdt_incremental", app
-                    source.write_text(broken)
-                    assert (await call("java_fast_test", **test)).get("error_code") == "JDT_TEST_COMPILE_FAILED"
-                    assert (await call("java_application", action="restart")).get("error_code") == "JDT_COMPILE_FAILED"
-                    with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
-                        assert response.read() == b"A"
-                finally:
-                    await session.call_tool("java_application", {"action": "stop"})
-
-    anyio.run(run)
-    assert (tmp_path / "mcp.log").read_text().count("gradle.backend.retry ") == 2

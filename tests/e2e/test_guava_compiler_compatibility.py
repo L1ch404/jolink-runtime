@@ -84,7 +84,6 @@ def test_javac_compatible_generics_with_product_ecj(tmp_path, java8_home, name, 
 
 
 @pytest.mark.mcp_java_e2e
-@U2
 def test_guava_native_then_cold_mcp(tmp_path, java8_home, monkeypatch):
     checkout = os.environ.get("JOLINK_TEST_GUAVA")
     if not checkout:
@@ -125,17 +124,10 @@ def test_guava_native_then_cold_mcp(tmp_path, java8_home, monkeypatch):
                             "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                 result = dict((await session.call_tool("java_fast_test", {
                     "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
-        known = {
-            "TypeTokenSubtypeTest.java": "Type mismatch: cannot convert",
-            "ImmutableClassToInstanceMap.java": "Cannot cast from Map",
-            "MutableClassToInstanceMap.java": "The method cast(Class<T>, B)",
-            "ClosingFuture.java": "The method whenAllComplete(",
-        }
-        diagnostics = result.get("diagnostics", [])
-        if (result.get("error_code") == "JDT_TEST_FULL_COMPILE_FAILED" and diagnostics
-                and not result.get("diagnostics_truncated")
-                and all(known.get(Path(d["resource"]).name, "<unknown>") in d["message"] for d in diagnostics)):
-            raise KnownCompilerDifference(str(result))
-        assert result.get("passed") is True and result["tests"] == count, result
+                assert result.get("passed") is True and result["tests"] == count, result
+                if result.get("compile_backend") == "maven_native":
+                    assert "JDT_INITIAL_COMPILE_FAILED" in result["compile_backend_reasons"]
+                warm = dict((await session.call_tool("java_fast_test", request)).structuredContent)
+                assert warm.get("passed") and warm["tests"] == count and warm["compiled_source_count"] == 0, warm
 
     anyio.run(scenario)
