@@ -28,6 +28,7 @@ class Case:
     native_task: str = ""
     phase: str = "test"
     flags: tuple[str, ...] = ()
+    native_extra_tests: tuple[str, ...] = ()  # upstream selectors for Maven reactors requiring tests in each module
     reference_only: str = ""  # reason for retaining a pin without running it
 
     @property
@@ -91,8 +92,9 @@ def java_home(major):
             choices.append(str(Path(java).resolve().parents[1]))
         for folder in (Path("/usr/lib/jvm"), Path("/Library/Java/JavaVirtualMachines"),
                        Path.home() / "Library/Java/JavaVirtualMachines", Path.home() / ".gradle/jdks"):
-            choices.extend(str(p.parent) for p in sorted(folder.glob("*/release"), reverse=True))
-            choices.extend(str(p.parent) for p in sorted(folder.glob("*/Contents/Home/release"), reverse=True))
+            # Gradle can keep the JDK bundle under a separate toolchain directory on macOS.
+            for pattern in ("*/release", "*/Contents/Home/release", "*/*/Contents/Home/release"):
+                choices.extend(str(p.parent) for p in sorted(folder.glob(pattern), reverse=True))
     for choice in filter(None, choices):
         home = Path(choice).expanduser().resolve()
         release = home / "release"
@@ -125,10 +127,16 @@ def apply_edit(case, tree, round_no):
             raise ValueError("Build rewrote the previous edit")
         lines[at] = lines[at].replace(previous, marker.encode())
     else:
-        indent = re.match(rb"\s*", lines[at-1])[0]
+        # Keep ordinary project format checks active in the native lane.
+        indent = re.match(rb"[ \t]*", lines[at-1])[0]
+        body = next((re.match(rb"[ \t]*", line)[0] for line in lines[at:] if line.strip()), b"")
+        step = body[len(indent):] or b"    "
         newline = b"\r\n" if lines[at-1].endswith(b"\r\n") else b"\n"
-        guard = f'    if (java.lang.Boolean.getBoolean("{marker}")) {{ throw new java.lang.AssertionError(); }}'
-        lines.insert(at, indent + guard.encode("ascii") + newline)
+        lines[at:at] = [
+            indent + step + f'if (java.lang.Boolean.getBoolean("{marker}")) {{'.encode("ascii") + newline,
+            indent + step * 2 + b"throw new java.lang.AssertionError();" + newline,
+            indent + step + b"}" + newline,
+        ]
     path.write_bytes(b"".join(lines))
     return marker
 

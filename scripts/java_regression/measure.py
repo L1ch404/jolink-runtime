@@ -123,7 +123,8 @@ def native_command(case, tree, offline):
         command += ["-B", "-ntp"]
         if case.module != ".":
             command += ["-pl", case.module, "-am", "-Dsurefire.failIfNoSpecifiedTests=false"]
-        return [*command, *case.flags, "-Dtest=" + case.test, case.phase]
+        selectors = ",".join((*case.native_extra_tests, case.test))
+        return [*command, *case.flags, "-Dtest=" + selectors, case.phase]
     task = case.native_task or case.task or (":" + case.module.replace("/", ":") + ":test" if case.module != "." else ":test")
     from jolink_runtime.launch.gradle_probe import gradle_arguments
 
@@ -182,7 +183,7 @@ def native(case, tree, env, log, options):
 
 FIELDS = ("status", "test_run_id", "passed", "passed_count", "tests", "failed_count", "skipped_count",
           "bootstrap_ms", "compile_ms", "runner_ms", "test_ms", "total_ms", "compiled_source_count",
-          "compile_backend", "compile_backend_reasons", "error_code", "error", "source_changes_pending",
+          "compile_backend", "compile_backend_reasons", "error_code", "error", "error_type", "message", "source_changes_pending",
           "build_world_changes_pending", "test_task", "gradle_stage", "gradle_timing_ms",
           "gradle_reason", "gradle_task", "gradle_dependency", "gradle_plugin")
 

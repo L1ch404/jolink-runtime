@@ -1,0 +1,88 @@
+[
+  {
+    "repo": "zafarkhaja/jsemver",
+    "commit": "75b5abe97ca55c4569ea84e09330db22a0df2db7",
+    "build": "maven",
+    "jdk": 8,
+    "test": "com.github.zafarkhaja.semver.VersionTest",
+    "edit": "src/main/java/com/github/zafarkhaja/semver/Version.java:391"
+  },
+  {
+    "repo": "jgitver/jgitver",
+    "commit": "f02ab852cb8409fd01eb47e9cdd6b3655fde1fb7",
+    "build": "maven",
+    "jdk": 8,
+    "test": "fr.brouillard.oss.jgitver.VersionTest",
+    "edit": "src/main/java/fr/brouillard/oss/jgitver/Version.java:72"
+  },
+  {
+    "repo": "zxing/zxing",
+    "commit": "bd7c658ddf73b7ae8dd8c48d216366c4012e1dfd",
+    "build": "maven",
+    "jdk": 17,
+    "module": "javase",
+    "test": "com.google.zxing.client.j2se.BufferedImageLuminanceSourceTest",
+    "edit": "javase/src/main/java/com/google/zxing/client/j2se/BufferedImageLuminanceSource.java:108"
+  },
+  {
+    "repo": "togglz/togglz",
+    "commit": "9fe5d441766f207a96ece815e13a97facdf6742c",
+    "build": "maven",
+    "jdk": 17,
+    "module": "testing",
+    "test": "org.togglz.testing.TestFeatureManagerTest",
+    "edit": "testing/src/main/java/org/togglz/testing/TestFeatureManager.java:52",
+    "native_extra_tests": [
+      "org.togglz.core.util.NamedFeatureTest"
+    ]
+  },
+  {
+    "repo": "resilience4j/resilience4j",
+    "commit": "2671d78c7b9852f9947199a932b26e050c0c6d65",
+    "build": "gradle",
+    "jdk": 21,
+    "module": "resilience4j-ratelimiter",
+    "test": "io.github.resilience4j.ratelimiter.RateLimiterRegistryTest",
+    "edit": "resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/RateLimiterRegistry.java:43"
+  },
+  {
+    "repo": "failsafe-lib/failsafe",
+    "commit": "ed3f92739669769274cf5c9567fd422929c20ad2",
+    "build": "maven",
+    "jdk": 17,
+    "module": "core",
+    "test": "dev.failsafe.RateLimiterBuilderTest",
+    "edit": "core/src/main/java/dev/failsafe/RateLimiterBuilder.java:66"
+  },
+  {
+    "repo": "bucket4j/bucket4j",
+    "commit": "64dd5917e5b66ebf9294de77c7aba5b64b7bffd1",
+    "build": "maven",
+    "jdk": 17,
+    "module": "bucket4j-core",
+    "test": "io.github.bucket4j.ConsumptionProbeTest",
+    "edit": "bucket4j-core/src/main/java/io/github/bucket4j/ConsumptionProbe.java:155"
+  },
+  {
+    "repo": "xuxueli/xxl-job",
+    "commit": "693d27640be76d02ed7214ede57ce75f7f9ebb71",
+    "build": "maven",
+    "jdk": 17,
+    "module": "xxl-job-core",
+    "test": "com.xxl.job.core.log.XxlJobFileAppenderTest",
+    "edit": "xxl-job-core/src/main/java/com/xxl/job/core/log/XxlJobFileAppender.java:43",
+    "flags": [
+      "-Dmaven.test.skip=false",
+      "-DskipTests=false"
+    ]
+  },
+  {
+    "repo": "apache/shardingsphere-elasticjob",
+    "commit": "cb3494ccb3d2d68ac3aa6d0bf01c879b406c383f",
+    "build": "maven",
+    "jdk": 17,
+    "module": "api",
+    "test": "org.apache.shardingsphere.elasticjob.api.JobConfigurationTest",
+    "edit": "api/src/main/java/org/apache/shardingsphere/elasticjob/api/JobConfiguration.java:99"
+  }
+]
