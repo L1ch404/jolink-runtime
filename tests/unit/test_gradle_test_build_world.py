@@ -367,9 +367,15 @@ def test_preparation_tracks_source_resources_not_native_copies(tmp_path, scope, 
                             languageRoots=model[name]["javaSourceDirectories"],
                             resourceDirectories=[str(source)], preparedResourceDirectories=[str(output)],
                             resourcePreparationInputs=[str(source), str(output)])
+        # A Copy task may share a language compiler's classes directory.
+        classes = Path(model[task]["destinationDirectory"])
+        other = classes.with_name(name + "-other")
+        module[name]["classesDirectories"].append(str(other))
+        outputs.update((str(classes), str(other)))
         module[task] = dict(model[task], sourcePreparation={
-            "extraInputFiles": [str(output), str(output / "value.txt")],
-            "extraInputTrees": [{"directory": str(source)}, {"directory": str(output / "subdir")}],
+            "extraInputFiles": [str(output), str(output / "value.txt"), str(classes), str(other)],
+            "extraInputTrees": [{"directory": str(source)}, {"directory": str(output / "subdir")},
+                                {"directory": str(classes / "subdir")}, {"directory": str(other / "subdir")}],
         })
     model["main"]["runtimeClasspath"] = model["compileJava"]["classpath"]
     model.update(projectDirectory=str(project), rootDirectory=str(project), exportScope=scope,

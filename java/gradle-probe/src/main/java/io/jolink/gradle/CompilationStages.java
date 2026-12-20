@@ -14,16 +14,51 @@ import org.gradle.api.tasks.compile.JavaCompile;
 final class CompilationStages {
     private final Map<JavaCompile, Map<String, Object>> plans = new HashMap<>();
     final Map<JavaCompile, Set<Task>> early = new HashMap<>();
+    final Map<JavaCompile, Set<Task>> compilerInputs = new HashMap<>();
+    final Map<JavaCompile, DeclaredOutputs.Inputs> argumentInputs = new HashMap<>();
     final Set<String> producers = new HashSet<>();
+    final Set<String> classDirectories = new HashSet<>();
 
     Map<String, Object> plan(JavaCompile task) { return plans.get(task); }
 
     void discover(JavaCompile consumer, SourceSet source, java.util.function.Consumer<JavaCompile> upstream) throws Exception {
+        DeclaredOutputs.Inputs arguments = ArgumentProviderInputs.collect(
+                consumer, consumer.getOptions().getCompilerArgumentProviders());
+        argumentInputs.put(consumer, arguments);
+        Set<Task> inputs = compilerInputProducers(consumer, arguments);
+        compilerInputs.put(consumer, inputs);
+        for (Task task : inputs) producers.add(task.getPath());
         Set<Task> tasks = JavaCompileActions.sourceProducers(consumer);
         early.put(consumer, tasks);
         for (Task task : tasks) producers.add(task.getPath());
         if (defer(consumer, source, consumer.getProject().getTasks().getByName(source.getProcessResourcesTaskName()),
                 tasks, upstream)) early.remove(consumer);
+    }
+
+    // Compiler paths are read while exporting the model, even for a source set
+    // whose Java generator runs later. Follow declared outputs, not task names.
+    private Set<Task> compilerInputProducers(JavaCompile compiler, DeclaredOutputs.Inputs arguments) throws IOException {
+        DeclaredOutputs.Inputs paths = new DeclaredOutputs.Inputs();
+        paths.read(compiler.getClasspath());
+        // A sibling language compiler can read Java sources too. Its classes
+        // are owned by the SourceSet, not a separate pre-compile generator.
+        paths.files.removeAll(classDirectories);
+        paths.trees.removeIf(tree -> classDirectories.contains(tree.get("directory")));
+        paths.add(arguments);
+        if (compiler.getOptions().getAnnotationProcessorPath() != null)
+            paths.read(compiler.getOptions().getAnnotationProcessorPath());
+        if (compiler.getOptions().getSourcepath() != null)
+            paths.read(compiler.getOptions().getSourcepath());
+        Set<Task> inputs = new LinkedHashSet<>();
+        for (Task producer : paths.producers(compiler, task -> task instanceof JavaCompile)) {
+            // Normal project outputs and post-compile generators belong to the
+            // compilation graph; never pull JavaCompile into Probe preparation.
+            Set<Task> steps = new LinkedHashSet<>();
+            Set<JavaCompile> compilers = new LinkedHashSet<>();
+            dependencies(producer, steps, compilers);
+            if (compilers.isEmpty()) inputs.addAll(steps);
+        }
+        return inputs;
     }
 
     private boolean defer(JavaCompile consumer, SourceSet source, Task resources, Set<Task> producers,

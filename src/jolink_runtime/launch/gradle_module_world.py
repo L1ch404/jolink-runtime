@@ -152,7 +152,7 @@ def _target_level(task):
     return int(str(task.get("release") or task["targetCompatibility"]).removeprefix("1."))
 
 
-def _compiler_settings(task: dict, *, native=False, resources=()) -> dict:
+def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None) -> dict:
     from .gradle_runtime_build_world import _processor_facts
 
     args = task["compilerArgsPrivate"]
@@ -182,6 +182,8 @@ def _compiler_settings(task: dict, *, native=False, resources=()) -> dict:
         )
     processors, lombok = [], []
     for path in task["annotationProcessorPath"] if "-proc:none" not in args else []:
+        if upstream:
+            path = upstream.get(path, path)
         _, is_lombok = _processor_facts(Path(path))
         if is_lombok:
             lombok.append(path)
@@ -253,17 +255,23 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
         output_sources.pop(task["destinationDirectory"], None)
     deferred = {p for _, task in scopes_and_tasks for p in task.get("generationStage", {}).get("outputs", ())}
 
-    # JDT reads prepared resources directly. Native sessions publish private copies,
-    # and classes tasks can rewrite these directories after the Probe snapshot.
-    # A generator can also report the same output as a file or tree input.
-    resource_outputs = {Path(p) for s, _ in scopes_and_tasks
-                        for p in s.get("preparedResourceDirectories", ())} if native else set(map(Path, deferred))
+    # A resource producer can share its destination with a compiler. Native
+    # compilation owns those outputs; only the producer's inputs invalidate
+    # preparation. JDT still reads prepared resources directly.
+    if native:
+        build_outputs = {
+            Path(p) for s, task in scopes_and_tasks
+            for p in (*s["classesDirectories"], task["destinationDirectory"], *s.get("preparedResourceDirectories", ()))
+            if p
+        }
+    else:
+        build_outputs = set(map(Path, deferred))
 
     def preparation_input(path):
-        if not resource_outputs:
+        if not build_outputs:
             return True
         path = Path(path)
-        return path not in resource_outputs and resource_outputs.isdisjoint(path.parents)
+        return path not in build_outputs and build_outputs.isdisjoint(path.parents)
 
     def classpath(entries, *, runtime=False):
         paths = []
@@ -323,7 +331,8 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
             preparations.extend(s["compileTask"].get("sourcePreparation", {}) for s in item.get("selectedVariants", {}).values())
         if item["projectDirectory"] == selected and "source_set" not in item:
             preparations.append(model.get("testRuntime", {}).get("argumentInputs", {}))
-        settings = _compiler_settings(compile, native=native, resources=main.get("preparedResourceDirectories", ()))
+        settings = _compiler_settings(compile, native=native, upstream=upstream,
+                                      resources=main.get("preparedResourceDirectories", ()))
         output = compile["destinationDirectory"]
         test_output = (
             test["destinationDirectory"]
@@ -373,7 +382,7 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
         )
         if test:
             modules[-1]["test_compiler"] = {
-                **_compiler_settings(test, native=native,
+                **_compiler_settings(test, native=native, upstream=upstream,
                                      resources=item["test"].get("preparedResourceDirectories", ())),
                 "classpath": [
                     p for p in classpath(test["classpath"]) if p != test_output
@@ -463,11 +472,6 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
         target["preparation_resource_sets"].extend(prepared["trees"])
         target["preparation_roots"] = [p for p in upstream.values() if Path(p).is_dir()]
         target["preparation_inputs"].extend(p for p in upstream.values() if Path(p).is_file())
-        for module in modules:
-            for settings in (module, module.get("test_compiler", {})):
-                for field in ("processor_entries", "lombok_entries"):
-                    if field in settings:
-                        settings[field] = [upstream.get(path, path) for path in settings[field]]
     if native:
         target["native_compiler_reasons"] = [reason]
     if "runtimeLaunch" in model:

@@ -44,7 +44,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules35";
+    private static final String VERSION = "0.1.0-modules36";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -233,6 +233,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
                         Task copy = module.getTasks().getByName(s.getProcessResourcesTaskName());
                         Task compile = module.getTasks().getByName(s.getCompileJavaTaskName());
                         if (compile instanceof JavaCompile) {
+                            for (Task producer : graph.stages.compilerInputs.get(compile))
+                                resources.add(CompositeProjects.taskReference(project, producer));
                             Set<Task> producers = graph.stages.early.get(compile);
                             if (producers == null) continue;
                             for (Task producer : producers) {
@@ -548,7 +550,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private Map<String, Object> compileTask(JavaCompile task, GradleModuleGraph graph)
             throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
-        compileActions.describe(task, result, graph.stages.plan(task));
+        compileActions.describe(task, result, graph.stages);
         if (ErrorPronePatching.inPlace((List<String>) result.get("compilerArgsPrivate")))
             throw boundary("ERROR_PRONE_IN_PLACE", ErrorPronePatching.MESSAGE);
         result.put("taskPath", task.getPath());

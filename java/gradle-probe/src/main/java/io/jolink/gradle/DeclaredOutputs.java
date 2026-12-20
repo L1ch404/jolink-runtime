@@ -142,7 +142,18 @@ final class DeclaredOutputs {
         }
         /** Track original inputs when a registered input is itself another task's output. */
         void followProducers(Task consumer, Set<Task> seen, Set<String> generated) throws IOException {
-            if (files.isEmpty() && trees.isEmpty()) return;
+            for (Task task : producers(consumer, seen::contains)) {
+                if (!seen.add(task)) continue;
+                generated.addAll(paths(CompositeProjects.taskOutputs(task)));
+                Inputs upstream = CompositeProjects.taskInputs(task);
+                upstream.followProducers(task, seen, generated);
+                add(upstream);
+            }
+        }
+
+        Set<Task> producers(Task consumer, java.util.function.Predicate<Task> stop) throws IOException {
+            Set<Task> result = new LinkedHashSet<>();
+            if (files.isEmpty() && trees.isEmpty()) return result;
             Set<Path> roots = new LinkedHashSet<>();
             for (String file : files) roots.add(new File(file).toPath());
             for (Map<String, Object> tree : trees) roots.add(new File((String) tree.get("directory")).toPath());
@@ -150,7 +161,7 @@ final class DeclaredOutputs {
             Set<Task> searched = new HashSet<>();
             while (!pending.isEmpty()) {
                 Task task = pending.removeFirst();
-                if (seen.contains(task) || !searched.add(task)) continue;
+                if (!searched.add(task) || stop.test(task)) continue;
                 Set<String> outputs = paths(CompositeProjects.taskOutputs(task));
                 boolean feedsInput = outputs.stream().map(p -> new File(p).toPath())
                         .anyMatch(out -> roots.stream().anyMatch(in -> in.startsWith(out) || out.startsWith(in)));
@@ -160,12 +171,9 @@ final class DeclaredOutputs {
                     pending.addAll(CompositeProjects.taskDependencies(task));
                     continue;
                 }
-                seen.add(task);
-                generated.addAll(outputs);
-                Inputs upstream = CompositeProjects.taskInputs(task);
-                upstream.followProducers(task, seen, generated);
-                add(upstream);
+                result.add(task);
             }
+            return result;
         }
         private String canonical(File f) {
             try { return f.getCanonicalPath(); }

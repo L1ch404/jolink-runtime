@@ -134,7 +134,7 @@ final class JavaCompileActions {
         }
     }
 
-    void describe(JavaCompile task, Map<String, Object> model, Map<String, Object> stage) throws Exception {
+    void describe(JavaCompile task, Map<String, Object> model, CompilationStages stages) throws Exception {
         List<String> arguments = configuredArguments(task, model);
         // A task-graph listener can publish an extra file on the runtime
         // classpath without adding a task action. Only the owning compile
@@ -176,11 +176,14 @@ final class JavaCompileActions {
         List<Map<String, Object>> sourceTrees = new ArrayList<>(sources.trees);
         Set<String> generated = new LinkedHashSet<>();
         Set<Task> producers = new LinkedHashSet<>();
-        if (stage != null) model.put("generationStage", stage);
+        if (stages.plan(task) != null) model.put("generationStage", stages.plan(task));
         else sources.followProducers(task, producers, generated);
         if (!generated.isEmpty()) {
             model.put("generatedSourceDependencies", true);
             model.put("taskSourceTrees", sourceTrees);
+        }
+        producers.addAll(stages.compilerInputs.get(task));
+        if (!producers.isEmpty()) {
             // These tasks now run during preparation. Observe their own input
             // selections and outputs, not the consuming JavaCompile's sources.
             // A grammar edit or removed output must prepare resources again.
@@ -212,13 +215,13 @@ final class JavaCompileActions {
                 // Ask Gradle to visit just the providers' annotated properties (not
                 // the whole compiler classpath). File/directory inputs can change
                 // the emitted flags without any change to sources or build scripts.
-                DeclaredOutputs.Inputs declared = ArgumentProviderInputs.collect(task, providers);
+                DeclaredOutputs.Inputs declared = stages.argumentInputs.get(task);
                 if (!declared.files.isEmpty() || !declared.trees.isEmpty()) {
                     // Direct files/trees can invalidate the exported arguments.
                     // A derived input still needs its producer to run in Gradle.
                     declared.followProducers(task, followed, generated);
                     inputs.add(declared);
-                    if (followed.isEmpty()) {
+                    if (stages.compilerInputs.get(task).containsAll(followed)) {
                         Map<String, Object> facts = new LinkedHashMap<>();
                         declared.exportTo(facts);
                         model.put("compilerArgumentInputs", facts);

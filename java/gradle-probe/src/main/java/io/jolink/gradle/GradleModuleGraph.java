@@ -71,6 +71,8 @@ final class GradleModuleGraph {
                 Task compiler = project.getTasks().getByName(source.getCompileJavaTaskName());
                 if (compiler instanceof JavaCompile) {
                     selectSourceOutputs(((JavaCompile) compiler).getClasspath(), compiler, pending);
+                    FileCollection processors = ((JavaCompile) compiler).getOptions().getAnnotationProcessorPath();
+                    if (processors != null) selectSourceOutputs(processors, compiler, pending, true);
                     stages.discover((JavaCompile) compiler, source, task -> {
                         Project owner = task.getProject();
                         CompositeProjects.read(owner, () -> {
@@ -102,6 +104,11 @@ final class GradleModuleGraph {
     // actual selected paths so an unrelated task does not pull in a SourceSet.
     private void selectSourceOutputs(FileCollection files, Task consumer,
                                     List<Map.Entry<Project, SourceSet>> pending) {
+        selectSourceOutputs(files, consumer, pending, false);
+    }
+
+    private void selectSourceOutputs(FileCollection files, Task consumer,
+                                    List<Map.Entry<Project, SourceSet>> pending, boolean processorPath) {
         Set<File> selected = files.getFiles();
         for (Task task : files.getBuildDependencies().getDependencies(consumer)) {
             Project owner = task.getProject();
@@ -117,6 +124,8 @@ final class GradleModuleGraph {
                     } else if (task instanceof Jar && set.getJarTaskName().equals(task.getName())) {
                         File file = JavaTaskCompatibility.archive((Jar) task);
                         if (selected.contains(file)) {
+                            // Processor discovery reads the actual service descriptor in the JAR.
+                            if (processorPath) selectedJars.put(set, (Jar) task);
                             remember(owner, set, file, outputKind(owner, set, file));
                             select(owner, set, pending);
                         }
@@ -137,8 +146,14 @@ final class GradleModuleGraph {
 
     private void select(Project p, SourceSet s, List<Map.Entry<Project, SourceSet>> pending) {
         projects.putIfAbsent(p.getRootDir().getAbsolutePath() + "\0" + p.getPath(), p);
-        if (scopes.computeIfAbsent(p, ignored -> new LinkedHashSet<>()).add(s))
+        if (scopes.computeIfAbsent(p, ignored -> new LinkedHashSet<>()).add(s)) {
+            CompositeProjects.read(p, () -> {
+                for (File dir : s.getOutput().getClassesDirs())
+                    stages.classDirectories.add(dir.getCanonicalPath());
+                return null;
+            });
             pending.add(new AbstractMap.SimpleImmutableEntry<>(p, s));
+        }
     }
 
     void runtimeArtifacts(Collection<String> paths) throws IOException {

@@ -28,6 +28,18 @@ def test_only_the_prerequisite_closure_follows_a_transformed_producer():
     assert not native_partition(graph)
 
 
+def test_processor_archive_needs_its_producers_but_not_other_classpath_projects():
+    processor = component("tool", "support")
+    app = component("app", "library")
+    graph = dict(projectDirectory="app", modules=[app, component("support"), processor, component("library")],
+                 projectArtifacts={"tool/build/libs/tool.jar": {"projectDirectory": "tool", "kind": "jar"}})
+    assert not native_partition(graph)
+    app["compileJava"]["annotationProcessorPath"] = ["tool/build/libs/tool.jar", "vendor.jar"]
+    assert native_partition(graph) == {"tool", "support"}
+    processor["compileJava"]["classpath"].append("app/bin")
+    assert not native_partition(graph)  # Not an independent upstream.
+
+
 def test_ordinary_and_compiled_generators_are_independent_of_traversal_order():
     early, late = component("early"), component("late", "early")
     early["compileJava"].update(generatedSourceDependencies=True, sourcePreparation={"extraInputTrees": []},

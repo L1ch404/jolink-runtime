@@ -15,6 +15,7 @@ def native_partition(model):
         return set()
     owners = {p: a["projectDirectory"] for p, a in model.get("projectArtifacts", {}).items()}
     parents = {}
+    processors = set()
     native = set()
     for module in modules:
         key = module["projectDirectory"]
@@ -28,11 +29,15 @@ def native_partition(model):
                     owners[path] = key
             inputs.update(task["classpath"])
             inputs.update(task.get("annotationProcessorPath", ()))
+            processors.update(task.get("annotationProcessorPath", ()))
             inputs.update(source.get("runtimeClasspath", ()))
             inputs.update(task.get("generationStage", {}).get("compilers", {}).values())
         parents[key] = inputs
         if _native_reason(model, tasks, foreign):
             native.add(key)
+    # Processors must already be loadable when the consumer is configured.
+    # Materialize only their producing projects and dependencies.
+    native.update(owners[path] for path in processors if path in owners)
     return producer_closure(target, native, owners, parents)
 
 

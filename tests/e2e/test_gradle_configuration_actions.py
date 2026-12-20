@@ -162,7 +162,7 @@ compileJava.doFirst { file(MARKER).append('run;') }
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("kind", ["provider", "literal"])
+@pytest.mark.parametrize("kind", ["provider", "literal", "generated"])
 def test_declared_compile_argument_inputs_follow_file_changes(tmp_path, kind):
     require_real_mcp_java_e2e()
     java = os.environ.get("JOLINK_TEST_JAVA17_HOME")
@@ -189,7 +189,7 @@ public final class ExtraArgs implements Action<Task> {
     else:
         mode = root / "parameter mode"
         enabled, disabled = "on", "off"
-        config.write_text(base + """
+        provider = """
 class ParameterPlugin implements Plugin<Project> {
     void apply(Project project) {
         project.tasks.withType(JavaCompile).configureEach { t ->
@@ -202,7 +202,17 @@ class Parameters implements org.gradle.process.CommandLineArgumentProvider {
     Iterable<String> asArguments() { file.text.trim() == "on" ? ["-parameters"] : [] }
 }
 apply plugin: ParameterPlugin
-""")
+"""
+        if kind == "generated":
+            provider = provider.replace('project.file("parameter mode")', 'project.file("build/flags/parameter mode")')
+            provider += """
+def prepare = tasks.register("stageFlags", Copy) {
+    from "parameter mode"
+    into "build/flags"
+}
+tasks.withType(JavaCompile).configureEach { dependsOn prepare }
+"""
+        config.write_text(base + provider)
     mode.write_text(enabled)
     source.write_text(source.read_text().replace(
         "return Character.toString((char)s.read());",
