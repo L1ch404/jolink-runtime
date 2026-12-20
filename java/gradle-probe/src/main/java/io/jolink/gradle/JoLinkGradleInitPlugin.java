@@ -44,7 +44,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules34";
+    private static final String VERSION = "0.1.0-modules35";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -676,6 +676,14 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
             result.put("excludeEngines", Collections.emptyList());
             result.put("includeTags", Collections.emptyList());
             result.put("excludeTags", Collections.emptyList());
+        }
+        if (task.getOptions() instanceof TestNGOptions) {
+            TestNGOptions options = (TestNGOptions) task.getOptions();
+            // Use this Test task's registration order, not a project-wide union.
+            result.put("listeners", new ArrayList<>(options.getListeners()));
+            result.put("useDefaultListeners", options.getUseDefaultListeners());
+            result.put("includeGroups", sorted(options.getIncludeGroups()));
+            result.put("excludeGroups", sorted(options.getExcludeGroups()));
         }
         return result;
     }

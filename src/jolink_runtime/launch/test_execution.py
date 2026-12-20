@@ -269,7 +269,7 @@ def runtime_options(execution, project):
         unsupported.add("childDelegation")
     provider_properties = _system_properties(config, "properties")
     unsupported.update("properties." + str(key) for key in provider_properties
-                       if key not in {"configurationParameters", "listener"})
+                       if key not in {"configurationParameters", "listener", "usedefaultlisteners"})
     if unsupported:
         raise FastTestError(
             "TEST_EXECUTION_CONFIGURATION_UNSUPPORTED",
@@ -310,7 +310,11 @@ def runtime_options(execution, project):
     if value:
         framework["configuration_parameters"] = value
     if provider_properties.get("listener"):
-        framework["junit4_listeners"] = provider_properties["listener"]
+        # Surefire and Failsafe use the same key for JUnit 4 and TestNG.
+        # Only the Runner has the selected classes and their actual framework.
+        framework["listeners"] = provider_properties["listener"]
+    if "usedefaultlisteners" in provider_properties:
+        framework["use_default_listeners"] = provider_properties["usedefaultlisteners"].strip()
     order = _text(config, "runOrder")
     adjustments = sorted(
         name

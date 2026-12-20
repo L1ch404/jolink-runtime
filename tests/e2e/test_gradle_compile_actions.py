@@ -19,7 +19,7 @@ def _write(path, value):
 
 
 @pytest.mark.mcp_java_e2e
-@pytest.mark.parametrize("layout", ["project-main", "project-main-explicit", "upstream-plugin", "project-test",
+@pytest.mark.parametrize("layout", ["project-main", "project-main-explicit", "upstream-plugin", "upstream-listener", "project-test",
                                     "javac-main", "javac-test"])
 def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, layout):
     require_real_mcp_java_e2e()
@@ -33,7 +33,7 @@ def test_gradle_java_compile_actions_are_applied_to_the_correct_scope(tmp_path, 
     if not gradle or not home:
         pytest.skip("a local Gradle distribution and its build JDK are required")
     root = tmp_path / "project"
-    multi, test_only = layout == "upstream-plugin", layout in {"project-test", "javac-test"}
+    multi, test_only = layout.startswith("upstream-"), layout in {"project-test", "javac-test"}
     native_args = layout.startswith("javac-")
     main_action = layout.startswith("project-main")
     app, owner = (root / "app", root / "producer") if multi else (root, root)
@@ -105,7 +105,18 @@ gradle.taskGraph.whenReady { graph ->
             }
             apply plugin: PayloadPlugin
         """
-        _write(owner / "build.gradle", plugin.replace("ACTION", transform) + java)
+        if layout == "upstream-listener":
+            # The JavaCompile actions themselves are stock. A graph callback
+            # supplies an additional output on the producer's classpath.
+            _write(owner / "build.gradle", java + """
+def stamp = file('build/classes/java/main/example/hook.txt')
+compileJava.outputs.file(stamp)
+gradle.taskGraph.afterTask { task, state ->
+    if (task.path == ':producer:compileJava' && !state.failure) stamp.text = 'new'
+}
+""")
+        else:
+            _write(owner / "build.gradle", plugin.replace("ACTION", transform) + java)
     else:
         task = "compileTestJava" if test_only else "compileJava"
         if native_args:
@@ -127,7 +138,14 @@ gradle.taskGraph.whenReady { graph ->
         return _write(owner / f"src/{scope}/java/example/{name}.java",
                       f'package example; public class {name} {{public static String value() {{return "{value}";}}}}\n')
 
-    payload("main", "Payload", "raw-marker-A")
+    upstream = payload("main", "Payload", "raw-marker-A")
+    if layout == "upstream-listener":
+        upstream.write_text("""package example;
+public class Payload { public static String value() {
+    try(java.io.InputStream in=Payload.class.getResourceAsStream("hook.txt")) {
+        return (in == null ? "missing" : new java.util.Scanner(in).next()) + "-marker-A";
+    } catch(Exception e) {throw new IllegalStateException(e);}
+}}""")
     if test_only:
         payload("test", "TestPayload", "raw-marker-A")
     if native_args:
@@ -256,7 +274,10 @@ public class PayloadTest {
                         _write(root / "warning-mode", "allow")
                         await check()
                     previous = expected()
-                    payload("main", "Payload", "raw-marker-B")
+                    if layout == "upstream-listener":
+                        upstream.write_text(upstream.read_text().replace("-marker-A", "-marker-B"))
+                    else:
+                        payload("main", "Payload", "raw-marker-B")
                     if test_only:
                         payload("test", "TestPayload", "raw-marker-B")
                     version_file.write_text("B", encoding="utf-8")

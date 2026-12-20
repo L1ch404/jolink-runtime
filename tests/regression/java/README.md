@@ -30,7 +30,8 @@ uv run --locked python -m scripts.java_regression --run-release
 的提交、模块、构建 JDK 和原选测。批跑改动的是仓库已有的主源码方法，不依赖当时的临时 HTTP 入口。
 9 项均执行，原先的两个失败样本照常计入报告和退出码。复跑时注意：
 
-- Failsafe：原生 2 项通过，joLink 编译后在 TestNG 监听器处失败。
+- Failsafe：原先在 TestNG 监听器处失败。[修复后](../../../docs/java-compatibility-followup-2026-12.md#已修maven-与-gradle-的-testng-显式监听器)
+  原生与 joLink 均为 2/2，单项批跑已验证冷跑、无改动复用和一次编辑。因 ECJ 泛型差异仍选 Maven 编译。
 - XXL-JOB：POM 默认跳过测试，清单显式开启。盲测时原生与 joLink 均缺少 JUnit 的
   `TempDirDeletionStrategy`，不能将跳过测试的构建成功计为通过。
 - Togglz：上游要求至少运行一项测试，原生额外选取 core 的 `NamedFeatureTest`。

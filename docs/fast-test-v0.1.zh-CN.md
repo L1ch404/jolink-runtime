@@ -10,9 +10,18 @@ Build World。普通 Java 使用持久 JDT；需要原生编译语义时使用�
 公开静态 suite() 或单个 test 方法，保留实际执行数、断言失败和异常。不会下载或
 替换成 JUnit 4；已有 JUnitCore 时仍由 JUnit 4 的兼容路径执行。
 
-JUnit 4 项目在 Surefire/Failsafe provider properties 中配置的 `listener` 会从项目
-测试 classpath 加载，并注册到实际的 JUnitCore。监听器观察的是真实测试事件，
-不是 joLink 在结果中补写的输出。该配置不代表其他 Provider 的自定义监听器也受支持。
+### 监听器按执行范围注册
+
+Maven Surefire/Failsafe 的 `properties.listener` 和 Gradle 所选 `Test` 任务的
+`useTestNG { listeners ... }` 复用现有测试配置缓存。只缓存声明，不缓存实例或上一次回调结果。
+每次选测在独立 JVM 中按接口注册：JUnit 4 交给 `JUnitCore`，TestNG 把监听器类列表交给
+`setListenerClasses`，joLink 单独统计结果。JUnit Platform 的 SPI、TestNG 的注解和 SPI 仍由框架发现。
+同一显式列表内重复类名只注册一次；监听器类缺失或类型错误会报运行错误，不切换编译器。
+
+这不等于回放 Maven/Gradle 整个生命周期。Gradle 构建进程里的 `beforeTest`、`afterTest`
+闭包不是 TestNG 监听器，独立 Runner 不执行这些闭包。见[实际回调及跨进程复用测试](../tests/e2e/test_listener_lifecycle.py)。
+
+### 编译流程
 
 - Maven main/test编译配置由Probe根据实际生命周期执行计划选择，而非固定读取
   `default-compile/default-testCompile`或按POM顺序合并全部execution。

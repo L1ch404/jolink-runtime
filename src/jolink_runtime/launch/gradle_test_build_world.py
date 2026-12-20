@@ -426,6 +426,14 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         "Unsupported Gradle test framework.",
     )
     args, runner_environment = _runtime_options(runtime)
+    framework_options = {key: ",".join(runtime[name]) for name, key in (
+        ("listeners", "listeners"),
+        ("includeGroups", "groups"), ("excludeGroups", "excluded_groups"),
+        ("includeTags", "groups"), ("excludeTags", "excluded_groups"),
+        ("includeEngines", "include_engines"), ("excludeEngines", "exclude_engines"))
+        if runtime.get(name)}
+    if runtime.get("useDefaultListeners"):
+        framework_options["use_default_listeners"] = "true"
     jvm = list(args)
     builds = [Path(m["buildDirectory"]) for m in model["modules"] if m.get("buildDirectory")]
     target["preparation_inputs"].extend(_retain_runner_files(jvm, Path(runtime["workingDirectory"]), builds))
@@ -486,10 +494,7 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         modules=modules,
         backend_selection=backend_selection(model, target),
         skipped_compiler_checks=skipped_compiler_checks(modules, include_tests=True),
-        framework_options={target: ",".join(runtime.get(source, ())) for source, target in (
-            ("includeTags", "groups"), ("excludeTags", "excluded_groups"),
-            ("includeEngines", "include_engines"), ("excludeEngines", "exclude_engines"))
-            if runtime.get(source)},
+        framework_options=framework_options,
         runner_support_provenance={
             "build_system": "gradle",
             "gradle_version": model["gradleVersion"],

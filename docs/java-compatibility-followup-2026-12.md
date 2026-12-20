@@ -25,15 +25,40 @@
   离线并沿用 Maven Central 优先的仓库配置。原生与 MCP 均 1/1，JDT 对应编译数 90、0、1、0，
   临时 HTTP 入口重启后读到新值。没有对未知插件或所有 `-XD` 放宽限制。
 
-### 新发现：Maven Surefire 的 TestNG 监听器被当作 JUnit 4（待处理）
+### 已修：Maven 与 Gradle 的 TestNG 显式监听器
 
 [Failsafe ed3f927](https://github.com/failsafe-lib/failsafe/tree/ed3f92739669769274cf5c9567fd422929c20ad2)
 的 `core / RateLimiterBuilderTest` 原生 2/2。JDT 在 `Fallback.java` 出现 3 条泛型推断错误，
 冷编回退 Maven 编译成功。父 POM 的 `properties.listener` 指向 TestNG 6.9.10 的
 `IInvokedMethodListener` 实现 `TestCaseLogger`，[配置转换](../src/jolink_runtime/launch/test_execution.py)
-统一写成 `junit4_listeners`，[Runner](../java/test-runner/src/net/jolink/runtime/test/TestRunner.java)
-在启动测试前拒绝，返回 `TEST_RUNNER_FAILED`，重开仍失败。应用使用 Maven 后端，重启后 HTTP 1 → 2。
-后续按实际测试框架传递并验证回调，不能移除监听器来宣称选测通过。
+原先统一写成 `junit4_listeners`，[Runner](../java/test-runner/src/net/jolink/runtime/test/TestRunner.java)
+在启动测试前拒绝，返回 `TEST_RUNNER_FAILED`。Gradle 的不同表现是只导出了 TestNG 框架名，
+没导出声明的监听器；最小复现中依赖回调的测试失败，另一项因没检查回调仍然通过。
+
+两边现在都将声明交给实际的测试框架。原项目 Fast Test 2/2，两个 `BEFORE` 各一次；
+暖跑和重开 MCP 后均编 0。原 ECJ 推断差异仍在，测试及临时 HTTP 入口都使用 Maven 后端，
+重启前后 1.2.3 → 2.3.4。见[监听器交叉验证](../tests/e2e/test_listener_lifecycle.py)。
+
+- **构建回调**：Gradle 的上游 `afterTask` 生产了 JavaCompile 明确声明的 classes 目录内附加资源。
+  原生能读到，修复前应用读到 `missing-marker-A`。4.10.2、8.14、9.4.1 现均只保留上游
+  原生生产，下游仍走 JDT；上游无改动复用，改下游不重跑生产任务，修改上游后测试与 HTTP 更新。
+  [用例](../tests/e2e/test_gradle_compile_actions.py)同时覆盖只有任务图观察、没有额外输出时不扩大回退。
+  未声明的任意副作用不能由这条规则推断，未执行的原生任务也不伪造回调。
+- **应用回调**：Spring Boot 2.7.18 同源 Maven / Gradle 临时工程，验证
+  `spring.factories`、`ApplicationReadyEvent` 和业务事件。Fast Test 暖跑编 0，改两个监听方法
+  所在的单文件编 1。HTTP 看到的启动值／业务值依次是 A/A、HotSwap 后 A/B、真正重启后 B/B。
+  [DevTools 回归](../tests/e2e/test_devtools_restart.py)另覆盖启动时的上下文刷新。
+
+### 监听器修复后的独立盲测（2026-12-20）
+
+先冻结实现，再挑选非监听器主题的仓库。原选测使用未加入口的项目，库的启动与重启另用
+临时 HTTP 调用方。成功样本均检查了改动后 Fast Test 不改变旧 JVM、重启看到新值、再重启及重开复用。
+
+| 固定提交 | 原生 / Fast Test | 实测和限制 |
+|---|---|---|
+| [Joda-Money 39d5bbf](https://github.com/JodaOrg/joda-money/tree/39d5bbf91c01dcac8234cc2fb3ac167320df670c) | Maven / JDK 21，`TestMoney` 314 / 314 | JDT，HTTP USD 1.20 → USD 2.30。初次临时入口引用了项目未读的 `jdk.httpserver`，改用仅依赖 `java.base` 的入口，未改模块声明。 |
+| [Mapbox Java 8d0d324](https://github.com/mapbox/mapbox-java/tree/8d0d324b1afac7c6ee2844366bae5061e572835d) | Gradle 6.5.1 / JDK 11，`services-geojson / PointTest` 均未执行 | **待处理**：MCP 在 Wrapper 阶段因 configuration-cache 不接受 `false`（要求 OFF/ON/WARN）失败；原生另在 sdk-registry 0.7.0 的私服收到 401。两项分开处理，未验证启动。 |
+| [JsonPath 62a4c9f](https://github.com/json-path/JsonPath/tree/62a4c9f0f65ba3f625aa0867d64c528ba72d09ec) | Gradle 8.5 / JDK 17，`json-path / FilterTest` 54 / 54 | JDT，HTTP 1.2.3 → 2.3.4。离线缺 JUnit Platform Launcher 1.10.1，联网补齐后通过。 |
 
 ## 12 月 20 日：RefactorFirst · 单独的 javac 调度参数触发原生编译（0.1.0a12 基线）
 

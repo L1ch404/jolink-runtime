@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'io.jolink'
-version = '0.1.0-modules34'
+version = '0.1.0-modules35'
 
 // Share Java source selection and compiler policy between both Java 8 probes.
 compileJava.source('../maven-probe/src/main/java/io/jolink/compiler')

@@ -136,10 +136,18 @@ final class JavaCompileActions {
 
     void describe(JavaCompile task, Map<String, Object> model, Map<String, Object> stage) throws Exception {
         List<String> arguments = configuredArguments(task, model);
+        // A task-graph listener can publish an extra file on the runtime
+        // classpath without adding a task action. Only the owning compile
+        // task can produce it. A graph listener alone is not a reason to switch.
+        java.nio.file.Path classes = JavaTaskCompatibility.destination(task).getCanonicalFile().toPath();
         boolean custom = arguments == null;
+        for (File output : task.getOutputs().getFiles().getFiles()) {
+            java.nio.file.Path path = output.getCanonicalFile().toPath();
+            if (!path.equals(classes) && path.startsWith(classes)) custom = true;
+        }
         if (custom) model.put("customCompileActions", true);
         List<CommandLineArgumentProvider> providers = task.getOptions().getCompilerArgumentProviders();
-        if (custom) arguments = task.getOptions().getAllCompilerArgs();
+        if (arguments == null) arguments = task.getOptions().getAllCompilerArgs();
         model.put("compilerArgsPrivate", arguments);
         // A processor may keep its own state under the task's temporary
         // directory. Only redirect files Gradle actually declares as outputs.

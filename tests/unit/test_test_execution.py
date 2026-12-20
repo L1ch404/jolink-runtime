@@ -81,6 +81,18 @@ def test_modern_property_container_accepts_named_property_entries(project):
     assert runtime_options(e, project)[0]["jvm_arguments"] == ("-ea", "-Dpath=folder")
 
 
+@pytest.mark.parametrize("kind", ["unit", "it"])
+def test_listener_names_belong_to_the_selected_execution_not_a_compiler(project, kind):
+    properties = """<properties>
+        <property><name>listener</name><value>demo.Z, demo.A</value></property>
+        <property><name>usedefaultlisteners</name><value>false</value></property>
+    </properties>"""
+    options, changes = runtime_options(execution(kind, extra=properties), project)
+    assert options["framework_options"] == {"listeners": "demo.Z, demo.A", "use_default_listeners": "false"}
+    assert "framework" not in options and not changes
+    assert not runtime_options(execution(kind), project)[0]["framework_options"]
+
+
 def test_development_policy_reports_fork_isolation_changes(project):
     e = execution(
         extra="<forkCount>0</forkCount><reuseForks>false</reuseForks><parallel>none</parallel>"

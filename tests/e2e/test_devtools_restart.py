@@ -19,19 +19,23 @@ APP = """package example;
 import java.util.UUID;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.web.bind.annotation.*;
 
 @SpringBootApplication
 @RestController
 public class App {
     private static final String INITIALIZATION = UUID.randomUUID().toString();
+    private volatile String initialReply;
+    @EventListener public void initialized(ContextRefreshedEvent event) { initialReply = Reply.value(); }
     public static void main(String[] args) { SpringApplication.run(App.class, args); }
     @GetMapping("/")
     public String state() {
         return Reply.value() + "|" + INITIALIZATION + "|" +
             System.getProperty("spring.devtools.restart.enabled") + "|" +
             System.getProperty("fixture.flag", "missing") + "|" +
-            App.class.getClassLoader().getClass().getName();
+            App.class.getClassLoader().getClass().getName() + "|" + initialReply;
     }
 }
 """
@@ -149,6 +153,7 @@ public class ReplyTest {
                     original = await anyio.to_thread.run_sync(http_state)
                     assert original[0] == "v1" and original[2:4] == ["false", "missing"], original
                     assert "RestartClassLoader" not in original[4], original
+                    assert original[5] == "v1", original
                     assert (await fast_test(session)).get("passed") is True
 
                     # Fast Test has a separate bin. Its failed compilation must
@@ -171,6 +176,7 @@ public class ReplyTest {
                     assert recovered.get("ok") and recovered.get("apply_method") == "hotswap", recovered
                     assert recovered.get("build_kind") == "INCREMENTAL", recovered
                     assert recovered.get("compiled_source_count") == 1, recovered
+                    # Redefinition changes future calls, not the already-delivered startup event.
                     changed = ["v2", *original[1:]]
                     await assert_unchanged(session, pid, changed)
 
@@ -190,6 +196,7 @@ public class ReplyTest {
                         state = await anyio.to_thread.run_sync(http_state)
                         assert state[0] == "v2" and state[2:4] == [enabled, flag], state
                         assert state[1] != changed[1], state
+                        assert state[5] == "v2", state
                         assert ("RestartClassLoader" in state[4]) is (enabled == "true"), state
                         pid, changed = restarted["pid"], state
                 finally:
@@ -205,6 +212,7 @@ public class ReplyTest {
                     state = await anyio.to_thread.run_sync(http_state)
                     assert state[0] == "v2" and state[2:4] == ["false", "missing"], state
                     assert "RestartClassLoader" not in state[4], state
+                    assert state[5] == "v2", state
                     reused = await fast_test(session)
                     assert reused.get("passed") is True and reused["compiled_source_count"] == 0, reused
                 finally:
