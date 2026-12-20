@@ -29,7 +29,7 @@ def test_registered_target_jdk_crosses_test_launch_and_reopen(tmp_path, location
         path.write_text(text)
     write(project / "pom.xml", f'''<project><modelVersion>4.0.0</modelVersion>
 <groupId>example</groupId><artifactId>target-jdk</artifactId><version>1</version>
-<properties><maven.compiler.source>{level}</maven.compiler.source><maven.compiler.target>{level}</maven.compiler.target></properties>
+<properties><maven.compiler.release>{level}</maven.compiler.release></properties>
 <dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies>
 <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>3.11.0</version></plugin></plugins></build></project>''')
     write(project / "src/main/java/example/App.java", '''package example;
@@ -60,7 +60,7 @@ public class App {
         jars = [Path.home() / ".m2/repository" / p for p in (
             "junit/junit/4.13.2/junit-4.13.2.jar", "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar")]
         write(project / "build.gradle", f'''plugins {{ id 'java' }}
-java {{sourceCompatibility=JavaVersion.toVersion('{level}');targetCompatibility=JavaVersion.toVersion('{level}')}}
+tasks.withType(JavaCompile).configureEach {{ options.release = {level} }}
 dependencies {{testImplementation files({','.join(json.dumps(p.as_posix()) for p in jars)})}}
 ''')
     home = tmp_path / "home"

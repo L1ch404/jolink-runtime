@@ -36,13 +36,17 @@ final class ModuleWorkspace {
             String prefix = name + ".";
             String processors = properties.getProperty(prefix + "processors");
             String tests = properties.getProperty(prefix + "tests");
+            String level = properties.getProperty(prefix + "level");
             module.configureModules(properties.getProperty(prefix + "module_path"),
                     properties.getProperty(prefix + "patch_module"),
                     properties.getProperty(prefix + "add_reads"), properties.getProperty(prefix + "add_exports"),
                     properties.getProperty(prefix + "add_modules"), Boolean.parseBoolean(properties.getProperty(prefix + "enable_preview")));
+            module.configureCompilerTarget(
+                    properties.getProperty(prefix + "target_level", level),
+                    Boolean.parseBoolean(properties.getProperty(prefix + "release")));
             module.initialize(Paths.get(properties.getProperty(prefix + "classpath")),
                     properties.getProperty(prefix + "encoding"),
-                    properties.getProperty(prefix + "level"),
+                    level,
                     Boolean.parseBoolean(properties.getProperty(prefix + "parameters")),
                     processors == null ? null : Paths.get(processors),
                     tests == null ? null : Paths.get(tests), reopened);

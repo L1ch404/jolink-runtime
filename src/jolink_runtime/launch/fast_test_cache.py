@@ -23,7 +23,7 @@ from .configuration_inputs import (
 from .probe_configuration import recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v46" if build_system == "maven" else "jolink.fast-test-world.v39"
+    return "jolink.fast-test-world.v47" if build_system == "maven" else "jolink.fast-test-world.v40"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -130,6 +130,8 @@ class FastTestCache:
                     target_java_home=Path(world["target_java_home"]),
                     source_encoding=world["source_encoding"],
                     source_level=int(world["source_level"]),
+                    target_level=int(world["target_level"]) if world.get("target_level") is not None else None,
+                    release_level=int(world["release_level"]) if world.get("release_level") is not None else None,
                     generated_source_directory=Path(world["generated_source_directory"])
                         if world.get("generated_source_directory") else None,
                     processor_source_roots=_paths(world["processor_source_roots"])
@@ -189,6 +191,7 @@ class FastTestCache:
                 "resource_roots": values(world.resource_roots),
                 "target_java_home": str(world.target_java_home),
                 "source_encoding": world.source_encoding, "source_level": world.source_level,
+                "target_level": world.target_level, "release_level": world.release_level,
                 "generated_source_directory": str(world.generated_source_directory)
                     if world.generated_source_directory is not None else None,
                 "processor_source_roots": values(world.processor_source_roots)

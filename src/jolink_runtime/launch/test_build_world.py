@@ -36,6 +36,8 @@ class JavaTestBuildWorld:
     javac_executable: Path
     configuration_inputs: tuple[Path, ...]  # Persistent originals, not effective POMs or resources.
     configuration_environment_names: tuple[str, ...]
+    target_level: int | None = None
+    release_level: int | None = None
     upstream_source_roots: tuple[Path, ...] = ()
     worker_min_heap_mb: int = 64
     worker_max_heap_mb: int = 2048

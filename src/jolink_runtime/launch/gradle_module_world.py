@@ -9,7 +9,7 @@ from pathlib import Path
 from .compiler_profile import classify_compiler_arguments
 from .compiler_backend import JDT_FAILED
 from .gradle_backend import source_sets
-from .jdt_compile_session import JdtCompileError, select_target_system_home
+from .jdt_compile_session import JdtCompileError, SUPPORTED_JAVA_LEVELS, resolve_compile_platform, select_target_system_home
 from .module_configuration import module_configuration, unrepresented_patches
 
 
@@ -133,46 +133,57 @@ def _native_reason(model, scopes, candidates):
         if task.get("fileBackedCompilerArguments") or task.get("compilerArgumentProvidersUnmodeled"):
             return "DYNAMIC_COMPILER_INPUT"
         profile = classify_compiler_arguments(task["compilerArgsPrivate"])
-        level = _target_level(task)
+        source_level, target_level, release_level = _compiler_levels(task)
+        if source_level not in SUPPORTED_JAVA_LEVELS or target_level not in SUPPORTED_JAVA_LEVELS or source_level > target_level:
+            return "LEGACY_JAVA_LEVEL"
         home = Path(task["compilerJavaHome"])
-        if profile.add_modules and task.get("compilerJavaVersion") != level:
-            # A newer javac's system modules aren't the API of an older --release.
+        effective_release = release_level
+        if profile.add_modules:
             try:
-                home = select_target_system_home((home,), level)
+                home, effective_release = resolve_compile_platform(
+                    home,
+                    compiler_major=task.get("compilerJavaVersion"),
+                    target_level=target_level,
+                    release_level=release_level,
+                )
             except JdtCompileError:
                 return "JAVAC_MODULE_RESOLUTION"
-        if reason := profile.native_reason(level, home, task.get("jpms")):
+        if reason := profile.native_reason(target_level, home, task.get("jpms"), release_level=effective_release):
             return reason
     if mixed_sources_present(candidates):
         return "MIXED_LANGUAGE_SOURCES"
     return None
 
 
-def _target_level(task):
-    return int(str(task.get("release") or task["targetCompatibility"]).removeprefix("1."))
+def _level_int(value) -> int:
+    return int(str(value).removeprefix("1."))
+
+
+def _compiler_levels(task) -> tuple[int, int, int | None]:
+    release = task.get("release")
+    if release is not None:
+        level = _level_int(release)
+        return level, level, level
+    target = _level_int(task["targetCompatibility"])
+    source = _level_int(task.get("sourceCompatibility") or target)
+    return source, target, None
 
 
 def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None) -> dict:
     from .gradle_runtime_build_world import _processor_facts
 
     args = task["compilerArgsPrivate"]
-    level = _target_level(task)
+    source_level, target_level, release_level = _compiler_levels(task)
+    compiler_home = Path(task["compilerJavaHome"])
     if native:
         # Gradle evaluates the actual toolchains, compiler plugins and APT; do
         # not translate them into ECJ options or claim checks were skipped.
-        # Prefer the project's target for an implicit application JVM, but do
-        # not require a separate platform installation to run native Gradle.
-        home = Path(task["compilerJavaHome"])
-        try:
-            home = select_target_system_home((home,), level)
-        except JdtCompileError as error:
-            if error.error_code not in {"JDT_TARGET_PLATFORM_UNAVAILABLE", "JDT_TARGET_PLATFORM_UNSUPPORTED"}:
-                raise
         return dict(**module_configuration(task.get("jpms", {}), classify_compiler_arguments(args),
                                            basedir=task.get("projectDirectory", ".")),
-                    source_encoding=task["encoding"], source_level=level,
+                    source_encoding=task["encoding"], source_level=source_level,
+                    target_level=target_level, release_level=release_level,
                     method_parameters="-parameters" in args,
-                    target_java_home=str(home),
+                    target_java_home=str(compiler_home),
                     processor_entries=[], lombok_entries=[])
     profile = classify_compiler_arguments(args)
     if profile.unresolved_arguments or task.get("compilerArgumentProvidersUnmodeled"):
@@ -190,19 +201,25 @@ def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None)
         if not is_lombok or profile.processor_names:
             processors.append(path)
     outputs = task.get("processorTemporaryOutputs", {})
+    target_home, effective_release = resolve_compile_platform(
+        compiler_home,
+        compiler_major=task.get("compilerJavaVersion"),
+        target_level=target_level,
+        release_level=release_level,
+    )
     return {
         **module_configuration(task.get("jpms", {}), profile, basedir=task.get("projectDirectory", ".")),
         "skipped_compiler_checks": list(profile.skipped_checks),
-        "source_level": level,
+        "source_level": source_level,
+        "target_level": target_level,
+        "release_level": effective_release,
         "generated_source_directory": task.get("generatedSourceOutputDirectory"),
         "processor_source_roots": task.get("sourcePath"),
         # Unlike Maven, Gradle normally keeps resources outside CLASS_OUTPUT.
         "processor_output_roots": [task["destinationDirectory"]]
         if processors and task["destinationDirectory"] in resources else [],
         "source_encoding": task["encoding"],
-        "target_java_home": str(
-            select_target_system_home((Path(task["compilerJavaHome"]),), level)
-        ),
+        "target_java_home": str(target_home),
         "method_parameters": profile.method_parameters,
         "processor_entries": processors,
         "lombok_entries": lombok,

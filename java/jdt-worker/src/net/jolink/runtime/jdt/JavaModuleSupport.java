@@ -16,7 +16,7 @@ import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jdt.core.IClasspathAttribute;
-import org.eclipse.jdt.internal.core.builder.ClasspathJrt;
+import org.eclipse.jdt.internal.core.builder.ClasspathLocation;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTParser;
@@ -33,6 +33,11 @@ final class JavaModuleSupport {
     private List<String> exports = List.of();
     private List<String> additionalRoots = List.of();
     private boolean moduleMode;
+    private String releaseVersion;
+
+    void setRelease(String release) {
+        releaseVersion = release == null || release.isEmpty() ? null : release;
+    }
 
     void configure(String modulePathFile, String patchModule, String readsFile, String exportsFile,
                    String rootsFile) throws Exception {
@@ -82,8 +87,9 @@ final class JavaModuleSupport {
         if (platform) {
             if (!additionalRoots.isEmpty()) {
                 // LIMIT_MODULES replaces the default roots; javac --add-modules extends them.
-                // Ask the project's target JRT, not the Worker JVM, for the defaults.
-                Set<String> selected = new LinkedHashSet<>(new ClasspathJrt(entry, null, null).getModuleNames(null));
+                // Ask the project's target JRT (or its ct.sym release), not the Worker JVM, for the defaults.
+                Set<String> selected = new LinkedHashSet<>(
+                        ClasspathLocation.forJrtSystem(entry, null, null, releaseVersion).getModuleNames(null));
                 selected.addAll(additionalRoots);
                 result.add(JavaCore.newClasspathAttribute(IClasspathAttribute.LIMIT_MODULES, String.join(",", selected)));
             }

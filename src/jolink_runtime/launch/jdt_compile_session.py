@@ -22,6 +22,7 @@ import urllib.parse
 import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -737,6 +738,7 @@ class JdtBuildWorldPlan:
     configuration_inputs: tuple[Path, ...]
     configuration_environment_names: tuple[str, ...]
     javac_executable: Path
+    release_level: int | None = None
     method_parameters: bool = False
     freshness_entries: tuple[Path, ...] = ()
     resource_roots: tuple[Path, ...] = ()
@@ -852,25 +854,120 @@ def discover_java8_system_entries(java_home: Path) -> tuple[Path, ...]:
     return tuple(entries)
 
 
+def _ct_sym_release_code(level: int) -> str:
+    return str(level) if level < 10 else chr(65 + level - 10)
+
+
+@lru_cache(maxsize=32)
+def _inspect_ct_sym(path_text: str, mtime_ns: int, size: int) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    releases: set[str] = set()
+    modules_by_code: dict[str, set[str]] = {}
+    with zipfile.ZipFile(path_text) as archive:
+        for name in archive.namelist():
+            parts = name.split("/")
+            codes = parts[0]
+            if not codes:
+                continue
+            for code in codes:
+                releases.add(code)
+            if len(parts) >= 3 and parts[2] == "module-info.sig":
+                for code in codes:
+                    modules_by_code.setdefault(code, set()).add(parts[1])
+    return frozenset(releases), {code: frozenset(mods) for code, mods in modules_by_code.items()}
+
+
+def _ct_sym_info(java_home: Path) -> tuple[frozenset[str], dict[str, frozenset[str]]] | None:
+    try:
+        home = java_home.expanduser().resolve(strict=True)
+        if not (home / "lib/jrt-fs.jar").is_file():
+            return None
+        ct_sym = home / "lib/ct.sym"
+        if not ct_sym.is_file():
+            return None
+        stat = ct_sym.stat()
+        return _inspect_ct_sym(str(ct_sym), stat.st_mtime_ns, stat.st_size)
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
+def ct_sym_release_supported(java_home: Path, release_level: int) -> bool:
+    info = _ct_sym_info(java_home)
+    if info is None:
+        return False
+    return _ct_sym_release_code(int(release_level)) in info[0]
+
+
+def ct_sym_modules(java_home: Path, release_level: int) -> frozenset[str] | None:
+    info = _ct_sym_info(java_home)
+    if info is None:
+        return None
+    code = _ct_sym_release_code(int(release_level))
+    if code not in info[0]:
+        return None
+    return info[1].get(code, frozenset())
+
+
 def discover_target_system_entries(
     java_home: Path,
-    target_level: int,
+    target_level: int = 8,
 ) -> tuple[Path, ...]:
-    if int(target_level) == 8:
-        return discover_java8_system_entries(java_home)
-    if 9 <= int(target_level) <= 26:
-        home = java_home.expanduser().resolve(strict=True)
-        jrt = home / "lib/jrt-fs.jar"
-        if not jrt.is_file():
-            raise JdtCompileError(
-                "JDT_TARGET_PLATFORM_UNAVAILABLE",
-                "The target JDK has no jrt-fs.jar system image.",
-            )
+    level = int(target_level)
+    if level not in SUPPORTED_JAVA_LEVELS:
+        raise JdtCompileError(
+            "JDT_TARGET_PLATFORM_UNSUPPORTED",
+            "The product JDT model supports Java target 8 through 26.",
+        )
+    home = java_home.expanduser().resolve(strict=True)
+    jrt = home / "lib/jrt-fs.jar"
+    if jrt.is_file():
         return (jrt,)
+    if level == 8:
+        return discover_java8_system_entries(home)
     raise JdtCompileError(
-        "JDT_TARGET_PLATFORM_UNSUPPORTED",
-        "The product JDT model supports Java target 8 through 26.",
+        "JDT_TARGET_PLATFORM_UNAVAILABLE",
+        "The target JDK has no jrt-fs.jar system image.",
     )
+
+
+def resolve_compile_platform(
+    compiler_home: Path,
+    *,
+    compiler_major: int | None,
+    target_level: int,
+    release_level: int | None,
+    preferred: Iterable[Path] = (),
+) -> tuple[Path, int | None]:
+    """Choose the system library JDK and whether JDT --release (ct.sym) is active.
+
+    - Without --release (source/target only), javac compiles against the active
+      compiler JDK's own standard library while emitting target_level bytecode.
+    - With --release N, use the compiler JDK's ct.sym when available (matching
+      native javac --release N without requiring an older JDK installation), or
+      fall back to an installed JDK N target platform.
+    """
+    target = int(target_level)
+    if target not in SUPPORTED_JAVA_LEVELS:
+        raise JdtCompileError(
+            "JDT_TARGET_PLATFORM_UNSUPPORTED",
+            "The bundled JDT supports target 8 through 26.",
+        )
+    home = compiler_home.expanduser().resolve(strict=False)
+    if release_level is None:
+        return home, None
+    release = int(release_level)
+    if release not in SUPPORTED_JAVA_LEVELS:
+        raise JdtCompileError(
+            "JDT_TARGET_PLATFORM_UNSUPPORTED",
+            "The bundled JDT supports target 8 through 26.",
+        )
+    major = compiler_major
+    if major is None and home.is_dir():
+        major = JavaToolchainCandidate.from_home(home, "compile_platform").major_version
+    if major == release:
+        return home, None
+    if major is not None and major > release and ct_sym_release_supported(home, release):
+        return home, release
+    return select_target_system_home((home, *preferred), release), None
 
 
 def select_target_system_home(
@@ -957,6 +1054,8 @@ class PersistentJdtCompileSession:
         classpath_entries: Sequence[Path],
         source_encoding: str,
         source_level: int = 8,
+        target_level: int | None = None,
+        release_level: int | None = None,
         method_parameters: bool = False,
         test_source_roots: Sequence[Path] = (),
         baseline_test_source_roots: Sequence[Path] | None = None,
@@ -1031,6 +1130,19 @@ class PersistentJdtCompileSession:
                 "The product JDT Worker supports source level 8 through 26.",
             )
         self.source_level = int(source_level)
+        effective_target = self.source_level if target_level is None else int(target_level)
+        if effective_target not in SUPPORTED_JAVA_LEVELS or effective_target < self.source_level:
+            raise JdtCompileError(
+                "JDT_TARGET_LEVEL_UNSUPPORTED",
+                "The product JDT Worker supports target level 8 through 26 at or above source level.",
+            )
+        self.target_level = effective_target
+        if release_level is not None and int(release_level) not in SUPPORTED_JAVA_LEVELS:
+            raise JdtCompileError(
+                "JDT_TARGET_PLATFORM_UNSUPPORTED",
+                "The product JDT Worker supports release level 8 through 26.",
+            )
+        self.release_level = int(release_level) if release_level is not None else None
         self.method_parameters = bool(method_parameters)
         self.processor_entries = tuple(
             path.expanduser().resolve(strict=True) for path in processor_entries
@@ -1930,11 +2042,15 @@ class PersistentJdtCompileSession:
             self.source_encoding,
             "--source-level",
             str(self.source_level),
+            "--target-level",
+            str(self.target_level),
             "--parameters",
             "true" if self.method_parameters else "false",
             "--instrumentation",
             "enabled",
         ]
+        if self.release_level is not None:
+            command.extend(["--release", "true"])
         if processor_file is not None:
             command.extend(["--apt-processors-file", str(processor_file)])
         if self.processor_names or self.processor_options:
@@ -2292,6 +2408,9 @@ __all__ = [
     "PersistentJdtCompileSession",
     "discover_java8_system_entries",
     "discover_target_system_entries",
+    "ct_sym_release_supported",
+    "ct_sym_modules",
+    "resolve_compile_platform",
     "select_target_system_home",
     "resource_tree_fingerprint",
 ]

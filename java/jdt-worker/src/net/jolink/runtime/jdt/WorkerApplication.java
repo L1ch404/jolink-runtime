@@ -77,6 +77,18 @@ public final class WorkerApplication implements IApplication {
 
     void useProjectName(String name) { projectName = name; }
     private boolean enablePreview;
+    private String targetLevel;
+    private boolean releaseEnabled;
+
+    static String jdtVersion(String level) {
+        return "8".equals(level) ? JavaCore.VERSION_1_8 : level;
+    }
+
+    void configureCompilerTarget(String target, boolean release) {
+        targetLevel = target;
+        releaseEnabled = release;
+        javaModules.setRelease(release && target != null && !target.isEmpty() ? jdtVersion(target) : null);
+    }
 
     void configureModules(String paths, String patch, String reads, String exports, String roots, boolean preview) throws Exception {
         javaModules.configure(paths, patch, reads, exports, roots);
@@ -286,11 +298,16 @@ public final class WorkerApplication implements IApplication {
             return Integer.valueOf(2);
         }
         String sourceLevel = arguments.getOrDefault("source-level", "8");
-        if (!JavaCore.isJavaSourceVersionSupportedByCompiler(
-                "8".equals(sourceLevel) ? JavaCore.VERSION_1_8 : sourceLevel)) {
+        if (!JavaCore.isJavaSourceVersionSupportedByCompiler(jdtVersion(sourceLevel))) {
             emitError("INVALID_SOURCE_LEVEL", "Unsupported source level.");
             return Integer.valueOf(2);
         }
+        String targetLevelArg = arguments.getOrDefault("target-level", sourceLevel);
+        if (!JavaCore.isJavaSourceVersionSupportedByCompiler(jdtVersion(targetLevelArg))) {
+            emitError("INVALID_TARGET_LEVEL", "Unsupported target level.");
+            return Integer.valueOf(2);
+        }
+        boolean releaseArg = "true".equalsIgnoreCase(arguments.getOrDefault("release", "false"));
         boolean methodParameters = "true".equalsIgnoreCase(
                 arguments.getOrDefault("parameters", "false"));
         instrumentationEnabled = !"disabled".equals(
@@ -303,6 +320,7 @@ public final class WorkerApplication implements IApplication {
             configureModules(arguments.get("module-path-file"), arguments.get("patch-module"),
                     arguments.get("add-reads-file"), arguments.get("add-exports-file"),
                     arguments.get("add-modules-file"), Boolean.parseBoolean(arguments.get("enable-preview")));
+            configureCompilerTarget(targetLevelArg, releaseArg);
             initialize(
                     Paths.get(systemLibrariesFile),
                     sourceEncoding,
@@ -567,11 +585,13 @@ public final class WorkerApplication implements IApplication {
                 option.setValue(JavaCore.IGNORE);
             }
         }
-        String compliance = "8".equals(sourceLevel) ? JavaCore.VERSION_1_8 : sourceLevel;
-        JavaCore.setComplianceOptions(compliance, options);
-        options.put(JavaCore.COMPILER_SOURCE, compliance);
-        options.put(JavaCore.COMPILER_COMPLIANCE, compliance);
-        options.put(JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, compliance);
+        String source = jdtVersion(sourceLevel);
+        String target = jdtVersion(targetLevel == null || targetLevel.isEmpty() ? sourceLevel : targetLevel);
+        JavaCore.setComplianceOptions(target, options);
+        options.put(JavaCore.COMPILER_SOURCE, source);
+        options.put(JavaCore.COMPILER_COMPLIANCE, target);
+        options.put(JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, target);
+        options.put(JavaCore.COMPILER_RELEASE, releaseEnabled ? JavaCore.ENABLED : JavaCore.DISABLED);
         // Development output keeps source/line/local metadata for JDWP, even
         // when the native build disables debug information for release classes.
         options.put(JavaCore.COMPILER_SOURCE_FILE_ATTR, JavaCore.GENERATE);

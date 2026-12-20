@@ -466,6 +466,8 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         target_java_home=home,
         source_encoding=target["source_encoding"],
         source_level=target["source_level"],
+        target_level=target.get("target_level", target["source_level"]),
+        release_level=target.get("release_level"),
         generated_source_directory=Path(target["generated_source_directory"])
             if target.get("generated_source_directory") else None,
         processor_source_roots=tuple(Path(p) for p in target["processor_source_roots"])

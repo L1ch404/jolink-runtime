@@ -129,7 +129,7 @@ class CompilerArgumentProfile:
                   ("warnings_as_errors", "-Werror"), ("fail_on_warning", "failOnWarning"))
         return tuple(label for category, label in checks if category in categories)
 
-    def native_reason(self, level=None, java_home=None, jpms=None) -> str | None:
+    def native_reason(self, level=None, java_home=None, jpms=None, *, release_level=None) -> str | None:
         if self.unresolved_arguments:
             return "UNMAPPED_COMPILER_ARGUMENT"
         if self.enable_preview:
@@ -138,11 +138,19 @@ class CompilerArgumentProfile:
                 return "JAVAC_PREVIEW_LEVEL"
         if self.add_modules:
             jpms = jpms or {}
-            if (not level or level < 9 or not java_home or self.patch_modules
+            effective = release_level if release_level is not None else level
+            if (not effective or effective < 9 or not java_home or self.patch_modules
                     or jpms.get("moduleName") or jpms.get("patchModule")):
                 return "JAVAC_MODULE_RESOLUTION"
             # A JDT limit-modules entry silently discards nonexistent names.
             # Only translate known system roots, never aggregators or module-path artifacts.
+            if release_level is not None:
+                from .jdt_compile_session import ct_sym_modules
+                modules = ct_sym_modules(Path(java_home), int(release_level))
+                if modules is not None:
+                    if not set(self.add_modules).issubset(modules):
+                        return "JAVAC_MODULE_RESOLUTION"
+                    return None
             try:
                 release = (Path(java_home) / "release").read_text(encoding="utf-8")
             except OSError:

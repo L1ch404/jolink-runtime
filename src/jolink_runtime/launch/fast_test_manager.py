@@ -53,6 +53,7 @@ from .jdt_compile_session import (
     SUPPORTED_JAVA_LEVELS,
     JdtCompileError,
     PersistentJdtCompileSession,
+    resolve_compile_platform,
     select_target_system_home,
 )
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
@@ -1140,13 +1141,12 @@ class FastTestManager:
         main_scope = probe_compiler_scope(effective_project, snapshot)
         compiler_model, main_jdk, _ = compiler_environment(self._maven, main_scope, snapshot, build_jdk)
         if not compiler_model["native_legacy"] and (
-            compiler_model["source_level"]
-            != compiler_model["target_level"]
+            compiler_model["source_level"] not in SUPPORTED_JAVA_LEVELS
             or compiler_model["target_level"] not in SUPPORTED_JAVA_LEVELS
         ):
             raise FastTestManagerError(
                 "FAST_TEST_JAVA_LEVEL_UNSUPPORTED",
-                "Fast Test supports equal Java 8 through 26 source/target levels.",
+                "Fast Test supports Java 8 through 26 source/target levels.",
                 context={
                     "source_level": compiler_model["source_level"],
                     "target_level": compiler_model["target_level"],
@@ -1155,10 +1155,11 @@ class FastTestManager:
         test_scope = probe_compiler_scope(effective_project, snapshot, test=True)
         test_model, test_jdk, _ = compiler_environment(self._maven, test_scope, snapshot, build_jdk, test=True)
         if not test_model["native_legacy"] and (
-            test_model["source_level"] != test_model["target_level"] or test_model["target_level"] not in SUPPORTED_JAVA_LEVELS
+            test_model["source_level"] not in SUPPORTED_JAVA_LEVELS
+            or test_model["target_level"] not in SUPPORTED_JAVA_LEVELS
         ):
             raise FastTestManagerError("FAST_TEST_JAVA_LEVEL_UNSUPPORTED",
-                "The bundled JDT supports equal Java 8 through 26 test source/target levels.",
+                "The bundled JDT supports Java 8 through 26 test source/target levels.",
                 context={"scope": "test", **test_model})
         for label, processing in (
             ("main", main_processing),
@@ -1240,9 +1241,26 @@ class FastTestManager:
         target = next((m for m in snapshot.get("moduleWorlds", ()) if Path(m["module_root"]) == module.directory), {})
         if target.get("target_java_home"):
             target_java_home = Path(target["target_java_home"])
+            release_level = target.get("release_level")
+        elif compiler_model["native_legacy"]:
+            target_java_home, release_level = main_jdk.home, None
         else:
-            target_java_home = main_jdk.home if compiler_model["native_legacy"] else self._select_target_java(
-                preferences, main_jdk, target_level=target_level)
+            try:
+                target_java_home, release_level = resolve_compile_platform(
+                    main_jdk.home,
+                    compiler_major=main_jdk.major_version,
+                    target_level=target_level,
+                    release_level=compiler_model["release_level"],
+                    preferred=tuple(
+                        path for paths in preferences.jdk_homes_by_name.values() for path in paths
+                    ),
+                )
+            except JdtCompileError as error:
+                raise FastTestManagerError(
+                    "FAST_TEST_TARGET_JDK_UNAVAILABLE",
+                    str(error),
+                    context={"target_level": target_level},
+                ) from error
         # A newer toolchain may produce classes the Maven JVM cannot load.
         # Explicit Runner and Surefire choices still win in run_test_executions.
         runner = build_jdk
@@ -1291,6 +1309,8 @@ class FastTestManager:
             target_java_home=target_java_home,
             source_encoding=self._maven._source_encoding(main_scope),
             source_level=compiler_model["source_level"],
+            target_level=target.get("target_level", target_level),
+            release_level=release_level,
             generated_source_directory=Path(snapshot["generatedSourceOutputDirectory"])
                 if snapshot.get("generatedSourceOutputDirectory") else None,
             processor_source_roots=tuple(Path(p) for p in snapshot["compileSourceRoots"]),

@@ -27,8 +27,8 @@ def jdt_preference(name, values) -> bool:
     return bool(values) and name in defaults and all(v.lower() == defaults[name] for v in values)
 
 
-def native_compiler_required(configurations, profile, *, level=None, java_home=None, jpms=None) -> bool:
-    if profile.native_reason(level, java_home, jpms):
+def native_compiler_required(configurations, profile, *, level=None, java_home=None, jpms=None, release_level=None) -> bool:
+    if profile.native_reason(level, java_home, jpms, release_level=release_level):
         return True
     for config in configurations:
         for node in config:

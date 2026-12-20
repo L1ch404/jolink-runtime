@@ -713,32 +713,9 @@ class MavenBuildSystemAdapter:
             # The bundled ECJ starts at Java 8. Maven runs its configured
             # compiler for this scope, with its own source/target/toolchain.
             platform_args = ()
-        elif build_major >= 9:
-            if release_level is None and source_level != target_level:
-                raise MavenResolutionError(
-                    LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
-                    "Different source and target levels cannot be reproduced "
-                    "with a bounded --release compilation.",
-                    retryable=False,
-                    suggested_next_step=(
-                        "Use the formal Maven build and restart the application."
-                    ),
-                )
-            platform_args = ("--release", str(target_level))
+        elif build_major >= 9 and release_level is not None:
+            platform_args = ("--release", str(release_level))
         else:
-            if not (
-                build_major == runtime_major == target_level == 8
-                and source_level <= 8
-            ):
-                raise MavenResolutionError(
-                    LaunchErrorCode.FAST_COMPILE_JDK_INCOMPATIBLE,
-                    "JDK 8 fast compilation requires build, runtime, and "
-                    "target platform 8.",
-                    retryable=False,
-                    suggested_next_step=(
-                        "Use the formal Maven build and restart the application."
-                    ),
-                )
             platform_args = (
                 "-source",
                 str(source_level),

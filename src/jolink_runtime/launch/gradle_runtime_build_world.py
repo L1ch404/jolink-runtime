@@ -16,7 +16,13 @@ from .build_world_identity import build_world_fingerprint
 from .configuration_inputs import module_preparation_fields
 from .compiler_backend import backend_selection
 from .compiler_profile import classify_compiler_arguments, skipped_compiler_checks
-from .jdt_compile_session import SUPPORTED_JAVA_LEVELS, JdtBuildWorldPlan, resource_tree_fingerprint, select_target_system_home
+from .jdt_compile_session import (
+    SUPPORTED_JAVA_LEVELS,
+    JdtBuildWorldPlan,
+    resolve_compile_platform,
+    resource_tree_fingerprint,
+    select_target_system_home,
+)
 
 
 _PROCESSOR_SERVICE = "META-INF/services/javax.annotation.processing.Processor"
@@ -384,7 +390,12 @@ def create_gradle_runtime_build_world(
             dependency_entries=dependencies,
             processor_entries=(),
             lombok_entries=tuple(lombok_entries),
-            target_java_home=select_target_system_home((target_java_home,), source_level),
+            target_java_home=resolve_compile_platform(
+                target_java_home,
+                compiler_major=compile_task.get("compilerJavaVersion"),
+                target_level=source_level,
+                release_level=compile_task.get("release"),
+            )[0],
             source_encoding=encoding,
             source_level=source_level,
             generated_source_directory=Path(compile_task["generatedSourceOutputDirectory"])
@@ -471,7 +482,8 @@ def _module_runtime_world(model, project_root, inputs, environment_names):
             if target.get("generated_source_directory") else None,
         processor_source_roots=tuple(Path(p) for p in target["processor_source_roots"])
             if target.get("processor_source_roots") is not None else None,
-        target_level=target["source_level"],
+        target_level=target.get("target_level", target["source_level"]),
+        release_level=target.get("release_level"),
         fingerprint="",  # Finalized by the shared launch configuration capture.
         configuration_inputs=configuration,
         configuration_environment_names=tuple(environment_names),

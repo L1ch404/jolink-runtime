@@ -24,7 +24,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v38" if build_system == "maven" else "jolink.project-launch-cache.v33"
+    return "jolink.project-launch-cache.v39" if build_system == "maven" else "jolink.project-launch-cache.v34"
 
 
 def _path(value: Any) -> Path:
@@ -219,6 +219,7 @@ class ProjectLaunchCache:
                 processor_source_roots=_paths(plan_raw["processor_source_roots"])
                     if plan_raw.get("processor_source_roots") is not None else None,
                 target_level=int(plan_raw["target_level"]),
+                release_level=int(plan_raw["release_level"]) if plan_raw.get("release_level") is not None else None,
                 fingerprint=str(plan_raw["fingerprint"]),
                 compilation_configuration=dict(plan_raw["compilation_configuration"]),
                 backend_selection=plan_raw.get("backend_selection"),
@@ -356,6 +357,7 @@ class ProjectLaunchCache:
                 "processor_source_roots": [str(p) for p in jdt_plan.processor_source_roots]
                     if jdt_plan.processor_source_roots is not None else None,
                 "target_level": jdt_plan.target_level,
+                "release_level": jdt_plan.release_level,
                 "fingerprint": jdt_plan.fingerprint,
                 "compilation_configuration": jdt_plan.compilation_configuration,
                 "backend_selection": jdt_plan.backend_selection,

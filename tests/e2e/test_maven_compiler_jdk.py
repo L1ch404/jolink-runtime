@@ -91,8 +91,10 @@ def test_maven_compiler_jdk_is_shared_by_launch_and_test(tmp_path, selection):
                     assert "native_compile" not in owner
                     assert Path(owner["compiler_java_home"]).samefile(java11 if split else java17)
                     assert Path(owner["test_compiler"]["compiler_java_home"]).samefile(java17)
-                    assert Path(owner["target_java_home"]).samefile(java11 if main_release == 11 else java17)
-                    assert Path(owner["test_compiler"]["target_java_home"]).samefile(java11 if test_release == 11 else java17)
+                    assert Path(owner["target_java_home"]).samefile(java11 if split else java17)
+                    assert Path(owner["test_compiler"]["target_java_home"]).samefile(java17)
+                    assert owner.get("release_level") == (11 if selection == "release" else None)
+                    assert owner["test_compiler"].get("release_level") == (11 if selection == "release" else None)
                     for _, name, major in expected:
                         output = next(cache.rglob("bin/example/" + name + ".class"))
                         assert int.from_bytes(output.read_bytes()[6:8], "big") == major

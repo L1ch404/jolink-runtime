@@ -20,7 +20,8 @@ def world_for(plan, **overrides):
             "module_root": plan.module_root, "target_java_home": plan.target_java_home,
             "main_source_roots": plan.source_roots, "main_dependencies": plan.dependency_entries,
             "test_source_roots": (), "test_dependencies": (),
-            "source_level": plan.source_level, "source_encoding": plan.source_encoding,
+            "source_level": plan.source_level, "target_level": plan.target_level,
+            "release_level": plan.release_level, "source_encoding": plan.source_encoding,
             "method_parameters": plan.method_parameters,
             "processor_entries": plan.processor_entries, "processor_names": plan.processor_names,
             "processor_options": plan.processor_options,
@@ -36,7 +37,7 @@ def world_for(plan, **overrides):
 
 @pytest.mark.parametrize("field,value", [
     ("source_roots", (Path("new-sources"),)), ("dependency_entries", (Path("new.jar"),)),
-    ("source_encoding", "GBK"), ("source_level", 17),
+    ("source_encoding", "GBK"), ("source_level", 17), ("target_level", 11), ("release_level", 8),
     ("target_java_home", Path("different-platform")), ("method_parameters", True),
     ("processor_entries", (Path("processor.jar"),)), ("processor_names", ("example.Processor",)),
     ("processor_options", {"flag": None}), ("lombok_entries", (Path("lombok.jar"),)),

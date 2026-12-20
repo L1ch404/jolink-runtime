@@ -31,7 +31,7 @@ def compilation_modules(modules):
     fields = {
         "module_root", "source_set", "source_roots", "test_source_roots", "source_patterns", "test_source_patterns",
         "output_directory", "test_output_directory", "classpath", "test_classpath",
-        "source_encoding", "source_level", "target_java_home", "method_parameters",
+        "source_encoding", "source_level", "target_level", "release_level", "target_java_home", "method_parameters",
         "processor_entries", "processor_names", "processor_options", "lombok_entries", "test_compiler",
         "generated_source_directory", "generation_stage",
         "processor_source_roots", "processor_output_roots", "processor_cache_files",
@@ -266,9 +266,10 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 )
                 return path.as_posix()
 
+            target_level = module.get("target_level") or module["source_level"]
             entries = list(
                 discover_target_system_entries(
-                    Path(module["target_java_home"]), module["source_level"]
+                    Path(module["target_java_home"]), target_level
                 )
             )
             for entry in module["classpath"]:
@@ -293,12 +294,15 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                     prefix + "classpath=" + write_paths(".classpath.txt", entries),
                     prefix + "encoding=" + module["source_encoding"],
                     prefix + "level=" + str(module["source_level"]),
+                    prefix + "target_level=" + str(target_level),
                     prefix + "scope=" + module.get("scope", "main"),
                     prefix
                     + "parameters="
                     + str(module.get("method_parameters", False)).lower(),
                 )
             )
+            if module.get("release_level") is not None:
+                properties.append(prefix + "release=true")
             if module.get("processor_entries"):
                 properties.append(
                     prefix

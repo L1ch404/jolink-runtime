@@ -82,6 +82,8 @@ def launch_compilation_configuration(plan):
         target_module=plan.module_root,
         source_roots=plan.source_roots, classpath_entries=plan.dependency_entries,
         source_encoding=plan.source_encoding, source_level=plan.source_level,
+        target_level=getattr(plan, "target_level", None) or plan.source_level,
+        release_level=getattr(plan, "release_level", None),
         method_parameters=plan.method_parameters,
         processor_entries=plan.processor_entries, processor_names=plan.processor_names,
         processor_options=plan.processor_options,
@@ -103,6 +105,8 @@ def test_compilation_configuration(world):
         source_roots=world.main_source_roots, classpath_entries=world.main_dependencies,
         test_source_roots=world.test_source_roots, test_classpath_entries=world.test_dependencies,
         source_encoding=world.source_encoding, source_level=world.source_level,
+        target_level=getattr(world, "target_level", None) or world.source_level,
+        release_level=getattr(world, "release_level", None),
         method_parameters=world.method_parameters,
         processor_entries=world.processor_entries, processor_names=world.processor_names,
         processor_options=world.processor_options, java_agents=world.java_agents,
@@ -122,7 +126,7 @@ def capture_compilation_configuration(*, target_java_home, modules=(), target_mo
         "test_source_roots": (), "test_classpath_entries": (), "extra_jvm_arguments": (),
         **options,
         "classpath_entries": (
-            *discover_target_system_entries(target_java_home, options["source_level"]),
+            *discover_target_system_entries(target_java_home, options.get("target_level") or options["source_level"]),
             *options["classpath_entries"],
         ),
     }
