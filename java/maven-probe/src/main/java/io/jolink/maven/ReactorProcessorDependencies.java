@@ -34,7 +34,7 @@ final class ReactorProcessorDependencies {
                 Xpp3Dom paths = configuration.getChild("annotationProcessorPaths");
                 if (paths == null || paths.getChildCount() == 0) continue;
                 Xpp3Dom management = configuration.getChild("annotationProcessorPathsUseDepMgmt");
-                for (String path : ProcessorPathResolver.resolve(project, resolver, session, paths,
+                for (String path : RuntimePathResolver.processors(project, resolver, session, paths,
                         management != null && Boolean.parseBoolean(management.getValue()))) {
                     MavenProject local = outputs.get(path);
                     if (local == null) continue;

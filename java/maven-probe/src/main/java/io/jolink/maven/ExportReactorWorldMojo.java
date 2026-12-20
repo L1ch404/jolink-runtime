@@ -76,7 +76,7 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
                 if (needsSelection) {
                     StringBuilder runtime = new StringBuilder();
                     TestRuntimeConfiguration.appendExecutions(runtime, selected, session, pluginManager,
-                            executionPlans, false, artifactResolver, session.getRepositorySession(), false);
+                            executionPlans, false, artifactResolver, session.getRepositorySession(), null);
                     java.nio.file.Files.write(output.toPath().resolve("test-runtime.selection"), runtime.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     return; // Python reuses its existing execution selector before preparing plugin producers.
                 }

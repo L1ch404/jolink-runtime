@@ -27,6 +27,8 @@ import org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator;
 import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.plugin.PluginParameterExpressionEvaluator;
 import org.apache.maven.project.MavenProject;
+import org.apache.maven.toolchain.Toolchain;
+import org.apache.maven.toolchain.ToolchainManager;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 
 /** Resolve each test execution independently; selecting tests never changes the compiler world. */
@@ -37,15 +39,8 @@ final class TestRuntimeConfiguration {
 
     static void appendExecutions(StringBuilder out, MavenProject project, MavenSession session,
             BuildPluginManager plugins, LifecycleExecutionPlanCalculator plans, boolean modular,
-            org.eclipse.aether.RepositorySystem resolver, org.eclipse.aether.RepositorySystemSession repositorySession)
-            throws MojoExecutionException {
-        appendExecutions(out, project, session, plugins, plans, modular, resolver, repositorySession, true);
-    }
-
-    static void appendExecutions(StringBuilder out, MavenProject project, MavenSession session,
-            BuildPluginManager plugins, LifecycleExecutionPlanCalculator plans, boolean modular,
             org.eclipse.aether.RepositorySystem resolver, org.eclipse.aether.RepositorySystemSession repositorySession,
-            boolean resolveProviders) throws MojoExecutionException {
+            ConfigurationSnapshot snapshot) throws MojoExecutionException {
         MavenProject previous = session.getCurrentProject();
         try {
             session.setCurrentProject(project);
@@ -72,11 +67,17 @@ final class TestRuntimeConfiguration {
                     ExportBuildWorldMojo.field(out, "id", artifactId + ":" + id, false);
                     ExportBuildWorldMojo.field(out, "kind", kind, true);
                     try {
-                        append(out, project, session, plugin, id, goal, kind, plugins, plans, modular);
                         String selected = System.getProperty("jolink.probe.testPlugins");
-                        if (resolveProviders && (selected == null || java.util.Arrays.asList(selected.split(",")).contains(kind))
+                        boolean resolveRuntime = snapshot != null && (selected == null || java.util.Arrays.asList(selected.split(",")).contains(kind))
                                 && !"runtime".equals(System.getProperty("jolink.probe.scope"))
-                                && Boolean.parseBoolean(project.getProperties().getProperty("jolink.probe.testSourcesRequired", "true"))) {
+                                && Boolean.parseBoolean(project.getProperties().getProperty("jolink.probe.testSourcesRequired", "true"));
+                        Xpp3Dom config = append(out, project, session, plugin, id, goal, kind, plugins, plans, modular);
+                        if (resolveRuntime) {
+                            testJvm(out, config, session, snapshot, new MojoExecution(plugin, goal, id));
+                            Xpp3Dom extra = child(config, "additionalClasspathDependencies");
+                            if (extra != null && extra.getChildCount() > 0)
+                                ExportBuildWorldMojo.stringList(out, "additionalTestClasspath",
+                                        RuntimePathResolver.testDependencies(project, resolver, repositorySession, extra), true);
                             TestProviderDependencies provider = TestProviderDependencies.resolve(plugin, project, resolver, repositorySession);
                             if (provider != null) {
                                 ExportBuildWorldMojo.stringList(out, "providerRuntimeClasspath", new ArrayList<>(provider.extra), true);
@@ -96,7 +97,19 @@ final class TestRuntimeConfiguration {
         }
     }
 
-    private static void append(StringBuilder out, MavenProject project, MavenSession session,
+    private static void testJvm(StringBuilder out, Xpp3Dom config, MavenSession session,
+            ConfigurationSnapshot snapshot, MojoExecution execution) throws Exception {
+        if (!value(config, "jvm", "").trim().isEmpty()) return;
+        ToolchainManager manager = session.getContainer().lookup(ToolchainManager.class);
+        Xpp3Dom requested = config.getChild("jdkToolchain");
+        Toolchain jdk = requested == null ? manager.getToolchainFromBuildContext("jdk", session)
+                : CompilerExecutions.requestedJdk(session, manager, requested,
+                        new PluginParameterExpressionEvaluator(session, execution), snapshot);
+        if (jdk != null || requested != null)
+            ExportBuildWorldMojo.field(out, "testJavaExecutable", jdk == null ? null : jdk.findTool("java"), true);
+    }
+
+    private static Xpp3Dom append(StringBuilder out, MavenProject project, MavenSession session,
             Plugin plugin, String id, String goal, String kind, BuildPluginManager plugins,
             LifecycleExecutionPlanCalculator plans, boolean modular) throws Exception {
             Xpp3Dom raw = project.getGoalConfiguration(plugin.getGroupId(), plugin.getArtifactId(), id, goal);
@@ -109,6 +122,11 @@ final class TestRuntimeConfiguration {
             resolve(config, evaluator);
             if (descriptor != null && !"runtime".equals(System.getProperty("jolink.probe.scope"))) {
                 excludeTestDependencies(out, project, config, session, plugins, descriptor);
+                projectPaths(config, project, evaluator);
+                // Older providers promote user properties without exposing an opt-out.
+                boolean canDisable = descriptor.getParameterMap().containsKey("promoteUserPropertiesToSystemProperties");
+                testProperties(out, session.getUserProperties(), !canDisable ||
+                        Boolean.parseBoolean(value(config, "promoteUserPropertiesToSystemProperties", "true").trim()));
             }
             TestRuntimeConfiguration result = new TestRuntimeConfiguration();
             Object directory = evaluator.evaluate(value(config, "workingDirectory", "${basedir}"));
@@ -157,6 +175,41 @@ final class TestRuntimeConfiguration {
             map(out, "environmentOverridesPrivate", result.environment);
             map(out, "fileSystemPropertiesPrivate", properties);
             ExportBuildWorldMojo.booleanField(out, "pluginDependencies", !plugin.getDependencies().isEmpty(), true);
+            return config;
+    }
+
+    // An explicit reference to the Maven output has the same meaning as the
+    // default. The Runner substitutes its private output, not stale target files.
+    private static void projectPaths(Xpp3Dom config, MavenProject project,
+            PluginParameterExpressionEvaluator evaluator) throws Exception {
+        for (int i = config.getChildCount() - 1; i >= 0; i--) {
+            Xpp3Dom item = config.getChild(i);
+            String path;
+            switch (item.getName()) {
+                case "basedir": path = project.getBasedir().getPath(); break;
+                case "classesDirectory": path = project.getBuild().getOutputDirectory(); break;
+                case "testClassesDirectory": path = project.getBuild().getTestOutputDirectory(); break;
+                case "testSourceDirectory": path = project.getBuild().getTestSourceDirectory(); break;
+                default: continue;
+            }
+            if (path != null && item.getValue() != null &&
+                    evaluator.alignToBaseDirectory(new File(item.getValue())).getCanonicalFile().equals(new File(path).getCanonicalFile()))
+                config.removeChild(i);
+        }
+    }
+
+    private static void testProperties(StringBuilder out, Properties user, boolean promote) {
+        Map<String,String> values = new LinkedHashMap<>();
+        if (promote) {
+            for (String name : user.stringPropertyNames()) {
+                // Probing adds private -D options for the build, not the test JVM.
+                if (name.startsWith("jolink.probe.") || name.startsWith("maven.repo.local")
+                        || name.equals("style.color") || name.equals("aether.offline.protocols")
+                        || name.equals("maven.test.skip") || name.equals("skipTests")) continue;
+                values.put(name, user.getProperty(name));
+            }
+        }
+        map(out, "userPropertiesPrivate", values);
     }
 
     /** Use the selected Surefire/Failsafe plugin's matcher and Maven's resolved

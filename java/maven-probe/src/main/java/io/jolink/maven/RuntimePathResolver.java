@@ -17,10 +17,23 @@ import org.eclipse.aether.resolution.ArtifactResult;
 import org.eclipse.aether.resolution.DependencyRequest;
 import org.eclipse.aether.resolution.DependencyResolutionException;
 
-/** Resolve a processor classpath using Maven's active repositories/session. */
-final class ProcessorPathResolver {
-    static List<String> resolve(MavenProject project, RepositorySystem resolver,
+/** Resolve Maven coordinates and transitive runtime dependencies in the active session. */
+final class RuntimePathResolver {
+    static List<String> processors(MavenProject project, RepositorySystem resolver,
             RepositorySystemSession session, Xpp3Dom paths, boolean manageTransitives)
+            throws MojoExecutionException {
+        return resolve(project, resolver, session, paths, true, manageTransitives);
+    }
+
+    static List<String> testDependencies(MavenProject project, RepositorySystem resolver,
+            RepositorySystemSession session, Xpp3Dom paths) throws MojoExecutionException {
+        // Surefire's extra dependencies are external and independent of the project's BOM.
+        return resolve(project, resolver, new org.eclipse.aether.DefaultRepositorySystemSession(session)
+                .setWorkspaceReader(null), paths, false, false);
+    }
+
+    private static List<String> resolve(MavenProject project, RepositorySystem resolver,
+            RepositorySystemSession session, Xpp3Dom paths, boolean manageDirect, boolean manageTransitives)
             throws MojoExecutionException {
         CollectRequest request = new CollectRequest();
         request.setRepositories(project.getRemoteProjectRepositories());
@@ -32,7 +45,7 @@ final class ProcessorPathResolver {
             dependency.setScope("runtime");
             if (!value(path, "type").isEmpty()) dependency.setType(value(path, "type"));
             if (!value(path, "classifier").isEmpty()) dependency.setClassifier(value(path, "classifier"));
-            if (dependency.getVersion().isEmpty() && project.getDependencyManagement() != null) {
+            if (manageDirect && dependency.getVersion().isEmpty() && project.getDependencyManagement() != null) {
                 for (Dependency managed : project.getDependencyManagement().getDependencies()) {
                     if (managed.getManagementKey().equals(dependency.getManagementKey())) {
                         dependency.setVersion(managed.getVersion());
@@ -72,7 +85,7 @@ final class ProcessorPathResolver {
             }
             return new ArrayList<>(resolved);
         } catch (DependencyResolutionException | IOException error) {
-            throw new MojoExecutionException("Unable to resolve annotationProcessorPaths", error);
+            throw new MojoExecutionException("Unable to resolve " + paths.getName(), error);
         }
     }
 

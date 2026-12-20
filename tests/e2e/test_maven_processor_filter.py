@@ -47,7 +47,7 @@ public class ProcessorFilterOracle {
      captured[0] = (DependencyRequest) args[1];
      return new DependencyResult(captured[0]).setArtifactResults(Collections.emptyList());
     });
-  List<String> result = ProcessorPathResolver.resolve(new MavenProject(), resolver,
+  List<String> result = RuntimePathResolver.processors(new MavenProject(), resolver,
       new DefaultRepositorySystemSession(), new Xpp3Dom("annotationProcessorPaths"), false);
   if (!result.isEmpty() || captured[0] == null || captured[0].getFilter() == null)
    throw new AssertionError("Product resolver did not submit a filtered dependency request");

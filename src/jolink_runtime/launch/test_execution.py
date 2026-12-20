@@ -11,84 +11,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from .fast_test import FastTestError
+from .maven_test_parameters import DEVELOPMENT, DIRECT, RESOLVED
 from .source_selection import ant_pattern
 from .test_output import TestOutputLog
 from .toolchain import java_executable_path
 from .jpms_runtime import MergedTestModule, compiler_vm_arguments, module_runtime, module_vm_arguments
-
-# Maven owns batch scheduling/reporting; explicit development runs use one disposable Runner.
-_SCHEDULING = {
-    "parallel",
-    "threadCount",
-    "threadCountClasses",
-    "threadCountMethods",
-    "threadCountSuites",
-    "perCoreThreadCount",
-    "useUnlimitedThreads",
-    "parallelOptimized",
-    "forkCount",
-    "forkMode",
-    "reuseForks",
-    "rerunFailingTestsCount",
-    "skipAfterFailureCount",
-    "testFailureIgnore",
-    "parallelTestsTimeoutInSeconds",
-    "parallelTestsTimeoutForcedInSeconds",
-    "forkedProcessTimeoutInSeconds",
-    "forkedProcessExitTimeoutInSeconds",
-    "runOrder",
-    "runOrderRandomSeed",
-    "shutdown",
-    "enableProcessChecker",
-}
-_REPORTING = {
-    "summaryFile",
-    "disableXmlReport",
-    "printSummary",
-    "redirectTestOutputToFile",
-    "reportFormat",
-    "reportsDirectory",
-    "trimStackTrace",
-    "useFile",
-    "reportNameSuffix",
-    "encoding",
-    "consoleOutputReporter",
-    "statelessTestsetReporter",
-    "statelessTestsetInfoReporter",
-    "enableOutErrElements",
-    "enablePropertiesElement",
-}
-_MODELED = {
-    "includes",
-    "excludes",
-    "includesFile",
-    "excludesFile",
-    "skip",
-    "skipTests",
-    "skipITs",
-    "test",
-    "it.test",
-    "failIfNoTests",
-    "failIfNoSpecifiedTests",
-    "workingDirectory",
-    "jvm",
-    "enableAssertions",
-    "environmentVariables",
-    "excludedEnvironmentVariables",
-    "argLine",
-    "systemProperties",
-    "systemPropertyVariables",
-    "systemPropertiesFile",
-    "additionalClasspathElements",
-    "groups",
-    "excludedGroups",
-    "includeJUnit5Engines",
-    "excludeJUnit5Engines",
-    "properties",
-    "useSystemClassLoader",
-    "useModulePath",
-    "childDelegation",
-}
 
 _DEVELOPMENT_DEFAULTS = {
     "parallel": {"none", "false"},
@@ -99,6 +26,9 @@ _DEVELOPMENT_DEFAULTS = {
     "rerunFailingTestsCount": {"0"},
     "skipAfterFailureCount": {"0"},
     "testFailureIgnore": {"false"},
+    "failOnFlakeCount": {"0"},
+    "runLastFailed": {"false"},
+    "debugForkedProcess": {"false"},
 }
 
 
@@ -245,9 +175,9 @@ def execution_groups(executions, selectors):
     return [(execution, tuple(tests)) for execution, tests in groups.values()]
 
 
-def runtime_options(execution, project):
+def runtime_options(execution, project, *, java_home=None):
     if execution is None:
-        return {}, []
+        return ({"java_executable": java_executable_path(java_home)} if java_home else {}), []
     if execution.get("configurationError"):
         raise FastTestError(
             "TEST_EXECUTION_CONFIGURATION_INVALID",
@@ -259,9 +189,8 @@ def runtime_options(execution, project):
         )
     config = ET.fromstring(execution["configurationPrivate"])
     configured = {node.tag for node in config if (node.text or "").strip() or len(node)}
-    unsupported = configured - _MODELED - _SCHEDULING - _REPORTING
-    if "excludedTestClasspath" in execution:
-        unsupported.difference_update({"classpathDependencyExcludes", "classpathDependencyScopeExclude"})
+    unsupported = configured - DIRECT
+    unsupported.difference_update(name for name, fact in RESOLVED.items() if fact in execution)
     provider_entries = tuple(Path(p) for p in execution.get("providerRuntimeClasspath", ()))
     if execution.get("pluginDependencies") and "providerRuntimeClasspath" not in execution:
         unsupported.add("pluginDependencies")
@@ -291,6 +220,7 @@ def runtime_options(execution, project):
     system = _system_properties(config, "systemProperties")
     system.update(execution.get("fileSystemPropertiesPrivate", {}))
     system.update(_system_properties(config, "systemPropertyVariables"))
+    system.update(execution.get("userPropertiesPrivate", {}))
     args.extend("-D" + key + "=" + value for key, value in system.items())
     framework = {}
     for source, target in (
@@ -318,7 +248,7 @@ def runtime_options(execution, project):
     order = _text(config, "runOrder")
     adjustments = sorted(
         name
-        for name in configured & _SCHEDULING
+        for name in configured & DEVELOPMENT
         if _text(config, name)
         and _text(config, name).lower() not in _DEVELOPMENT_DEFAULTS.get(name, set())
         and not (
@@ -329,11 +259,25 @@ def runtime_options(execution, project):
     paths = ([node.text or "" for node in elements] if elements is not None and len(elements)
              else (elements.text or "").split(",") if elements is not None else [])
     additional = tuple((project.module_root / value.strip()).resolve() for value in paths if value.strip())
+    additional += tuple(map(Path, execution.get("additionalTestClasspath", ())))
     java = _text(config, "jvm")
+    if java_home:
+        executable = java_executable_path(java_home)
+    elif java:
+        executable = (project.module_root / java).resolve()
+    elif execution.get("testJavaExecutable"):
+        executable = Path(execution["testJavaExecutable"])
+    elif "jdkToolchain" in configured or "testJavaExecutable" in execution:
+        raise FastTestError(
+            "TEST_JDK_TOOLCHAIN_UNAVAILABLE",
+            "No matching Java executable for the selected test toolchain. Configure Maven toolchains or pass java_home.",
+            context={"test_execution_id": execution["id"]},
+        )
+    else:
+        executable = project.test_java_executable
     return {
-        "java_executable": (project.module_root / java).resolve()
-        if java
-        else project.test_java_executable,
+        "java_executable": executable,
+        "use_manifest_only_jar": _text(config, "useManifestOnlyJar", "true").lower() != "false",
         "working_directory": Path(directory),
         "environment": {
             **project.runner_environment,
@@ -353,11 +297,9 @@ def run_test_executions(runner, project, attempt, directory):
     results, notices, ids = [], set(), []
     for index, (execution, selectors) in enumerate(groups):
         attempt.require_not_cancelled()
-        options, changes = runtime_options(execution, project)
         # Per-run choice, not compiler state: applies equally to Maven and Gradle
         # without replacing the cached project's native test JVM configuration.
-        if getattr(attempt, "java_home", ""):
-            options["java_executable"] = java_executable_path(attempt.java_home)
+        options, changes = runtime_options(execution, project, java_home=getattr(attempt, "java_home", ""))
         notices.update(changes)
         if execution:
             ids.append(execution["id"])

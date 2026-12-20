@@ -581,7 +581,7 @@ class FastTestManager:
                 if adjustments:
                     attempt.result["not_applied_test_settings"] = adjustments
                     attempt.result["suggested_next_step"] += (
-                        " Tests used development Runner scheduling; native parallel/fork/retry policies were not reproduced.")
+                        " Fast Test used the development Runner instead of the listed Maven execution settings.")
                 checks = getattr(project, "skipped_compiler_checks", ())
                 if checks:
                     attempt.result["skipped_compiler_checks"] = list(checks)

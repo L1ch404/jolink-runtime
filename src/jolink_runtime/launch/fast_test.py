@@ -318,6 +318,7 @@ class FastTestRunner:
         run_order: str = "",
         framework_options: dict[str, str] | None = None,
         output_log: TestOutputLog | None = None,
+        use_manifest_only_jar: bool = True,
     ) -> FastTestResult:
         if not selectors or len(selectors) > 64:
             raise FastTestError(
@@ -395,12 +396,13 @@ class FastTestRunner:
             "".join(f"{path}\n" for path in normalized),
             encoding="utf-8",
         )
-        pathing_jar = attempt_directory / "fast-test-pathing.jar"
-        _create_pathing_jar(
-            pathing_jar,
-            main_class=assets.runner_main_class,
-            classpath=(assets.runner_jar, *normalized),
-        )
+        entries = (assets.runner_jar, *normalized)
+        if use_manifest_only_jar:
+            pathing_jar = attempt_directory / "fast-test-pathing.jar"
+            _create_pathing_jar(pathing_jar, main_class=assets.runner_main_class, classpath=entries)
+            launch = ("-jar", str(pathing_jar))
+        else:
+            launch = ("-cp", os.pathsep.join(map(str, entries)), assets.runner_main_class)
         test_run_id = f"test_{uuid.uuid4().hex[:12]}"
         token = secrets.token_hex(32)
         log = attempt_directory / "test.log"
@@ -474,8 +476,7 @@ class FastTestRunner:
             str(java_executable),
             "-ea",
             *tuple(jvm_arguments),
-            "-jar",
-            str(pathing_jar),
+            *launch,
             "--host",
             "127.0.0.1",
             "--port",

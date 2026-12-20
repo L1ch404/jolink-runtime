@@ -173,19 +173,22 @@ final class CompilerExecutions {
         if (!executable.isEmpty()) {
             return Boolean.parseBoolean(setting(execution, evaluator, "fork", "false")) ? executable : null;
         }
-        Toolchain selected = null;
         Xpp3Dom config = execution.getConfiguration().getChild("jdkToolchain");
-        if (config != null) {
-            snapshot.observeToolchains(session);
-            Map<String,String> requirements = new LinkedHashMap<>();
-            for (Xpp3Dom child : config.getChildren()) {
-                requirements.put(child.getName(), Objects.toString(MojoParameters.value(child, evaluator), ""));
-            }
-            List<Toolchain> matches = manager.getToolchains(session, "jdk", requirements);
-            if (!matches.isEmpty()) selected = matches.get(0);
-        }
+        Toolchain selected = config == null ? null : requestedJdk(session, manager, config, evaluator, snapshot);
         if (selected == null) selected = manager.getToolchainFromBuildContext("jdk", session);
         return selected == null ? null : selected.findTool("javac");
+    }
+
+    // Both plugins use Maven's requirements map. Unlike javac, a test execution
+    // with an explicit, unmatched toolchain must not silently use another JVM.
+    static Toolchain requestedJdk(MavenSession session, ToolchainManager manager, Xpp3Dom config,
+            PluginParameterExpressionEvaluator evaluator, ConfigurationSnapshot snapshot) throws Exception {
+        snapshot.observeToolchains(session);
+        Map<String,String> requirements = new LinkedHashMap<>();
+        for (Xpp3Dom child : config.getChildren())
+            requirements.put(child.getName(), Objects.toString(MojoParameters.value(child, evaluator), ""));
+        List<Toolchain> matches = manager.getToolchains(session, "jdk", requirements);
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     private static void evaluate(Xpp3Dom configuration, PluginParameterExpressionEvaluator evaluator)

@@ -23,7 +23,7 @@ from .configuration_inputs import (
 from .probe_configuration import recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v45" if build_system == "maven" else "jolink.fast-test-world.v39"
+    return "jolink.fast-test-world.v46" if build_system == "maven" else "jolink.fast-test-world.v39"
 
 
 def _paths(values) -> tuple[Path, ...]:

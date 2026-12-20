@@ -251,7 +251,6 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         field(out, "probeVersion", PROBE_VERSION, true);
         field(out, "defaultSourceEncoding", java.nio.charset.Charset.defaultCharset().name(), true);
         field(out, "probeImplementationId", implementationId(), true);
-        configurationSnapshot.appendTo(out);
         out.append(",\"project\":{");
         field(out, "groupId", project.getGroupId(), false);
         field(out, "artifactId", project.getArtifactId(), true);
@@ -456,7 +455,8 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         out.append(",\"executions\":");
         TestRuntimeConfiguration.appendExecutions(out, project, session, buildPluginManager, executionPlans,
                 compilerExecutions.main.moduleName != null || compilerExecutions.test.moduleName != null,
-                artifactResolver, processorRepositorySession == null ? session.getRepositorySession() : processorRepositorySession);
+                artifactResolver, processorRepositorySession == null ? session.getRepositorySession() : processorRepositorySession,
+                configurationSnapshot);
         field(
             out,
             "runnerSupportSelectedVersion",
@@ -488,6 +488,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
             true
         );
         out.append('}');
+        configurationSnapshot.appendTo(out);
         out.append(",\"reactorProjects\":[");
         List<MavenProject> projects = session.getProjects();
         if (projects == null) {
@@ -837,7 +838,7 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
             );
         }
         if (explicitPathCount > 0) {
-            List<String> resolvedProcessorPath = ProcessorPathResolver.resolve(project, artifactResolver,
+            List<String> resolvedProcessorPath = RuntimePathResolver.processors(project, artifactResolver,
                     processorRepositorySession == null ? session.getRepositorySession() : processorRepositorySession,
                     explicitPaths, Boolean.parseBoolean(childValue(configuration, "annotationProcessorPathsUseDepMgmt")));
             List<String> artifacts = new ArrayList<>();

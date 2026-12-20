@@ -152,7 +152,7 @@ Worker/状态格式按正常规则重建一次，不需要手动清缓存。详�
 只持久化明确的环境覆盖与删除，不缓存整个宿主环境。重开MCP后，普通继承变量来自
 新进程；Maven已知POM/父POM/settings等配置中的`${env.NAME}`引用纳入现有缓存输入。
 运行配置变化会刷新模型，但不加入JDT编译身份；编译配置和源码未变则复用class。
-旧Test模型升为v11后首次重新Probe，不删除JDT workspace。
+Maven Fast Test 模型升级后首次重新 Probe，不删除 JDT workspace。
 
 Gradle仍沿用已有配置输入追踪；任意脚本隐式读取其他环境变量/外部文件的完整失效追踪
 未因此解决。当前测试执行配置与开发调度策略如下，不等同于完整Maven CI生命周期。
@@ -174,6 +174,27 @@ Probe保存Surefire `test`、Failsafe `integration-test`执行项的有效配置
 JUnit5 tag/engine/configurationParameters及TestNG group通过框架API执行；过滤后完全
 没有匹配测试仍报告失败。Gradle已导出的JUnit Platform tags/engines复用同一Runner接线。
 
+Maven Probe `0.1.0-fasttest103`（Fast Test 模型 v46）按同一份
+[参数分类](../src/jolink_runtime/launch/maven_test_parameters.py)处理 Surefire 与 Failsafe：
+
+- 每个执行项单独决定测试 JVM：本次调用的 `java_home` 优先，其次为插件 `jvm`、
+  `jdkToolchain`、Maven 当前工具链和项目默认测试 JVM。`build_java_home` 仍只指定构建 JDK。
+  显式工具链缺失只影响选中它的测试，可以传 `java_home` 运行，不改变缓存的项目配置。
+- `useManifestOnlyJar=false` 通过普通 `-cp` 启动；默认使用路径 JAR。Runner 仍使用系统类加载器，
+  不复刻 Surefire 的隔离加载器。显式普通 classpath 在 Windows JDK 8 上可能达到系统命令行上限。
+- `additionalClasspathDependencies` 由 Maven 解析外部依赖及传递运行依赖，不套用项目 BOM，
+  和 `additionalClasspathElements` 一起追加在测试 classpath 末尾，不进入编译或应用 classpath。
+- Maven 用户属性优先于测试配置中的同名系统属性；支持该开关的插件可用
+  `promoteUserPropertiesToSystemProperties=false` 关闭。Probe 内部参数不会传入测试。
+- 显式选测使用开发模式的调度和输出，不重现 CI 重试、上次失败列表或自定义报表。
+  `not_applied_test_settings` 提示有差异的执行参数。显式输出目录与项目标准路径一致时仍映射到私有产物。
+  TestNG 套件 XML、自定义工厂、扫描依赖中测试、非默认输出布局等仍需原生流程；
+  不自动启动整条 Maven 生命周期。
+
+[参数审计](../tests/unit/test_maven_test_parameter_coverage.py)检查离线清单和本机 Maven 仓库的插件描述符；
+可用 `JOLINK_TEST_MAVEN_REPO` 指向其他缓存。分类覆盖不代表所有选项都能等价执行。
+参见[原生 Maven 与真实 MCP 对照](../tests/e2e/test_maven_test_parameters.py)。
+
 Maven Probe `0.1.0-fasttest97`（Maven Fast Test 模型 v42）按 Surefire/Failsafe 各自的
 执行配置解析 `classpathDependencyExcludes` 和 `classpathDependencyScopeExclude`。
 精确的 `groupId:artifactId` 与 scope 直接交给 Maven 核心匹配，通配符、类型或版本等
@@ -182,7 +203,7 @@ Maven Probe `0.1.0-fasttest97`（Maven Fast Test 模型 v42）按 Surefire/Fails
 传递依赖，不影响编译、应用 JVM 或其他执行组。旧测试模型会重新探测一次。
 
 Runner 不再按 JVM 参数个数拒绝启动。Windows 上按实际命令行长度判断，JDK 9 及以上
-可以通过参数文件传递长命令，JDK 8 仍使用路径 JAR，受操作系统命令行长度限制。
+可以通过参数文件传递长命令，JDK 8 默认使用路径 JAR，受操作系统命令行长度限制。
 见[真实 MCP 与原生 Maven 对照](../tests/e2e/test_maven_test_classpath_filters.py)。
 
 2026-12-10：Maven Probe 从当前 Surefire/Failsafe 版本的参数描述读取项目／用户属性绑定。
