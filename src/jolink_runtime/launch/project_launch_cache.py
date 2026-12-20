@@ -17,15 +17,14 @@ from .jdt_compile_session import (
 )
 from .jdt_workspace_store import jolink_cache_root
 from .toolchain import JavaToolchainCandidate
-from .gradle_probe import environment_input_stamps as _environment_inputs
-from .configuration_inputs import build_configuration_stamps
+from .configuration_inputs import build_configuration_stamps, environment_input_stamps
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .probe_configuration import recorded_probe_inputs
 from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v37" if build_system == "maven" else "jolink.project-launch-cache.v33"
+    return "jolink.project-launch-cache.v38" if build_system == "maven" else "jolink.project-launch-cache.v33"
 
 
 def _path(value: Any) -> Path:
@@ -185,9 +184,10 @@ class ProjectLaunchCache:
                                               plan_raw.get("preparation_named_outputs", ()), baseline,
                                               plan_raw.get("preparation_generated_roots", ())):
                 return None
-            if build_system == "gradle" and plan_raw.get("modules"):
-                if raw.get("gradle_environment") != _environment_inputs(raw.get("gradle_environment", ())):
-                    return None
+            # Existing Gradle models already captured their build environment.
+            environment = raw.get("environment_inputs", raw.get("gradle_environment"))
+            if environment is None or environment != environment_input_stamps(environment):
+                return None
             resource_roots = _paths(plan_raw.get("resource_roots"))
             jdt_plan = JdtBuildWorldPlan(
                 configuration_stamps=dict(configuration),
@@ -307,8 +307,7 @@ class ProjectLaunchCache:
                                    else jdt_plan.preparation_baseline),
             "configuration_stamps": jdt_plan.configuration_stamps if jdt_plan.configuration_stamps is not None
                 else build_configuration_stamps(project_root, build_system, jdt_plan.configuration_inputs),
-            "gradle_environment": _environment_inputs(jdt_plan.configuration_environment_names)
-                if build_system == "gradle" and jdt_plan.modules else {},
+            "environment_inputs": environment_input_stamps(jdt_plan.configuration_environment_names),
             "intent": _intent_payload(intent),
             "build_system": build_system,
             "build_offline": build_offline,

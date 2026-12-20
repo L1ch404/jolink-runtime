@@ -4,7 +4,9 @@ import pytest
 
 from jolink_runtime.launch.gradle_probe import (
     GradleProbeError,
+    ProductGradleProbe,
     gradle_arguments,
+    gradle_task_command,
     gradle_build_root,
     gradle_wrapper,
     wrapper_version,
@@ -102,6 +104,32 @@ def test_wrapper_does_not_override_settings_owner(tmp_path):
     child = tmp_path / "module"
     wrapper(child)
     assert gradle_build_root(child) == tmp_path
+
+
+@pytest.mark.parametrize("version", ["4.10.2", "6.4.1", "6.5", "6.5.1", "6.6", "6.7.1", "8.14", "9.4.1"])
+def test_gradle_options_follow_the_invoked_wrapper_in_every_scope(tmp_path, monkeypatch, version):
+    script = wrapper(tmp_path, version)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "settings.gradle").touch()
+    init = project / "build setup.gradle"
+    init.touch()
+    monkeypatch.setenv("GRADLE_ARGS", '-I "build setup.gradle" -o')
+    probe = ProductGradleProbe.load()
+    expected = "OFF" if version in {"6.5", "6.5.1"} else "false"
+    for scope in ("test", "runtime"):
+        prepared = probe.prepare(tmp_path / scope, scope=scope)
+        export = probe.command(wrapper=script, prepared=prepared, arguments=gradle_arguments(project))
+        _, native = gradle_task_command(tmp_path / scope, project, scope, (":classes",), ())
+        for command in (export, native):
+            assert [p for p in command if p.startswith("-Dorg.gradle.unsafe.configuration-cache=")] == [
+                "-Dorg.gradle.unsafe.configuration-cache=" + expected]
+            assert "-Dorg.gradle.configuration-cache=false" in command
+            assert "-Dorg.gradle.unsafe.isolated-projects=false" in command
+            assert command.count("--offline") == 1 and str(init.resolve()) in command
+            assert "-Djolink.gradle.scope=" + scope in command
+        assert export[-1] == prepared.task_name and native[-1] == ":classes"
+        assert "-Djolink.gradle.nativeCompile=true" in native and prepared.task_name not in native
 
 
 def test_standalone_build_and_missing_wrapper(tmp_path):

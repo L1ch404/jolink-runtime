@@ -57,7 +57,7 @@
 | 固定提交 | 原生 / Fast Test | 实测和限制 |
 |---|---|---|
 | [Joda-Money 39d5bbf](https://github.com/JodaOrg/joda-money/tree/39d5bbf91c01dcac8234cc2fb3ac167320df670c) | Maven / JDK 21，`TestMoney` 314 / 314 | JDT，HTTP USD 1.20 → USD 2.30。初次临时入口引用了项目未读的 `jdk.httpserver`，改用仅依赖 `java.base` 的入口，未改模块声明。 |
-| [Mapbox Java 8d0d324](https://github.com/mapbox/mapbox-java/tree/8d0d324b1afac7c6ee2844366bae5061e572835d) | Gradle 6.5.1 / JDK 11，`services-geojson / PointTest` 均未执行 | **待处理**：MCP 在 Wrapper 阶段因 configuration-cache 不接受 `false`（要求 OFF/ON/WARN）失败；原生另在 sdk-registry 0.7.0 的私服收到 401。两项分开处理，未验证启动。 |
+| [Mapbox Java 8d0d324](https://github.com/mapbox/mapbox-java/tree/8d0d324b1afac7c6ee2844366bae5061e572835d) | Gradle 6.5.1 / JDK 11，`services-geojson / PointTest` 均未执行 | **Wrapper 参数已修，私服仍阻塞**：改为传 `org.gradle.unsafe.configuration-cache=OFF` 后，真实 MCP 已进入项目配置，报告 `GRADLE_REPOSITORY_ACCESS_DENIED`；原生在相同的 `sdk-registry:0.7.0` 收到 401。未验证该项目启动。 |
 | [JsonPath 62a4c9f](https://github.com/json-path/JsonPath/tree/62a4c9f0f65ba3f625aa0867d64c528ba72d09ec) | Gradle 8.5 / JDK 17，`json-path / FilterTest` 54 / 54 | JDT，HTTP 1.2.3 → 2.3.4。离线缺 JUnit Platform Launcher 1.10.1，联网补齐后通过。 |
 
 ## 12 月 20 日：RefactorFirst · 单独的 javac 调度参数触发原生编译（0.1.0a12 基线）

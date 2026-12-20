@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shlex
 import shutil
 import tempfile
 import time
@@ -53,6 +52,7 @@ from .gradle_backend import remember_choice
 from .jdt_compile_session import JdtBuildWorldPlan
 from .compiler_profile import skipped_compiler_checks, compiler_check_warnings
 from .module_configuration import main_module_fields, descriptor_inputs
+from .maven_cli import maven_offline
 from .maven_probe import MavenProbeError, ProductMavenProbe
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
 from .configuration_inputs import module_preparation_fields
@@ -417,26 +417,22 @@ class ProjectLaunchPipeline:
             *previous_inputs,
         ))
         local_repository = maven_local_repository(preferences, maven, settings)
-        offline = "-o" in shlex.split(os.environ.get("MAVEN_ARGS", "")) or "--offline" in shlex.split(os.environ.get("MAVEN_ARGS", ""))
+        offline = maven_offline()
         prepared = probe.prepare(attempt_directory=directory / "probe",
             source_settings=settings, local_repository=local_repository, offline=offline)
-        command = [*maven.argv_prefix, "--batch-mode", "-f", str(workspace.root_pom),
-            *prepared.settings_arguments, f"-Dmaven.repo.local={local_repository}",
-            prepared.goal.replace("export-build-world", "export-reactor-world"),
-            prepared.artifact_cache_argument,
-            f"-Djolink.probe.targetDirectory={module.directory if module else request.project_path}",
-            f"-Djolink.probe.outputDirectory={prepared.output_directory}", "-Djolink.probe.scope=runtime"]
-        if module is None:
-            command.append(f"-Djolink.probe.mainClass={intent.main_class}")
-        if offline: command.append("--offline")
-        if preferences.active_profiles: command.extend(["-P", ",".join(preferences.active_profiles)])
+        command = prepared.reactor_command(
+            maven.argv_prefix, workspace.root_pom, repository=local_repository,
+            profiles=preferences.active_profiles, offline=offline, scope="runtime",
+            target=module.directory if module else request.project_path,
+            main_class=intent.main_class if module is None else None,
+        )
         build_plan = BuildPlan(build_system="maven", build_root=workspace.build_root,
             target_module=module.relative_path if module else ".", build_java_executable=build_jdk.java_executable,
             compile_required=False)
         context.set_build_plan(build_plan)
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
         try:
-            result = run_reactor_probe(prepared, BuildOperationSpec(argv=tuple(command),
+            result = run_reactor_probe(prepared, BuildOperationSpec(argv=command,
                 cwd=workspace.build_root, environment=self._java.maven_environment(build_jdk),
                 timeout_seconds=900, output_capture=log, operation_name="maven_module_probe"),
                 context.run_operation, maven=maven.argv_prefix, repository=local_repository,
@@ -530,18 +526,16 @@ class ProjectLaunchPipeline:
 
     @staticmethod
     def _stabilize(prepared: PreparedProjectLaunch) -> PreparedProjectLaunch:
-        from .configuration_inputs import maven_configuration_files, build_configuration_stamps, plan_preparation_stamps
+        from .configuration_inputs import (build_configuration_stamps, maven_configuration_files,
+                                           maven_environment_references, plan_preparation_stamps)
 
         plan = prepared.jdt_build_world_plan
         if plan is None:
             return prepared
         if prepared.build_system == "maven":
-            plan = replace(
-                plan,
-                configuration_inputs=maven_configuration_files(
-                    plan.project_root, plan.configuration_inputs
-                ),
-            )
+            paths = maven_configuration_files(plan.project_root, plan.configuration_inputs)
+            plan = replace(plan, configuration_inputs=paths,
+                           configuration_environment_names=maven_environment_references(paths))
         stable = stabilize_jdt_plan(
             plan,
             attempt_directory=prepared.attempt_directory,

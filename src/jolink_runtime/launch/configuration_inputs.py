@@ -12,9 +12,15 @@ from .maven_reactor import maven_build_root
 from .source_selection import selected_files
 
 
+def environment_input_stamps(names) -> dict[str, str]:
+    """Compare build inputs without persisting the contents of environment variables."""
+    return {name: hashlib.sha256(os.environ[name].encode()).hexdigest()
+            if name in os.environ else "unset" for name in names}
+
+
 def maven_environment_references(paths):
     """Capture Maven env expressions from small configuration inputs, not all OS env."""
-    names = set()
+    names = {"MAVEN_ARGS", "MAVEN_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"}
     for path in paths:
         path = Path(path)
         if path.is_file():

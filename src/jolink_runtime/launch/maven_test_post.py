@@ -13,7 +13,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from .build_log import redacted_build_log_tail
-from .configuration_inputs import preparation_stamps
+from .configuration_inputs import environment_input_stamps, preparation_stamps
 from .contracts import BuildOperationSpec
 from .jdt_compile_session import JdtCompileError
 from .jdt_modules import module_name
@@ -57,7 +57,7 @@ class MavenTestPost:
         plan = prepared.jdt_build_world_plan
         post = cls.create(plan, compiler, {
             "inputs": plan.configuration_stamps,
-            "environment_inputs": {},
+            "environment_inputs": environment_input_stamps(plan.configuration_environment_names),
             "preparation_stamps": plan.preparation_baseline or {},
         })
         if post:

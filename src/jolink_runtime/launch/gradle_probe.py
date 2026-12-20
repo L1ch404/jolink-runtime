@@ -16,12 +16,18 @@ from typing import Any
 from .configuration_inputs import gradle_directory_files
 from .toolchain import wrapper_argv
 
-# Project isolation requires configuration caching. Disable both for these
-# cross-project inspections only; leave the project's own build unchanged.
-NO_CONFIGURATION_CACHE = (
-    "-Dorg.gradle.configuration-cache=false", "-Dorg.gradle.unsafe.configuration-cache=false",
-    "-Dorg.gradle.isolated-projects=false", "-Dorg.gradle.unsafe.isolated-projects=false",
-)
+
+def _invocation_options(wrapper: Path) -> tuple[str, ...]:
+    # Gradle 6.5 introduced this experimental property as OFF/ON/WARN.
+    # 6.6 changed its type to boolean. Disable isolation for the same invocation.
+    version = wrapper_version(wrapper.parent)
+    disabled = "OFF" if version and version.split(".")[:2] == ["6", "5"] else "false"
+    return (
+        "--no-daemon", "--no-scan",
+        "-Dorg.gradle.configuration-cache=false", f"-Dorg.gradle.unsafe.configuration-cache={disabled}",
+        "-Dorg.gradle.isolated-projects=false", "-Dorg.gradle.unsafe.isolated-projects=false",
+        "--stacktrace",
+    )
 
 
 class GradleProbeError(RuntimeError):
@@ -189,10 +195,7 @@ class ProductGradleProbe:
             )
         command = [
             *wrapper_argv(wrapper),
-            "--no-daemon",
-            "--no-scan",
-            *NO_CONFIGURATION_CACHE,
-            "--stacktrace",
+            *_invocation_options(wrapper),
             *arguments.argv(),
             "-I",
             str(prepared.init_script),
@@ -266,22 +269,15 @@ def gradle_task_command(root, directory, scope, tasks, properties):
     return prepared, (*args[:-1], "-Djolink.gradle.nativeCompile=true", *properties, "--console=plain", *tasks)
 
 
-def wrapper_version(project: Path) -> str:
+def wrapper_version(project: Path) -> str | None:
+    """Custom wrapper scripts may not advertise a version. Don't run Gradle to find it."""
     properties = gradle_wrapper(project).parent / "gradle/wrapper/gradle-wrapper.properties"
     try:
         text = properties.read_text(encoding="utf-8")
-    except OSError as error:
-        raise GradleProbeError(
-            "GRADLE_WRAPPER_UNAVAILABLE",
-            "A Gradle Wrapper is required for Fast Test.",
-        ) from error
-    match = re.search(r"gradle-([0-9]+\.[0-9]+(?:\.[0-9]+)?)-", text)
-    if match is None:
-        raise GradleProbeError(
-            "GRADLE_WRAPPER_VERSION_UNAVAILABLE",
-            "The Gradle Wrapper distribution version is unavailable.",
-        )
-    return match.group(1)
+    except FileNotFoundError:
+        return None
+    match = re.search(r"(?m)^[ \t]*distributionUrl[ \t:=]+.*?gradle-(\d+\.\d+(?:\.\d+)?)-", text)
+    return match[1] if match else None
 
 
 def gradle_wrapper(project: Path) -> Path:
@@ -303,11 +299,6 @@ def gradle_build_root(project: Path) -> Path | None:
     if any((project / name).is_file() for name in ("build.gradle", "build.gradle.kts")):
         return project
     return wrapper.parent
-
-
-def environment_input_stamps(names) -> dict[str, str]:
-    return {name: hashlib.sha256(os.environ[name].encode()).hexdigest()
-            if name in os.environ else "unset" for name in names}
 
 
 def gradle_configuration_inputs(project: Path) -> tuple[Path, ...]:

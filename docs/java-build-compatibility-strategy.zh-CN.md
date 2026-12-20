@@ -46,6 +46,19 @@
 
 ## 一、构建工具 API：只维护我们真正依赖的差异
 
+### 命令行也属于版本兼容范围
+
+除了扫描 Probe 的 Java API，还要用真实发行版验证 joLink 自己传入的启动参数。运行器解析选项早于
+Probe 加载；名称没变，值的类型也可能改变。按变更前、过渡版、变更后取样，检查 test、runtime 和原生任务。
+
+- Gradle 从实际使用的 Wrapper 分发地址读版本，6.5.x 的 `org.gradle.unsafe.configuration-cache`
+  使用枚举 `OFF`，6.6 起用布尔值 `false`。不增加 Gradle 进程，不改项目配置。见[命令回归](../tests/unit/test_gradle_build_root.py)。
+- Maven 共用[基础参数](../src/jolink_runtime/launch/maven_cli.py)和[Reactor 命令](../src/jolink_runtime/launch/maven_probe.py)，
+  只按范围加测试选择器、主类或编译模式。Maven 原生读取自己的项目配置和环境参数，joLink 不重复转发用户目标。
+  两条链路均比较构建环境摘要；换参数只要求重新获取模型，不要求重编未变的 Java。见[跨会话回归](../tests/e2e/test_maven_build_arguments.py)。
+
+### Probe API 的检查方式
+
 - 从产品实际携带的两个 Probe JAR 开始。提取字节码中的外部类型、字段、方法和 JVM 描述符，在本地发行包里核对声明和继承链。对 Probe 实现的接口，补查新增的必实现方法。把反射、字符串类名、动态代理、插件自身类加载器另外列出，静态扫描不能判定这些行为。
 - 先看公开 API。内部接口不可避免时，把变化隔离在读取这一项能力的地方。优先按运行时可用方法选择；只有接口相同而语义不同才按版本分支。不同代际的类型延迟加载，避免未使用的新类型拖垮整个旧版 Probe。
 - 报告按“同一能力、同一差异”合并版本。缺类只是线索：例如旧文件集合接口已有适配，而构建事件监听的直接类型引用可能导致加载失败。类型齐全也不代表方法签名、执行时机或导出值正确。

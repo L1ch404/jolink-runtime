@@ -15,16 +15,10 @@ import time
 from .build_log import redacted_build_log_tail
 from .configuration_inputs import configuration_file_stamps
 from .jdt_workspace_store import jolink_cache_root
+from .maven_cli import maven_command, repository_arguments
 from .maven_probe import MavenProbeError, ProductMavenProbe
 
 logger = logging.getLogger(__name__)
-
-
-def repository_arguments(repository, plugins=None, legacy=False):
-    if not plugins:
-        return ("-Dmaven.repo.local=" + str(repository),)
-    return ("-Dmaven.repo.local=" + str(plugins),
-            "-Daether.offline.protocols=file" if legacy else "-Dmaven.repo.local.tail=" + str(repository))
 
 
 def add_local_fallback(settings, repository):
@@ -75,10 +69,11 @@ def _prepare(request, spec, run, maven, repository, profiles, offline, settings)
             work = tree / spec.cwd.relative_to(base)
             head = Path(tmp) / "repository"
             _stage(base, [*poms, *inputs], tree)
-            command = (*maven, "--batch-mode", "-f", str(work / "pom.xml"), "-s", str(settings),
-                       *repository_arguments(repository, head, legacy), *(("--offline",) if offline else ()),
-                       *(("-P", ",".join(profiles)) if profiles else ()),
-                       "-pl", projects, "-am", "-DskipTests", "-Dmaven.javadoc.skip=true", "-Dgpg.skip=true", "install")
+            command = maven_command(maven, work / "pom.xml", settings=settings, repository=repository,
+                                    profiles=profiles, offline=offline,
+                                    plugin_repository={"plugins": head, "legacy": legacy})
+            command = (*command, "-pl", projects, "-am", "-DskipTests", "-Dmaven.javadoc.skip=true",
+                       "-Dgpg.skip=true", "install")
             result = run(replace(spec, argv=command, cwd=work, operation_name="maven_plugin_bootstrap"))
             if not result.succeeded:
                 if result.timed_out or result.output_limit_exceeded or result.cancelled:

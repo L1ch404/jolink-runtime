@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import tempfile
 import threading
@@ -57,7 +56,8 @@ from .jdt_compile_session import (
     select_target_system_home,
 )
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
-from .maven_probe import MavenProbeError, ProductMavenProbe, REQUESTED_TEST_PROPERTIES
+from .maven_cli import maven_offline
+from .maven_probe import MavenProbeError, ProductMavenProbe
 from .gradle_diagnostics import gradle_next_step, run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
@@ -817,10 +817,7 @@ class FastTestManager:
             *previous_inputs,
         ))
         local_repository = maven_local_repository(preferences, maven, source_settings)
-        offline = any(
-            token in {"-o", "--offline"}
-            for token in shlex.split(os.environ.get("MAVEN_ARGS", ""))
-        )
+        offline = maven_offline()
         probe = ProductMavenProbe.load()
         prepared_probe = probe.prepare(
             attempt_directory=bootstrap,
@@ -961,43 +958,18 @@ class FastTestManager:
         deadline: float | None = None,
     ) -> dict[str, Any]:
         attempt.require_not_cancelled()
-        command = [
-            *maven.argv_prefix,
-            "--batch-mode",
-            "--fail-fast",
-            "-Dstyle.color=never",
-            "-f",
-            str(workspace.root_pom),
-            *prepared_probe.settings_arguments,
-            f"-Dmaven.repo.local={local_repository}",
-            *REQUESTED_TEST_PROPERTIES,
-        ]
-        if preferences.active_profiles:
-            command.extend(["-P", ",".join(preferences.active_profiles)])
-        if offline:
-            command.append("--offline")
-        command.extend(
-            [
-                prepared_probe.goal.replace("export-build-world", "export-reactor-world"),
-                prepared_probe.artifact_cache_argument,
-                f"-Djolink.probe.targetDirectory={attempt.project_path}",
-                (
-                    "-Djolink.probe.outputDirectory="
-                    f"{prepared_probe.output_directory}"
-                ),
-            ]
+        command = prepared_probe.reactor_command(
+            maven.argv_prefix, workspace.root_pom, repository=local_repository,
+            profiles=preferences.active_profiles, offline=offline, scope="test",
+            target=attempt.project_path, tests=attempt.tests, source_files=attempt.source_files,
+            test_plugins=selected_plugins,
         )
-        command.append("-Djolink.probe.testClasses=" + ",".join(attempt.tests))
-        if selected_plugins is not None:
-            command.append("-Djolink.probe.testPlugins=" + ",".join(selected_plugins))
         if deadline is None:
             deadline = time.monotonic() + getattr(attempt, "bootstrap_timeout_seconds", _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS)
-        if attempt.source_files:
-            command.append("-Djolink.probe.sourceFiles=" + ",".join(attempt.source_files))
         try:
             operation = run_reactor_probe(
                 prepared_probe, BuildOperationSpec(
-                    argv=tuple(command),
+                    argv=command,
                     cwd=workspace.build_root,
                     environment=JavaToolchainResolver.maven_environment(build_jdk),
                     timeout_seconds=max(0.1, deadline-time.monotonic()),

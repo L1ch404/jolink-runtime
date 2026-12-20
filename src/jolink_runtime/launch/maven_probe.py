@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .maven_cli import maven_command
 from .product_assets import canonical_lf_bytes
 
 
@@ -61,10 +62,28 @@ class PreparedMavenProbe:
     repository_id: str
     user_settings: Path | None = None
 
-    @property
-    def settings_arguments(self) -> tuple[str, ...]:
+    def reactor_command(self, prefix, pom, *, repository, profiles, offline, scope, target,
+                        main_class=None, tests=(), source_files=(), test_plugins=None,
+                        native=None, plugin_repository=None) -> tuple[str, ...]:
+        """Reuse the same selected reactor, including test provider and native passes."""
+        args = maven_command(prefix, pom, settings=self.settings_file, repository=repository,
+                             profiles=profiles, offline=offline, plugin_repository=plugin_repository)
         original = self.user_settings or Path.home() / ".m2/settings.xml"
-        return "-s", str(self.settings_file), f"-Djolink.probe.userSettings={original}"
+        args.extend((f"-Djolink.probe.userSettings={original}", f"-Djolink.probe.scope={scope}",
+                     f"-Djolink.probe.targetDirectory={target}", f"-Djolink.probe.outputDirectory={self.output_directory}"))
+        if scope == "test":
+            args.extend(REQUESTED_TEST_PROPERTIES)
+            if tests:
+                args.append("-Djolink.probe.testClasses=" + ",".join(tests))
+            if source_files:
+                args.append("-Djolink.probe.sourceFiles=" + ",".join(source_files))
+            if test_plugins is not None:
+                args.append("-Djolink.probe.testPlugins=" + ",".join(test_plugins))
+        elif main_class:
+            args.append(f"-Djolink.probe.mainClass={main_class}")
+        args.append(f"-Djolink.probe.nativeCompile={native}" if native else self.artifact_cache_argument)
+        args.append(self.goal.replace("export-build-world", "export-reactor-world"))
+        return tuple(args)
 
     @property
     def artifact_cache_argument(self) -> str:

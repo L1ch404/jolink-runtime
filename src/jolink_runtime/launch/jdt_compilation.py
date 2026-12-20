@@ -18,7 +18,7 @@ from .jdt_modules import ModuleCompileSession, compilation_modules, module_name,
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import MavenNativeSession
-from .gradle_probe import environment_input_stamps
+from .configuration_inputs import environment_input_stamps
 
 logger = logging.getLogger(__name__)
 

@@ -13,8 +13,8 @@ from .test_build_world import JavaTestBuildWorld
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .toolchain import JavaToolchainCandidate
 from .idea_environment import build_preferences_key
-from .gradle_probe import environment_input_stamps as _environment_inputs
 from .configuration_inputs import (
+    environment_input_stamps as _environment_inputs,
     configuration_file_stamps,
     maven_configuration_files,
     preparation_stamps,
@@ -23,7 +23,7 @@ from .configuration_inputs import (
 from .probe_configuration import recorded_probe_inputs
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v44" if build_system == "maven" else "jolink.fast-test-world.v39"
+    return "jolink.fast-test-world.v45" if build_system == "maven" else "jolink.fast-test-world.v39"
 
 
 def _paths(values) -> tuple[Path, ...]:

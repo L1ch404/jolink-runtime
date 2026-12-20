@@ -25,6 +25,7 @@ from .compiler_profile import (
     parse_maven_memory_megabytes,
 )
 from .idea_environment import IdeaBuildPreferences
+from .maven_cli import maven_command, maven_offline
 from .toolchain import (
     JavaToolchainCandidate,
     JavaToolchainResolver,
@@ -312,27 +313,7 @@ class MavenBuildSystemAdapter:
         self,
         execution: MavenExecutionPlan,
     ) -> BuildOperationSpec:
-        arguments: list[str] = [
-            *execution.maven.argv_prefix,
-            "--batch-mode",
-            "--fail-fast",
-            "-Dstyle.color=never",
-            "-f",
-            str(execution.workspace.root_pom),
-        ]
-        preferences = execution.preferences
-        if preferences.user_settings_file is not None:
-            arguments.extend(
-                ["-s", str(preferences.user_settings_file)]
-            )
-        if preferences.local_repository is not None:
-            arguments.append(
-                f"-Dmaven.repo.local={preferences.local_repository}"
-            )
-        if preferences.active_profiles:
-            arguments.extend(
-                ["-P", ",".join(preferences.active_profiles)]
-            )
+        arguments = self._base_maven_arguments(execution)
         if execution.module.relative_path != ".":
             arguments.extend(
                 ["-pl", execution.module.relative_path, "-am"]
@@ -1137,28 +1118,12 @@ class MavenBuildSystemAdapter:
         self,
         execution: MavenExecutionPlan,
     ) -> list[str]:
-        arguments: list[str] = [
-            *execution.maven.argv_prefix,
-            "--batch-mode",
-            "--fail-fast",
-            "-Dstyle.color=never",
-            "-f",
-            str(execution.workspace.root_pom),
-        ]
         preferences = execution.preferences
-        if preferences.user_settings_file is not None:
-            arguments.extend(
-                ["-s", str(preferences.user_settings_file)]
-            )
-        if preferences.local_repository is not None:
-            arguments.append(
-                f"-Dmaven.repo.local={preferences.local_repository}"
-            )
-        if preferences.active_profiles:
-            arguments.extend(
-                ["-P", ",".join(preferences.active_profiles)]
-            )
-        return arguments
+        return maven_command(
+            execution.maven.argv_prefix, execution.workspace.root_pom,
+            settings=preferences.user_settings_file, repository=preferences.local_repository,
+            profiles=preferences.active_profiles, offline=maven_offline(),
+        )
 
     def _source_encoding(
         self,

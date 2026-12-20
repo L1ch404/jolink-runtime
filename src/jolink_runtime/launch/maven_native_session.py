@@ -11,8 +11,8 @@ from urllib.parse import quote, unquote
 from xml.etree import ElementTree as ET
 
 from .native_compile_session import NativeCompileSession
-from .maven_probe import ProductMavenProbe, REQUESTED_TEST_PROPERTIES
-from .maven_reactor_plugins import add_local_fallback, repository_arguments
+from .maven_probe import ProductMavenProbe
+from .maven_reactor_plugins import add_local_fallback
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
 from .compiler_backend import JDT_FAILED, remember_backend
@@ -187,15 +187,12 @@ def maven_execution_command(plan, directory, target, probe, manifest, *, post_on
         entry.attrib.update(plan.get("prepared_test_outputs", {}).get(root, {}))
     ET.ElementTree(manifest).write(probe.output_directory/"compile-inputs.xml", encoding="utf-8")
     mode = "post" if post_only else "upstream" if plan.get("upstream") else "true"
-    return (*plan["command"], "--batch-mode", "-f", str(directory/"pom.xml"), *probe.settings_arguments,
-            *(REQUESTED_TEST_PROPERTIES if plan["scope"] == "test" else ()),
-            *(("-Djolink.probe.testPlugins="+",".join(plan["test_plugins"]),) if plan.get("test_plugins") is not None else ()),
-            *repository_arguments(plan["repository"], **(plan.get("plugin_repository") or {})),
-            *(("--offline",) if plan["offline"] else ()),
-            *(("-P", ",".join(plan["profiles"])) if plan["profiles"] else ()),
-            probe.goal.replace("export-build-world", "export-reactor-world"), "-Djolink.probe.nativeCompile=" + mode,
-            "-Djolink.probe.scope=" + plan["scope"], "-Djolink.probe.targetDirectory=" + str(target),
-            "-Djolink.probe.outputDirectory=" + str(probe.output_directory))
+    return probe.reactor_command(
+        plan["command"], directory / "pom.xml", repository=plan["repository"],
+        profiles=plan["profiles"], offline=plan["offline"], scope=plan["scope"],
+        target=target, test_plugins=plan.get("test_plugins"), native=mode,
+        plugin_repository=plan.get("plugin_repository"),
+    )
 
 
 def prepare_execution_probe(plan, directory):

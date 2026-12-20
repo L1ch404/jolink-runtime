@@ -266,6 +266,20 @@ def test_compiler_check_notice_survives_cache_reopen(model, kind, checks, field)
     assert getattr(world, field) == checks
 
 
+def test_existing_gradle_environment_is_reused_until_an_argument_changes(model, monkeypatch):
+    monkeypatch.setenv("GRADLE_ARGS", "-o")
+    model.world = replace(model.world, build_system="gradle")
+    model.plan = replace(model.plan, configuration_environment_names=("GRADLE_ARGS",))
+    model.save("launch")
+    path = model.launch._file(model.root, model.intent.launch_name)
+    raw = json.loads(path.read_text())
+    raw["gradle_environment"] = raw.pop("environment_inputs")
+    path.write_text(json.dumps(raw))
+    assert model.load("launch") is not None
+    monkeypatch.delenv("GRADLE_ARGS")
+    assert model.load("launch") is None
+
+
 def test_pre_notice_launch_cache_refreshes_model_without_removing_outputs(model):
     model.save("launch")
     path = model.launch._file(model.root, model.intent.launch_name)
@@ -354,7 +368,28 @@ def test_maven_environment_references_include_parent_and_settings_but_not_source
     settings.write_text("<settings><value>${env.FROM_SETTINGS}</value></settings>")
     (model.root / "src/main/java/App.java").write_text("// ${env.NOT_CONFIG}")
     paths = maven_configuration_files(model.root, (settings,))
-    assert set(maven_environment_references(paths)) == {"FROM_PARENT", "WORK_DIR", "FROM_SETTINGS"}
+    names = set(maven_environment_references(paths))
+    assert {"FROM_PARENT", "WORK_DIR", "FROM_SETTINGS", "MAVEN_ARGS", "MAVEN_OPTS"} <= names
+    assert "NOT_CONFIG" not in names
+
+
+@pytest.mark.parametrize("kind", ["test", "launch"])
+@pytest.mark.parametrize("variable", ["MAVEN_ARGS", "MAVEN_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"])
+def test_maven_argument_changes_and_removal_refresh_both_caches(model, monkeypatch, kind, variable):
+    names = maven_environment_references((model.pom,))
+    model.world = replace(model.world, configuration_environment_names=names)
+    model.plan = replace(model.plan, configuration_environment_names=names)
+    monkeypatch.setenv(variable, "-Dkey=private-argument")
+    model.save(kind)
+    assert model.load(kind) is not None
+    path = (model.launch._file(model.root, model.intent.launch_name) if kind == "launch"
+            else model.fast._directory(model.root, "maven") / "build-world.json")
+    assert "private-argument" not in path.read_text()
+    monkeypatch.setenv(variable, "-Dkey=changed")
+    assert model.load(kind) is None
+    model.save(kind)
+    monkeypatch.delenv(variable)
+    assert model.load(kind) is None
 
 
 @pytest.mark.parametrize("kind", ["launch", "test"])
