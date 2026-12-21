@@ -137,6 +137,7 @@ def test_failed_batch_retains_verified_jars(tmp_path, monkeypatch):
 
 
 def test_background_preparation_is_shared_and_ready_is_hidden(monkeypatch):
+    monkeypatch.setattr(runtime_preparation, "ensure_agent", lambda: None)
     entered, release = threading.Event(), threading.Event()
     calls = []
     candidate = SimpleNamespace(select_worker_java=lambda: "jdk")
@@ -176,6 +177,7 @@ def test_background_preparation_is_shared_and_ready_is_hidden(monkeypatch):
 
 
 def test_failed_warmup_can_retry_on_request(monkeypatch):
+    monkeypatch.setattr(runtime_preparation, "ensure_agent", lambda: None)
     calls = []
     candidate = SimpleNamespace(select_worker_java=lambda: "jdk")
 
@@ -196,6 +198,37 @@ def test_failed_warmup_can_retry_on_request(monkeypatch):
         assert preparation.result() == (candidate, "jdk")
         assert preparation.snapshot() is None
     finally:
+        preparation.close()
+
+
+def test_lombok_prefetch_is_optional_and_does_not_hold_the_runtime(monkeypatch, caplog):
+    candidate = SimpleNamespace(select_worker_java=lambda: "jdk")
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def prefetch():
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        raise JdtCompileError("LOMBOK_AGENT_UNAVAILABLE", "offline")
+
+    monkeypatch.setattr(JdtCandidate, "load_product", lambda: candidate)
+    monkeypatch.setattr(runtime_preparation, "ensure_agent", prefetch)
+    monkeypatch.setattr(runtime_preparation, "_active", None)
+    preparation = RuntimePreparation()
+    try:
+        future = preparation.start()
+        assert entered.wait(2)
+        assert future.result(timeout=1) == (candidate, "jdk")
+        assert preparation.snapshot(requested=True) is None
+        release.set()
+        preparation._thread.join(3)
+        assert "lombok.prefetch.failed" in caplog.text
+        assert preparation.result() == (candidate, "jdk")
+        assert preparation.snapshot(requested=True) is None
+        assert calls == [1]
+    finally:
+        release.set()
         preparation.close()
 
 

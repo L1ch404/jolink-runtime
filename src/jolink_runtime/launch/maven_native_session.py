@@ -15,7 +15,7 @@ from .maven_probe import ProductMavenProbe
 from .maven_reactor_plugins import add_local_fallback
 from .jdt_compile_session import JdtCompileError
 from .lombok_capabilities import native_lombok_reason
-from .compiler_backend import JDT_FAILED, remember_backend
+from .compiler_backend import fallback_reason, remember_backend
 from .jdt_modules import compilation_modules
 
 
@@ -127,14 +127,14 @@ def maven_modules(model):
     retry = model.get("verifiedBackend") == "maven_native"
     graph = model["modules"] if retry else model.get("consumers", model["modules"])
     modules = tuple(m.copy() for m in graph)
-    attach_maven_native(modules, **model["options"], retry=retry)
+    attach_maven_native(modules, **model["options"], retry_reason=fallback_reason(model) if retry else None)
     return modules
 
 
-def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None, retry=False):
+def attach_maven_native(modules, *, target, build_root, maven_argv, settings, local_repository, offline, profiles, tests, test_plugins=None, retry_reason=None):
     post = [m for m in modules if m.get("post_test_executions")
             and (tests or "plugin-descriptor" in m.get("post_test_kinds", ()))]
-    native = retry or any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
+    native = retry_reason is not None or any(m.get("native_main_compile") or (tests and m.get("native_test_compile")) for m in modules)
     if not native and not post:
         return
     plan = {
@@ -177,8 +177,8 @@ def attach_maven_native(modules, *, target, build_root, maven_argv, settings, lo
         }
         if Path(m["module_root"]) == target:
             m["native_compile"]["maven"] = plan
-            if retry:
-                m["native_compiler_reasons"] = [JDT_FAILED]
+            if retry_reason:
+                m["native_compiler_reasons"] = [retry_reason]
 
 
 def maven_execution_command(plan, directory, target, probe, manifest, *, post_only=False):

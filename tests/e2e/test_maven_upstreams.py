@@ -40,7 +40,8 @@ def test_maven_native_upstream_reuse_and_revision(tmp_path, mode):
         config = "<configuration><implicit>none</implicit></configuration>"
         expression = "Library.value()"
     else:
-        config = ""
+        # Keep testing native producer caching. Legacy Lombok alone now runs on JDT.
+        config = "<configuration><implicit>none</implicit></configuration>"
         pom.write_text(pom.read_text().replace("</project>", """<dependencies><dependency>
 <groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>1.16.16</version>
 <scope>provided</scope></dependency></dependencies></project>"""))

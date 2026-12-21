@@ -254,7 +254,8 @@ org.junit.Assert.assertEquals(EXPECTED, Scope.value());}}'''.replace("EXPECTED",
     anyio.run(scenario)
 
 
-def test_reactor_module_configs_and_upstream_config_only_change(tmp_path):
+@pytest.mark.parametrize("legacy_upstream", [False, True])
+def test_reactor_module_configs_and_upstream_config_only_change(tmp_path, legacy_upstream):
     env, java, lombok = _environment(tmp_path)
     project = _project(tmp_path, "maven", lombok)
     pom = project / "pom.xml"
@@ -265,6 +266,10 @@ def test_reactor_module_configs_and_upstream_config_only_change(tmp_path):
     for name in ("lib", "app"):
         dependency = ("<dependencies><dependency><groupId>example</groupId><artifactId>lib</artifactId><version>1</version></dependency></dependencies>"
                       if name == "app" else "")
+        if name == "lib" and legacy_upstream:
+            dependency = """<dependencies><dependency><groupId>org.projectlombok</groupId>
+              <artifactId>lombok</artifactId><version>1.18.20</version><scope>provided</scope>
+              </dependency></dependencies>"""
         _write(project / name / "pom.xml", f"<project><modelVersion>4.0.0</modelVersion>{parent}<artifactId>{name}</artifactId>{dependency}</project>")
     left = project / "lib/src/main/java"
     right = project / "app/src/main/java"
@@ -287,7 +292,15 @@ public class ConfigTest {@org.junit.Test public void modules() throws Exception 
     async def scenario():
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
-                await _run(session, project / "app", java, tmp_path / "calls.jsonl")
+                first = await _run(session, project / "app", java, tmp_path / "calls.jsonl")
+                detail = (await session.call_tool("java_fast_test", {
+                    "action": "result", "test_run_id": first["test_run_id"]
+                })).structuredContent["compile_details"]
+                assert detail["backend"] == "jdt"
+                assert set(detail["lombok"]["project_versions"]) == (
+                    {"1.18.20", LOMBOK_VERSION} if legacy_upstream else {LOMBOK_VERSION}
+                )
+                assert detail["lombok"]["agent_version"] == LOMBOK_VERSION
                 assert (await _run(session, project / "app", java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
                 config.write_text("lombok.accessors.chain=true\n")
                 expected.write_text("example.Left|example.Right")

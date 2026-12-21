@@ -37,6 +37,7 @@ class JavaTestBuildWorld:
     configuration_inputs: tuple[Path, ...]  # Persistent originals, not effective POMs or resources.
     configuration_environment_names: tuple[str, ...]
     target_level: int | None = None
+    lombok_entries: tuple[Path, ...] = ()
     release_level: int | None = None
     upstream_source_roots: tuple[Path, ...] = ()
     worker_min_heap_mb: int = 64

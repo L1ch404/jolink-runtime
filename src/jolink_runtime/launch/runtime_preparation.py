@@ -6,7 +6,8 @@ import logging
 import threading
 from concurrent.futures import Future, TimeoutError
 
-from .runtime_install import PreparationCancelled, error_details, progress_context
+from .lombok_agent import ensure_agent
+from .runtime_install import PreparationCancelled, check_cancelled, error_details, progress_context
 
 logger = logging.getLogger(__name__)
 _active = None
@@ -64,6 +65,16 @@ class RuntimePreparation:
                 self._progress.update(state="failed", error=error_details(error))
             future.set_exception(error)
             logger.exception("jdt.preparation.failed")
+        else:
+            # The shared JDT/JRE future is already ready. Only a Lombok build
+            # needs this optional download and can retry it on demand.
+            try:
+                check_cancelled()
+                ensure_agent()
+            except PreparationCancelled:
+                logger.info("lombok.prefetch.cancelled")
+            except Exception as error:
+                logger.warning("lombok.prefetch.failed; will retry on demand: %s", error)
         finally:
             progress_context.reset(token)
 

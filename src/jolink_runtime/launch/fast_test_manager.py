@@ -71,7 +71,7 @@ from .gradle_probe import (
 )
 from .gradle_module_world import GradleModuleError
 from .gradle_backend import remember_choice
-from .compiler_backend import backend_selection, verify_backend
+from .compiler_backend import backend_selection, compile_details, temporary_fallback, verify_backend
 from .gradle_test_build_world import (
     GradleBuildWorldError,
     create_gradle_test_build_world,
@@ -122,6 +122,7 @@ class _FastTestProject:
     test_post: MavenTestPost | None = None
     merged_test_module: MergedTestModule | None = None
     configuration_snapshot: dict[str, Any] = field(default_factory=dict)
+    compile_details: dict = field(default_factory=dict)
     skipped_compiler_checks: tuple[str, ...] = ()
     skipped_build_steps: tuple[str, ...] = ()
     test_executions: tuple[dict[str, Any], ...] = ()
@@ -167,6 +168,7 @@ class TestAttempt:
     post_test_ms: float | None = None
     compiled_source_count: int | None = None
     compile_backend: str | None = None
+    compile_details: dict = field(default_factory=dict)
     compiled_source_units: tuple[str, ...] = ()
     result: dict[str, Any] | None = None
     output_logs: tuple[TestOutputLog, ...] = ()
@@ -261,6 +263,8 @@ class TestAttempt:
         """Detailed result without the compiler's bulk source-file inventory."""
         payload = self.summary()
         payload.pop("next_action", None)
+        if self.compile_details:
+            payload["compile_details"] = self.compile_details
         if self.result is not None:
             payload.update(self.result)
         return payload
@@ -442,6 +446,7 @@ class FastTestManager:
                 ensure_started = time.monotonic()
                 previous_project = self._project
                 project = self._ensure_project(attempt)
+                attempt.compile_details = getattr(project, "compile_details", {})
                 attempt.compile_backend = getattr(project.compiler, "strategy", None)
                 ensure_ms = round(
                     (time.monotonic() - ensure_started) * 1000, 1
@@ -681,6 +686,7 @@ class FastTestManager:
             and project.project_root == attempt.project_path
             and project.build_system == provider.kind
             and project.compiler.ready
+            and not temporary_fallback(getattr(project, "compile_details", {}))
             and self._test_task_matches(project, attempt)
             and self._test_selection_in_module(project, attempt.tests)
             and self._cache.snapshot_is_current(
@@ -1320,7 +1326,8 @@ class FastTestManager:
             method_parameters=method_parameters,
             processor_entries=processor_entries,
             **processor_settings(main_processing),
-            java_agents=tuple(f"{path}=ECJ" for path in lombok),
+            lombok_entries=lombok,
+            java_agents=(),
             extra_worker_jvm_arguments=(),
             test_java_executable=runner.java_executable,
             test_framework=None,
@@ -1347,8 +1354,6 @@ class FastTestManager:
             own_outputs = {str(main_output), str(test_output)}
             world = replace(world,
                 main_source_roots=tuple(Path(p) for m in world.modules for p in m["source_roots"]),
-                java_agents=tuple(dict.fromkeys(f"{p}=ECJ" for m in world.modules
-                    for p in (*m["lombok_entries"], *m.get("test_compiler", {}).get("lombok_entries", ())))),
                 test_runtime_classpath=tuple(Path(p) for p in snapshot["testClasspathElements"] if p not in own_outputs) + runner_support,
                 resource_roots=tuple(resource_roots),
             )
@@ -1377,6 +1382,7 @@ class FastTestManager:
         fresh_model = not world.compilation_configuration
         if fresh_model:
             world = replace(world, compilation_configuration=test_compilation_configuration(world))
+        attempt.compile_details = compile_details(world.compilation_configuration, world.backend_selection)
         configuration_snapshot = self._cache.model_snapshot(world)
         from .runtime_preparation import prepared_runtime
 
@@ -1453,6 +1459,10 @@ class FastTestManager:
                 self._initializing_compiler = None
                 published = True
             return project
+        except JdtCompileError as error:
+            if "lombok" in attempt.compile_details:
+                error.context["lombok"] = attempt.compile_details["lombok"]
+            raise
         finally:
             with self._lock:
                 if self._initializing_compiler is compiler:
@@ -1481,12 +1491,14 @@ class FastTestManager:
                 "JDT compilation failed on reopen." if workspace.reusable else "The initial JDT main/test FULL build failed.",
                 context={
                     "error_count": full.error_count,
+                    **({"lombok": world.compilation_configuration["lombok"]} if world.compilation_configuration.get("lombok") else {}),
                     "diagnostics": list(full.diagnostics),
                     "diagnostics_truncated": full.diagnostics_truncated,
                 },
             )
         accept_compile_session(compiler, workspace)
-        self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
+        if not temporary_fallback(world.backend_selection):
+            self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
         attempt.require_not_cancelled()
         return self._project_from_world(world=world, build_jdk=build_jdk, compiler=compiler,
             workspace=workspace, configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend,
@@ -1521,6 +1533,7 @@ class FastTestManager:
             framework_options=world.framework_options,
             compiler=compiler,
             test_post=post,
+            compile_details=compile_details(world.compilation_configuration, world.backend_selection),
             runtime_classpath=post.classpath(classpath) if post else classpath,
             upstream_source_roots=world.upstream_source_roots,
             runner_support_provenance=dict(

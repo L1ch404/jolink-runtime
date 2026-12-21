@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 
 from .compiler_profile import classify_compiler_arguments
-from .compiler_backend import JDT_FAILED
+from .compiler_backend import fallback_reason
 from .gradle_backend import source_sets
 from .jdt_compile_session import JdtCompileError, SUPPORTED_JAVA_LEVELS, resolve_compile_platform, select_target_system_home
 from .module_configuration import module_configuration, unrepresented_patches
@@ -257,7 +257,7 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
         candidates.update(_foreign_inputs(source, compiler))
     reason = _native_reason(model, scopes_and_tasks, candidates)
     if not reason and model.get("verifiedBackend") == "gradle_native":
-        reason = JDT_FAILED
+        reason = fallback_reason(model)
     native = reason is not None
     if not planning:
         logger.info("gradle.backend.select scope=%s module=%s compile_backend=%s reason=%s",

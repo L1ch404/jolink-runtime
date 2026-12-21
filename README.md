@@ -430,15 +430,18 @@ targets Java 17 bytecode and defaults to a private, pinned Temurin 21 JRE,
 installed once in the user cache. Maven/Gradle and application/test JVMs keep
 their project JDKs. `JOLINK_WORKER_JAVA_HOME` can select a corporate-provided
 compatible 64-bit Java runtime instead, including a full JDK for processors that
-need JDK-only APIs. Old Lombok 1.18.20 compatibility issues remain recorded,
-not silently fixed by replacing project dependencies. See
+need JDK-only APIs. MCP prefetches the pinned Lombok 1.18.48 agent in the
+background at startup. Only JDT builds using Lombok load it. Project dependencies and native builds are
+unchanged. Generated annotations and Jackson properties may differ; verify
+contract-sensitive behavior with the native build. See
 [JDT 3.46 and private Worker runtime](docs/jdt-346-upgrade.zh-CN.md) for offline setup
 and actual compatibility results.
 
-First-time JRE/Eclipse downloads use their pinned official URLs by default.
+First-time JRE, Eclipse and Lombok downloads use their pinned official URLs by default.
 With `JOLINK_DOWNLOAD_MIRROR=cn`, the Worker JRE uses the joLink mirror at
 `https://7355608.net/jolink/assets` first, while Eclipse JARs use TUNA first.
-Both fall back to the other mirror and then to the official source.
+Both fall back to the other mirror and then to the official source. Lombok
+tries Aliyun, Huawei Cloud and then Maven Central in this mode.
 A custom mirror base URL uses that mirror followed by upstream; `official`
 (or an empty value) uses upstream only. No IP/geolocation detection is performed.
 Existing SHA256 checks and installed caches are unaffected. The joLink mirror

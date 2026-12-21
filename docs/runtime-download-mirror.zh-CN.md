@@ -10,7 +10,16 @@ stdio MCP启动后即在后台准备缺少的Worker JRE和Eclipse依赖；缓存
 | 未配置、`official`或空字符串 | 官方源 |
 | `cn`：Worker JRE | joLink 自建镜像 → 清华 → 官方源 |
 | `cn`：Eclipse JAR、旧版 JDK 安装包 | 清华 → joLink 自建镜像 → 官方源 |
+| `cn`：Worker Lombok Agent | 阿里云 Maven Central 镜像 → 华为云 Maven 镜像 → Maven Central |
 | 自定义镜像根URL | 自定义镜像→官方源 |
+
+JDT 和 Worker JRE 准备好后立即可用，同一后台线程继续预下载 Lombok Agent。
+不使用 Lombok 的项目不等待、不加载 Agent。预下载失败不影响 MCP 启动；需要 Lombok 的
+JDT 会话仍会按需重试，和预下载共用跨进程锁、摘要校验和缓存。自定义镜像路径为
+`maven/org/projectlombok/lombok/1.18.48/lombok-1.18.48.jar`。
+离线环境可提前把同一 JAR 放到 `~/.cache/jolink-runtime/lombok/1.18.48/<SHA256>/lombok.jar`；
+SHA256 为 `85477a4655ebb2c074a9099cfb749be454449fee564d4282610df1b85f7c508b`。
+下载或校验失败时，有原生构建路径的项目可以本次使用原生编译；这不是永久的后端选择。
 
 joLink 自建镜像地址为 `https://7355608.net/jolink/assets`。国内模式优先从该镜像获取固定版本的 JRE，
 失败后尝试清华的 `Adoptium/<major>/jre/<arch>/<os>/<原文件名>` 目录。
@@ -18,7 +27,7 @@ joLink 自建镜像地址为 `https://7355608.net/jolink/assets`。国内模式�
 `https://mirrors.tuna.tsinghua.edu.cn/eclipse/`加原官方站点完整路径；这里可能有连续
 两层`eclipse`，不是笔误。固定版本与文件名不变，不改成镜像站上的其他版本。
 
-JRE 和 Eclipse JAR 共用下载器，版本与 SHA-256 来自随包发布的清单。
+JRE、Eclipse 和 Lombok JAR 共用下载器，版本与 SHA-256 随包锁定。
 每个源最多发起两次从头下载请求，另有最多三次同源 Range 请求，重试间隔一秒。
 
 - 文件未收全（包括连接提前结束但没报错）且已知总长度时，从已写入位置请求剩余字节。

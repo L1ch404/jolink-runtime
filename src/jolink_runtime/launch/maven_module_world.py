@@ -18,7 +18,6 @@ from .maven_compile_scope import (
 )
 from .processor_path import jdt_processor_paths, processor_path, processor_settings
 from .module_configuration import module_configuration, unrepresented_patches
-from .lombok_capabilities import native_lombok_reason
 from .maven_compiler_policy import native_compiler_required
 from .toolchain import JavaToolchainCandidate
 
@@ -167,7 +166,6 @@ def load_module_worlds(
         processing = snapshot["annotationProcessing"]
         paths = processor_path(processing, local_outputs=local_outputs, compiler_major=main_jdk.major_version)
         factories, lombok = jdt_processor_paths(processing, paths, local_outputs=local_outputs)
-        lombok_reason = native_lombok_reason(lombok)
         replacements = tuple(Path(p) for p in snapshot.get("preparedSourceFiles", {}))
         def source_root(path):
             return Path(path).is_dir() or any(p.is_relative_to(path) for p in replacements)
@@ -257,12 +255,9 @@ def load_module_worlds(
         if (custom or snapshot.get("nativeArtifactCompile") or any(str(path) in local_outputs for path in factories)
                 or snapshot.get("compilerNativeSourcePasses") or _requires_native_compiler(
                     compiler, profile, configurations, target_home, main_jpms, release_level=main_release)
-                or lombok_reason
                 or any(p.is_relative_to(r) for p in replacements for r in snapshot["compileSourceRoots"])):
             modules[-1]["native_main_compile"] = True
             modules[-1]["target_level"] = mixed_target or compiler["target_level"]
-        if lombok_reason:
-            modules[-1]["native_compiler_reasons"] = [lombok_reason]
         main_patterns = compiler_source_patterns(main_scope)
         if main_patterns:
             modules[-1]["source_patterns"] = main_patterns
@@ -288,9 +283,6 @@ def load_module_worlds(
             factories, lombok = jdt_processor_paths(processing, paths, local_outputs=local_outputs)
             if any(str(path) in local_outputs for path in factories):
                 modules[-1]["native_test_compile"] = True
-            if reason := native_lombok_reason(lombok):
-                modules[-1]["native_test_compile"] = True
-                modules[-1].setdefault("native_compiler_reasons", []).append(reason)
             modules[-1]["test_compiler"] = {
                 **module_configuration(test_jpms, test_profile, basedir=directory),
                 "skipped_compiler_checks": sorted(set(test_profile.skipped_checks).union(snapshot.get("testCompilerWarningPolicies", ()))),

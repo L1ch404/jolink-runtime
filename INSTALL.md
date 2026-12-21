@@ -62,7 +62,7 @@ Server name: `jolink-runtime`. This is the **host launch command**; do not start
 uvx jolink-runtime@latest
 ```
 
-- Defaults for this server only: `JOLINK_DOWNLOAD_MIRROR=official` and `JOLINK_JDT_GC_AFTER_BUILD=1`. For mainland China, `cn` prefers the joLink mirror for the Worker JRE and TUNA for Eclipse. The joLink mirror logs source IPs and download requests. This does not change uv, PyPI or GitHub downloads.
+- Defaults for this server only: `JOLINK_DOWNLOAD_MIRROR=official` and `JOLINK_JDT_GC_AFTER_BUILD=1`. For mainland China, `cn` prefers the joLink mirror for the Worker JRE and TUNA for Eclipse. For Lombok it tries Aliyun, Huawei Cloud and then Maven Central. The joLink mirror logs source IPs and download requests. This does not change uv, PyPI or GitHub downloads.
 - Use one registration route. Native add commands are for new entries. For existing entries, check and fill missing settings without duplicating them. Preserve version pins, arguments, other servers, proxies, tool restrictions, disabled settings and approvals. Hand off conflicting sources, wrappers or a same-name remote server instead of overwriting them.
 - Use your file tool to save only required helpers into a new empty temporary directory. **Run helper commands there**. For `merge_mcp.py` and `find_mcp.py` see appendices A and B in this file. Examples use default paths; substitute the actual absolute path for confirmed overrides. Do not print secrets or full configurations.
 - Only if the client cannot find uvx, use `command -v uvx` or PowerShell `(Get-Command uvx).Source` to obtain the absolute path. Keep executable and arguments separate. Do not embed shell quotes in JSON paths.

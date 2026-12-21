@@ -81,7 +81,7 @@ from .test_build_world import build_input_manifest
 from .build_environment import apply_build_preferences, maven_local_repository
 from .maven_native_session import maven_backend, maven_modules
 from .maven_upstreams import prepare_upstreams as prepare_maven_upstreams, consumer_snapshot
-from .compiler_backend import backend_selection
+from .compiler_backend import backend_selection, temporary_fallback
 from .maven_reactor_plugins import run_reactor_probe
 from .lombok_capabilities import native_compiler_warnings
 
@@ -561,7 +561,7 @@ class ProjectLaunchPipeline:
         request: ProjectLaunchRequest,
     ) -> None:
         plan = prepared.jdt_build_world_plan
-        if plan is None:
+        if plan is None or temporary_fallback(plan.backend_selection):
             return
         intent = prepared.launch_intent
         if intent is None:

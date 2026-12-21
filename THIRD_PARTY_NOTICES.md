@@ -112,9 +112,18 @@ this reference inventory does not substitute for identifying that environment's
 actual components. The joLink runtime resource archive is not a complete Python
 offline installer.
 
+## Worker Lombok agent
+
+When the MCP server starts, joLink downloads the unmodified
+[Project Lombok 1.18.48 JAR](https://repo.maven.apache.org/maven2/org/projectlombok/lombok/1.18.48/)
+in the background unless a verified copy is already cached. The JDT Worker
+loads the agent only for builds that use Lombok.
+It is not bundled in the Python package. The JAR contains its own `LICENSE`.
+See [Project Lombok](https://projectlombok.org/) for upstream sources and notices.
+
 ## Project-provided tools and libraries
 
-The user's Maven/Gradle installation, JUnit/TestNG engines, Lombok and other
+The user's Maven/Gradle installation, JUnit/TestNG engines, project Lombok and other
 annotation processors are loaded from the user's selected project/toolchain.
 They are not embedded in joLink's four JARs. Their licenses remain applicable
 to their own use and distribution; joLink does not acquire or grant rights to

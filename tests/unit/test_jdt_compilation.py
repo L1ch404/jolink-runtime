@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
@@ -12,6 +13,28 @@ from jolink_runtime.launch.jdt_modules import module_name
 from jolink_runtime.launch.jdt_workspace_store import JdtWorkspaceStore
 from test_launch_workspace_identity import plan, modules_plan
 from test_build_configuration import model
+
+
+def test_worker_uses_one_agent_for_mixed_modules_without_changing_factory_paths(plan, tmp_path):
+    from jolink_runtime.launch.lombok_agent import agent_path
+    jars = [tmp_path / "renamed.jar", tmp_path / "version-two.jar"]
+    for path, version in zip(jars, ("1.18.12", "1.18.30")):
+        with ZipFile(path, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", f"Lombok-Version: {version}\n")
+    library, app = modules_plan(plan).modules
+    library.update(lombok_entries=[str(jars[0])], processor_entries=[str(jars[0])])
+    app["test_compiler"] = {"lombok_entries": [str(jars[1])], "processor_entries": [str(jars[1])]}
+    world = world_for(replace(plan, modules=(library, app)),
+                      java_agents=("/other.jar=trace",))
+    cfg = shared.test_compilation_configuration(world)
+    assert cfg["lombok"]["project_versions"] == ["1.18.12", "1.18.30"]
+    assert cfg["options"]["java_agents"] == ["/other.jar=trace", f"{agent_path()}=ECJ"]
+    lib, target = cfg["options"]["modules"].values()
+    assert lib["lombok_entries"] == lib["processor_entries"] == [str(jars[0])]
+    assert target["test_compiler"] == app["test_compiler"]
+    assert "lombok" not in shared.launch_compilation_configuration(plan)
+    library["lombok_entries"] = []
+    assert shared.test_compilation_configuration(world)["lombok"]["project_versions"] == ["1.18.30"]
 
 
 def world_for(plan, **overrides):
@@ -27,7 +50,7 @@ def world_for(plan, **overrides):
             "processor_options": plan.processor_options,
             "generated_source_directory": plan.generated_source_directory,
             "processor_source_roots": plan.processor_source_roots,
-            "java_agents": tuple(f"{p}=ECJ" for p in plan.lombok_entries),
+            "java_agents": (), "lombok_entries": plan.lombok_entries,
             "extra_worker_jvm_arguments": (), "worker_min_heap_mb": plan.worker_min_heap_mb,
             "worker_max_heap_mb": plan.worker_max_heap_mb, "modules": plan.modules,
             **overrides,

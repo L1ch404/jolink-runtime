@@ -48,6 +48,10 @@ def _download_sources(
             return [tuna, jolink, *official]
         if path.startswith("eclipse/"):
             return [("tuna", f"{TUNA_MIRROR}/eclipse/{path}"), jolink, *official]
+        if path.startswith("maven/"):
+            artifact = path.removeprefix("maven/")
+            return [("aliyun", f"https://maven.aliyun.com/repository/central/{artifact}"),
+                    ("huawei", f"https://repo.huaweicloud.com/repository/maven/{artifact}"), *official]
         return [jolink, *official]
     return [("mirror", f"{mirror}/{path}")] + official
 

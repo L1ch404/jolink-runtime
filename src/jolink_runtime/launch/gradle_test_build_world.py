@@ -476,10 +476,7 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         processor_entries=tuple(Path(p) for p in target["processor_entries"]),
         processor_names=tuple(target.get("processor_names", ())),
         processor_options=target.get("processor_options", {}),
-        java_agents=tuple(
-            dict.fromkeys(p + "=ECJ" for m in modules
-                for p in (*m["lombok_entries"], *m.get("test_compiler", {}).get("lombok_entries", ())))
-        ),
+        java_agents=(),
         extra_worker_jvm_arguments=(),
         test_java_executable=Path(runtime["javaExecutable"]),
         test_framework=frameworks[runtime["framework"]],

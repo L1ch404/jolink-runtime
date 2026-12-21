@@ -713,6 +713,8 @@ class RuntimeMCPBoundary:
             payload = _execution_error_payload(error)
 
         payload = _normalize_mcp_payload(name, args, payload)
+        if name == "java_application":
+            payload.pop("compile_details", None)  # Available on java_status(details=true).
         request_needs_runtime = (
             wait_for_application and bool(args.get("project_path"))
         )

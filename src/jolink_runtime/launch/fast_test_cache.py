@@ -21,9 +21,10 @@ from .configuration_inputs import (
     module_preparation_fields,
 )
 from .probe_configuration import recorded_probe_inputs
+from .lombok_agent import cached_agent_ready
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v47" if build_system == "maven" else "jolink.fast-test-world.v40"
+    return "jolink.fast-test-world.v48" if build_system == "maven" else "jolink.fast-test-world.v41"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -94,6 +95,8 @@ class FastTestCache:
             ):
                 return None
             world = raw["world"]
+            if not cached_agent_ready(world["compilation_configuration"], world.get("backend_selection")):
+                return None
             toolchain = raw["build_jdk"]
             return (
                 JavaTestBuildWorld(
@@ -139,6 +142,7 @@ class FastTestCache:
                     method_parameters=bool(world["method_parameters"]),
                     processor_entries=_paths(world["processor_entries"]),
                     java_agents=tuple(world["java_agents"]),
+                    lombok_entries=_paths(world.get("lombok_entries", ())),
                     extra_worker_jvm_arguments=tuple(world["extra_worker_jvm_arguments"]),
                     test_java_executable=Path(world["test_java_executable"]),
                     test_framework=world.get("test_framework"),
@@ -198,6 +202,7 @@ class FastTestCache:
                     if world.processor_source_roots is not None else None,
                 "method_parameters": world.method_parameters,
                 "processor_entries": values(world.processor_entries), "java_agents": list(world.java_agents),
+                "lombok_entries": values(world.lombok_entries),
                 "extra_worker_jvm_arguments": list(world.extra_worker_jvm_arguments),
                 "test_java_executable": str(world.test_java_executable),
                 "test_framework": world.test_framework,

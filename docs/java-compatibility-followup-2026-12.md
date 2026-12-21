@@ -1,8 +1,29 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-21。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。兼容性专项暂缓，恢复时从下面的清单开始。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
+更新：2026-12-22。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
 
 长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
+## 12 月 22 日：U8 · Worker 使用受管 Lombok Agent
+
+JDT 3.46 的编译 Worker 按需加载一份 [Lombok 1.18.48](runtime-download-mirror.zh-CN.md)，不替换项目依赖或覆盖 `lombok.config`。原生 Maven/Gradle 继续使用项目版本。版本差异、实际后端和回退时的 JDT 诊断见 `java_fast_test(action="result")` 或 `java_status(action="status", details=true)` 的 `compile_details`。
+
+macOS arm64，六个指定提交的真实 stdio MCP 回归。编译数依次为首次、无改动、修改一个源文件。对每项都检查编译产物中的改动标记。启动交叉验证在各模块副本中增加临时 HTTP 入口，调用 Lombok 生成的 getter，六项均验证换 PID 后响应由 A 变 B。不是六个业务系统的端到端验收。
+
+| 项目 / 提交 | Fast Test 编译 | 原选测 |
+|---|---|---|
+| Keyist-Ecommerce `f917539a` | JDT 138 / 0 / 1 | 混合 JUnit 4 Runner 和 Jupiter，框架识别仍失败 |
+| lion `3e19958b` | JDT 115 / 0 / 1 | 仍缺 JUnit Platform `EngineDiscoveryListener` |
+| charity_hub `45a7798e` | JDT 331 / 0 / 1 | 3/3 |
+| eladmin-tools `248ebd32` | JDT 119 / 0 / 1 | 4/4，另测 eladmin-system 菜单 7/7 |
+| sample-boot-jpa `8f663e8a` | JDT 170 / 0 / 1 | 1/1 |
+| uReplicator-Common `693dd091` | JDT 9 条 Scala Map.get 歧义，转 Maven，无改动 0 | Maven 1/1 |
+
+另测原入口：Keyist、charity_hub、sample-boot-jpa 的应用启动和改码重启达到端口就绪，使用隔离参数，后者禁用 JDBC 元数据探测；数据库业务未验证。lion 缺数据源，补本地地址后因没有 MySQL 未就绪。其余两项所选模块无独立入口。
+
+**已知差异**：Lombok 1.18.40 起 [Jackson 注解复制默认值变化](https://projectlombok.org/changelog)。[最小回归](../tests/e2e/test_lombok_jackson.py) 在原生 1.18.30 只得到 `iFrame`，JDT 默认多出 `iframe`。显式开启复制可恢复单键，但 getter 注解仍有差异。依赖生成行为的接口需用原生构建及实际序列化配置复核。
+
+**独立待办**：显式仅选 MapStruct、故意排除 Lombok 时，冷编译失败触发 Maven 对照并生成 `target`。两个处理器顺序用例最后的目录隔离断言在改动前 `e3d9cc9` 和本次均失败。正向映射、增量及恢复通过。
 
 ## 12 月 21 日：暂停时的待办
 

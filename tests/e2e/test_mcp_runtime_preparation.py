@@ -26,6 +26,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from jolink_runtime.launch.jdt_compile_session import JdtCandidate
+from jolink_runtime.launch import lombok_agent
 
 
 @contextmanager
@@ -35,6 +36,9 @@ def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=F
     artifacts = [a["filename"] for a in candidate.lock["artifacts"]]
     if runtime_archive is not None:
         artifacts.append(runtime_archive.name)
+    lombok_agent.ensure_agent()
+    lombok = lombok_agent.ARTIFACT.rsplit("/", 1)[-1]
+    artifacts.append(lombok)
     blocked = artifacts[blocked_index]
 
     class Handler(BaseHTTPRequestHandler):
@@ -44,11 +48,12 @@ def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=F
                 self.send_error(404)
                 return
             requests[name] += 1
-            path = (
-                runtime_archive
-                if runtime_archive is not None and name == runtime_archive.name
-                else candidate.root / "plugins" / name
-            )
+            if name == lombok:
+                path = lombok_agent.agent_path()
+            elif runtime_archive is not None and name == runtime_archive.name:
+                path = runtime_archive
+            else:
+                path = candidate.root / "plugins" / name
             size = path.stat().st_size
             offset = 0
             if self.headers.get("Range") == "bytes=65536-":
@@ -200,6 +205,60 @@ public static void main(String[] args) throws Exception {
 
 
 @pytest.mark.mcp_java_e2e
+def test_optional_lombok_prefetch_does_not_delay_plain_java(tmp_path):
+    require_real_mcp_java_e2e()
+    candidate = JdtCandidate.load_product()
+    port = reserve_local_port()
+    project = make_test_project(tmp_path, port)
+    cached = tmp_path / "home" / lombok_agent.agent_path().relative_to(Path.home())
+
+    with paused_mirror(candidate, -1) as (mirror, release, requests, names):
+        env = environment(tmp_path, candidate, mirror)
+
+        async def scenario():
+            async with mcp(tmp_path, env, "lombok") as session:
+                # No tool request yet. Keep the transfer open until both paths finish.
+                with anyio.fail_after(30):
+                    while not requests[names[-1]]:
+                        await anyio.sleep(.05)
+                assert not cached.exists()
+                assert "runtime_preparation" not in await status(session)
+                result = await call_workflow(session, "java_fast_test", {
+                    "project_path": str(project), "tests": ["example.ReadyTest"],
+                })
+                assert result.get("passed"), result
+                try:
+                    launched = await call_workflow(session, "java_application", {
+                        "action": "launch", "project_path": str(project), "launch_name": "Preparation",
+                        "jdwp_port": reserve_local_port(), "ready_port": port,
+                    })
+                    assert launched.get("startup_state") == "ready", launched
+                    main = project / "src/main/java/example/App.java"
+                    main.write_text(main.read_text().replace('"42"', '"43"'))
+                    updated = await call_workflow(session, "java_application", {
+                        "action": "restart", "hotswap": False, "timeout": 30,
+                    })
+                    assert updated.get("applied"), updated
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        conn.request("GET", "/")
+                        assert conn.getresponse().read() == b"43"
+                    finally:
+                        conn.close()
+                finally:
+                    await session.call_tool("java_application", {"action": "stop"})
+                assert not cached.exists()
+                release.set()
+                with anyio.fail_after(10):
+                    while not cached.is_file():
+                        await anyio.sleep(.05)
+                assert cached.read_bytes() == lombok_agent.agent_path().read_bytes()
+                assert requests[names[-1]] == 1
+
+        anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize("action", ["test", "launch"])
 @pytest.mark.parametrize("private_runtime", [False, True])
 @pytest.mark.parametrize("concurrent", [False, True])
@@ -251,7 +310,7 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                 assert progress["phase"] == (
                     "download_java_runtime" if private_runtime else "download_jdt"
                 )
-                assert progress["total_files"] == (1 if private_runtime else len(names))
+                assert progress["total_files"] == (1 if private_runtime else len(candidate.lock["artifacts"]))
                 assert progress["downloaded_bytes"] < progress["total_bytes"]
                 if concurrent:
                     # Another real MCP, same empty cache. Hold the first transfer

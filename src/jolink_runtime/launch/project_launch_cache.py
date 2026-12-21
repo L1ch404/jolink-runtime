@@ -20,11 +20,12 @@ from .toolchain import JavaToolchainCandidate
 from .configuration_inputs import build_configuration_stamps, environment_input_stamps
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .probe_configuration import recorded_probe_inputs
+from .lombok_agent import cached_agent_ready
 from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v39" if build_system == "maven" else "jolink.project-launch-cache.v34"
+    return "jolink.project-launch-cache.v40" if build_system == "maven" else "jolink.project-launch-cache.v35"
 
 
 def _path(value: Any) -> Path:
@@ -164,6 +165,8 @@ class ProjectLaunchCache:
                    for key in ("main_class", "ide_module_name")):
                 return None
             plan_raw = raw["jdt_plan"]
+            if not cached_agent_ready(plan_raw["compilation_configuration"], plan_raw.get("backend_selection")):
+                return None
             inputs = _paths(plan_raw["configuration_inputs"])
             if build_system == "maven":
                 inputs = tuple(dict.fromkeys((

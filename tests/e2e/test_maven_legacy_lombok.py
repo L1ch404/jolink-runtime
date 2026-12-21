@@ -1,4 +1,4 @@
-"""Legacy Lombok keeps its original compiler and source-directory configuration."""
+"""Legacy Lombok annotations retain their project configuration under the Worker agent."""
 import json
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ from java_support import call_workflow, open_mcp_session, require_real_mcp_java_
     ("1.16.16", "2.5.1"), ("1.16.20", "2.3.2"),
     ("1.16.16", "3.1"), ("1.16.16", "3.11.0"), ("1.16.20", "3.11.0"),
 ])
-def test_legacy_lombok_native_config_test_launch_restart_and_reopen(tmp_path, version, compiler):
+def test_legacy_lombok_config_test_launch_restart_and_reopen(tmp_path, version, compiler):
     require_real_mcp_java_e2e()
     jdk = os.environ.get("JOLINK_TEST_JAVA8_HOME")
     if not jdk or not shutil.which("mvn"):
@@ -76,8 +76,9 @@ public class App {
                     async def run():
                         return await call("java_fast_test",dict(common,tests=["example.AppTest"]))
                     first = await run()
-                    assert first.get("passed") and first["compile_backend"] == "maven_native", first
-                    assert first.get("compile_backend_reasons"), first
+                    assert first.get("passed") and not first.get("compile_backend"), first
+                    details = await call("java_fast_test",dict(action="result",test_run_id=first["test_run_id"]))
+                    assert details["compile_details"]["lombok"]["project_versions"] == [version]
                     if reopened:
                         assert first.get("compiled_source_count") == 0, first
                     assert (await run()).get("compiled_source_count") == 0
@@ -101,7 +102,7 @@ public class App {
                             original = bean.read_text()
                             bean.write_text(original + "not valid java")
                             broken = await run()
-                            assert broken.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", broken
+                            assert broken.get("error_code") == "JDT_TEST_COMPILE_FAILED", broken
                             bean.write_text(original)
                             assert (await run()).get("passed")
                     finally:

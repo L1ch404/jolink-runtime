@@ -221,15 +221,19 @@ Agent 使用 `java_debugger` 在“中风险”分支设置断点，再次触发
 - 编译 Worker 使用单独的运行环境，当前为 Eclipse 4.40 / JDT 3.46，默认私有
   Temurin 21 JRE；可用 `JOLINK_WORKER_JAVA_HOME` 指向兼容的 64 位运行环境。
   处理器需要 JDK 专属能力时，可通过同一设置使用完整 JDK；项目构建仍需要项目 JDK。
+- MCP 启动后后台预下载 Lombok 1.18.48 Agent，只有需要 Lombok 的 JDT 编译才加载它。
+  项目依赖、处理器路径和原生构建不变。
+  生成的注解和 Jackson 属性可能与项目版本不同，涉及接口契约时请用原生构建复核。
 - 当前编译引擎覆盖 Java 8 至 26 的 source/target 级别，产品回归已实测
   Java 8、11、17、21，不将其他组合一概算作已验证。
 - 已有 Probe 模型、JDT workspace 和构建状态可持久复用。被跟踪的 POM、父 POM、
   多模块配置或 Gradle 配置变化会刷新模型；外部脚本/隐藏输入等已知缺口仍见跟进文档。
 - 完整打包、发布及正式 CI 验证继续使用项目原生 Maven/Gradle 工作流。
 
-首次缺少 Worker JRE 或 Eclipse 依赖时才下载，后续复用。默认使用官方源。
+Worker JRE、Eclipse 和 Lombok Agent 下载后缓存复用。默认使用官方源。
 设置 `JOLINK_DOWNLOAD_MIRROR=cn` 后，JRE 优先走 joLink 自建镜像，Eclipse 优先走清华；
-失败后尝试另一镜像，最后回到官方源。自建镜像记录下载请求和来源 IP，用于排障和统计。
+失败后尝试另一镜像，最后回到官方源。Lombok 依次尝试阿里云、华为云和 Maven Central。
+自建镜像记录下载请求和来源 IP，用于排障和统计。
 也可指定自定义镜像。校验机制不变，不影响 uv/Python/PyPI 或安装文档的下载。
 
 详见 [Worker/JDK 说明](docs/jdt-346-upgrade.zh-CN.md)、[下载镜像](docs/runtime-download-mirror.zh-CN.md)、

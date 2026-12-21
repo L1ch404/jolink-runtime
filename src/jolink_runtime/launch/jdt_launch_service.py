@@ -21,7 +21,7 @@ from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
 from .jpms_runtime import compiler_vm_arguments, module_runtime, module_vm_arguments
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
-from .compiler_backend import verify_backend
+from .compiler_backend import compile_details, verify_backend
 
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,7 @@ class JdtLaunchService:
             build_world_fingerprint=plan.fingerprint,
         )
         session.retain_directory(prepared.attempt_directory)
+        session.compile_details = compile_details(plan.compilation_configuration, plan.backend_selection)
         with runtime._project_state_lock:
             runtime._project_sessions[context.attempt_id] = session
         started = time.monotonic()
@@ -236,6 +237,8 @@ class JdtLaunchService:
             if isinstance(error, (LaunchCancelled, LaunchPipelineFailure)):
                 raise
             details = dict(getattr(error, "context", {}) or {})
+            if "lombok" in session.compile_details:
+                details["lombok"] = session.compile_details["lombok"]
             advice = "Inspect the JDT startup error."
             if details.get("compile_backend") == "gradle_native":
                 from .gradle_diagnostics import gradle_next_step

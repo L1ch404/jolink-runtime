@@ -62,7 +62,7 @@ uv run --no-project --python 3.11 python --version
 uvx jolink-runtime@latest
 ```
 
-- 只给这个服务设置默认值：`JOLINK_DOWNLOAD_MIRROR=cn`（Worker JRE 优先用 joLink 自建镜像，Eclipse 优先用清华；自建镜像记录来源 IP 和下载请求）。境外或只用官方源时改为 `official`。不影响 uv、PyPI 或 GitHub。另设 `JOLINK_JDT_GC_AFTER_BUILD=1`。
+- 只给这个服务设置默认值：`JOLINK_DOWNLOAD_MIRROR=cn`（Worker JRE 优先用 joLink 自建镜像，Eclipse 优先用清华，Lombok Agent 依次尝试阿里云、华为云和 Maven Central；自建镜像记录来源 IP 和下载请求）。境外或只用官方源时改为 `official`。不影响 uv、PyPI 或 GitHub。另设 `JOLINK_JDT_GC_AFTER_BUILD=1`。
 - 按分册选一种注册方式。原生命令仅用于新增；已存在就检查、补缺，不重复注册。保留已有参数、版本锁定、其他服务、代理、工具限制、禁用和审批状态。同名远程服务、自定义包装命令或配置来源冲突先交接，不覆盖。
 - 分册中的辅助脚本由你用文件工具保存到同一个新建的空临时目录，**在该目录执行**。分册引用 `merge_mcp.py` 或 `find_mcp.py` 时使用本文附录 A 或 B。命令示例为默认路径；已确认有覆盖路径就替换为实际绝对路径。不打印密钥或整份配置。
 - 客户端明确找不到 uvx 时，用 `command -v uvx` 或 PowerShell 的 `(Get-Command uvx).Source` 取得绝对路径。命令和参数分开，不给 JSON 路径额外嵌入引号。
