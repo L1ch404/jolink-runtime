@@ -31,38 +31,31 @@ provider, or separate agent application.
 Follow this guide:
 https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.md
 Install joLink MCP and its English Skill for my current agent.
-Enable the global Java change-verification rule for this agent across projects.
-Use user-level installation by default and preserve existing configuration.
-Check the saved configuration, Skill and rule. If a client UI action or reload is needed,
-stop and tell me what to do; leave connection and rule-loading verification to a chat after reloading.
+Enable the optional local Java discovery hook for this agent: remind on prompts 1, 6, 11, … or at session start if per-prompt context is unsupported.
+Install only supported components at user scope. Preserve existing settings and do not write global rules.
+Check the saved configuration and selected components. If review or reload is needed, stop and tell me what to do.
+Leave connection and loading checks to a new chat.
 ```
 
-> [!WARNING]
-> Following the prompt above adds a global Java verification rule to your current agent, applying across projects.
-> This encourages the agent to perform additional tests and runtime checks, which may increase token usage and task completion time.
-> If you do not want this global rule, remove the line that enables it before sending the prompt.
+> [!NOTE]
+> On supported clients, this prompt registers a user-level command hook. It checks the local workspace
+> for Maven, Gradle or Java source directories and adds a short hint on the schedule above.
+> It does not store or send conversations or run tests.
 
-3. If the agent reports that a reload is needed, reconnect MCP or restart the client
-   as instructed, then open a new chat. Configuration complete but not yet loaded
-   is not an installation failure. In the loaded chat, you can send:
+3. Review the hook if prompted. Reconnect MCP or restart the client as needed, then open a new chat in a Java project:
 
 ```text
 Verify the existing joLink MCP and jolink-java Skill in this client without reinstalling them.
 Call the joLink status tool exposed by this client once, and check its Skill list or loading facility.
-If I enabled it, also check whether the global Java change-verification rule is loaded through the client's native instructions view.
-If anything is unavailable or its loading cannot be confirmed, report it and stop; do not write a standalone verification script.
+If installed, check the discovery hook's review and execution status through the client's hook list or logs.
+If anything cannot be confirmed, report it and stop; do not write a standalone verification script.
 Do not start applications or run tests.
 ```
 
-The guide provides official client-specific locations and examples for Codex,
-Claude Code, Cursor, VS Code/Copilot, CodeBuddy, Gemini CLI, OpenCode, Cline,
-Roo Code, Windsurf and Kiro. All start MCP with `uvx jolink-runtime@latest` and use the same
-[English Skill](skills/jolink-java/SKILL.md); no plugin bundle or universal installer
-is required. MCP performs the work; the Skill explains the workflows; the optional
-[global verification rule](rules/jolink-java-verification.md) makes proportionate
-Java verification part of implementation tasks across projects. The prompt above
-explicitly enables it; remove that line if you only want MCP and the Skill.
-The guide also covers uv setup, preserving configuration, reconnection and verification.
+The guide covers Codex, Claude Code, Cursor, VS Code/Copilot, CodeBuddy, Gemini CLI, OpenCode, Cline, Roo Code, Windsurf and Kiro.
+MCP runs via `uvx jolink-runtime@latest`. The [English Skill](skills/jolink-java/SKILL.md) explains how to use it.
+The [discovery hook](hooks/jolink-discovery.py) offers reminders, not a connection check.
+Clients without a suitable hook can still use MCP and the Skill. Existing global rules from older installs are left untouched.
 
 For Chinese instructions, use [the Chinese installation guide](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md).
 

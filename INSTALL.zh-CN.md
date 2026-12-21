@@ -1,16 +1,15 @@
-# 安装 joLink MCP、Skill 与 Java 验证准则
+# 安装 joLink MCP、Skill 和可选的发现 Hook
 
 [English](INSTALL.md) · [项目介绍](README.zh-CN.md)
 
-为用户当前使用的编程 Agent 配置 joLink MCP，并安装英文 `jolink-java` Skill。
-用户要求时，在第 5 步启用全局 Java 自动验证准则。README 的安装提示词已明确要求
-启用，不重复询问。如果用户只要求安装 MCP/Skill，则询问一次是否启用；不同意不影响
-安装。用户明确不启用时直接跳过，不再追问。
+为当前 Agent 配置 joLink MCP 和英文 `jolink-java` Skill。只有用户明确要求启用发现 Hook
+才执行第 5 步（README 中未删减的安装提示词已授权）。仅要求 MCP 和 Skill 时跳过 Hook，
+不写入、迁移或删除用户全局规则，不修改项目指令文件。
 默认用户级安装，保留已有配置。直接完成你能执行的步骤；只有不清楚目标客户端，
 或确实需要用户操作时再询问。本次安装不启动业务应用、不运行业务测试。
 
 **配置安装与客户端验证是两个阶段。** 当前会话完成 MCP 配置、Skill 和用户要求的
-规则的写入、检查即可。如果客户端尚未加载它们，在第 6 步交给用户并停止，这是配置
+Hook 的写入、检查即可。如果客户端尚未加载它们，在第 6 步交给用户并停止，这是配置
 完成后的正常交接，不是安装失败。第 7 步只在客户端已加载工具和指令的会话中执行。
 
 本文是一份可以直接执行的安装指南，不是让安装 Agent 临时查资料的链接清单。
@@ -22,10 +21,10 @@
 全新客户端若仍停在登录／模型设置页，可以完成已知文件的安装；缺少的客户端初始化
 交给用户，不复制其他客户端的凭据，也不把“尚未登录”当成 joLink 安装失败。
 
-## 0. 先准备两份指令文件
+## 0. 准备英文 Skill
 
-安装目标有三项：MCP 配置、英文 Skill、用户要求的全局规则。安装 PyPI 包不会自动安装后两项。
-先把两份文件下载到临时目录，读取确认后再写客户端配置。不需要克隆仓库。
+先把 Skill 下载到临时目录，读取确认后再写客户端配置。不需要克隆仓库。
+PyPI 包不会自动安装 Skill 或 Hook。可选脚本在第 5 步单独获取。
 已有本地源码目录时直接使用其中的文件；若本文来自非 `main` 分支/ref，将下方 ref 改为
 相同值，不要根据 PyPI 版本猜 Git 标签。
 
@@ -36,7 +35,6 @@ jolink_ref=main
 jolink_stage="$(mktemp -d "${TMPDIR:-/tmp}/jolink-install.XXXXXX")" || exit 1
 jolink_raw="https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref"
 curl --fail --location --show-error --retry 2 "$jolink_raw/skills/jolink-java/SKILL.md" --output "$jolink_stage/SKILL.md" &&
-curl --fail --location --show-error --retry 2 "$jolink_raw/rules/jolink-java-verification.md" --output "$jolink_stage/jolink-java-verification.md" &&
 printf '%s\n' "$jolink_stage"
 ```
 
@@ -49,14 +47,11 @@ $JolinkStage = Join-Path ([IO.Path]::GetTempPath()) ("jolink-install-" + [Guid]:
 New-Item -ItemType Directory -Path $JolinkStage | Out-Null
 $JolinkRaw = "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef"
 Invoke-WebRequest -UseBasicParsing -Uri "$JolinkRaw/skills/jolink-java/SKILL.md" -OutFile (Join-Path $JolinkStage "SKILL.md")
-Invoke-WebRequest -UseBasicParsing -Uri "$JolinkRaw/rules/jolink-java-verification.md" -OutFile (Join-Path $JolinkStage "jolink-java-verification.md")
 Write-Output $JolinkStage
 ```
 
-以 UTF-8 读取两份文件。Skill 应以含有 `name: jolink-java` 的 YAML frontmatter 开头；
-规则应包含 `jolink-java-verification:begin` 与 `:end` 的 HTML 注释标记。
-Skill 保留英文，规则保留原文，不翻译、不概括。下载失败或拿到 HTML 时，保留原安装，
-报告具体地址／错误；不要把下载响应直接覆盖到活动配置。后续第 4–5 步复用这份临时文件。
+以 UTF-8 读取文件，确认 frontmatter 包含 `name: jolink-java`，保留英文原文。
+遇到下载失败或 HTML 时不要写入客户端配置。记录 URL 和错误，按下方备用方式重试。
 如果终端工具每次启动新 shell，记住实际的临时目录绝对路径，不依赖上次的 shell 变量。
 
 ### 仅在 Raw GitHub 不可达时使用
@@ -73,7 +68,6 @@ jolink_ref=main
 jolink_stage="$(mktemp -d "${TMPDIR:-/tmp}/jolink-install.XXXXXX")" || exit 1
 jolink_api="https://api.github.com/repos/L1ch404/jolink-runtime/contents"
 curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "$jolink_api/skills/jolink-java/SKILL.md?ref=$jolink_ref" --output "$jolink_stage/SKILL.md" &&
-curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "$jolink_api/rules/jolink-java-verification.md?ref=$jolink_ref" --output "$jolink_stage/jolink-java-verification.md" &&
 printf '%s\n' "$jolink_stage"
 ```
 
@@ -87,7 +81,6 @@ New-Item -ItemType Directory -Path $JolinkStage | Out-Null
 $JolinkApi = "https://api.github.com/repos/L1ch404/jolink-runtime/contents"
 $JolinkHeaders = @{ Accept = "application/vnd.github.raw+json" }
 Invoke-WebRequest -UseBasicParsing -Headers $JolinkHeaders -Uri "$JolinkApi/skills/jolink-java/SKILL.md?ref=$JolinkRef" -OutFile (Join-Path $JolinkStage "SKILL.md")
-Invoke-WebRequest -UseBasicParsing -Headers $JolinkHeaders -Uri "$JolinkApi/rules/jolink-java-verification.md?ref=$JolinkRef" -OutFile (Join-Path $JolinkStage "jolink-java-verification.md")
 Write-Output $JolinkStage
 ```
 
@@ -223,7 +216,7 @@ uvx jolink-runtime@latest
 ```
 
 `@latest` 在进程启动时解析最新发布包，不替换运行中的进程，也不更新单独安装的
-Skill／规则。下列默认值写入 MCP 条目，不修改系统全局环境：
+Skill／Hook。下列默认值写入 MCP 条目，不修改系统全局环境：
 
 - `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JRE 优先走 joLink 自建镜像，Eclipse 优先走清华。
   自建镜像记录来源 IP 和下载请求，用于排障和统计。境外用户或只使用官方源时选 `official`。
@@ -242,7 +235,7 @@ Skill／规则。下列默认值写入 MCP 条目，不修改系统全局环境�
 - Codex 没有 CLI，或更新已有 TOML 并保留注释：**3.3**。
 
 不要三个小节依次全跑，也不要照搬另一个客户端的示例路径。
-先从表中确定当前客户端实际的 MCP、Skill、规则位置，后续始终使用这组位置。
+先从表中确定当前客户端实际的 MCP、Skill 和可选 Hook 位置，后续始终使用这组位置。
 
 ### 3.1 原生 CLI 注册：仅用于新条目
 
@@ -288,7 +281,7 @@ code --add-mcp '{"name":"jolink-runtime","command":"uvx","args":["jolink-runtime
 uv 可以提供 Python 3.11，不需要全局安装 Python/pip，也不增加 joLink CLI。
 
 它会备份有变化的原文件，只合入 joLink，保留已有命令参数和环境变量，输出保存后的条目。
-内容相同的重复执行不会再备份。不修改审批、不启动 MCP，也不代替 Skill／规则安装。
+内容相同的重复执行不会再备份。不修改审批、不启动 MCP，也不代替 Skill／Hook 安装。
 
 ```python
 # jolink: merge-mcp
@@ -424,9 +417,7 @@ uv run --no-project --python 3.11 --with tomlkit python (Join-Path $JolinkStage 
 目录名 `jolink-java`，文件名必须是 `SKILL.md`，不是 `SKILL.md.txt`。
 先读取已有副本；存在用户定制时保留定制或确认替换，不静默覆盖。
 
-把下方共用写入代码保存为临时目录内的 `install_text.py`。Skill 按原始字节复制；
-第 5 步也使用它更新规则标记段落，不替换用户其他指令。
-已有文件内容有变化才备份，相同内容不写入。
+将下方代码保存为临时目录的 `install_text.py`。仅备份并替换内容有变化的 Skill。
 
 ```python
 # jolink: install-text
@@ -436,42 +427,10 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 source = Path(os.path.expandvars(sys.argv[1])).expanduser()
 target = Path(os.path.expandvars(sys.argv[2])).expanduser()
-mode = sys.argv[3]
-incoming = source.read_bytes()
+encoded = source.read_bytes()
+if not re.match(r"\A---\r?\nname: jolink-java\r?\n", encoded.decode("utf-8-sig")):
+    raise SystemExit("Expected the joLink Skill, not an error page.")
 original = target.read_bytes() if target.exists() else b""
-if mode == "skill":
-    encoded = incoming
-else:
-    begin = "<!-- jolink-java-verification:begin -->"
-    end = "<!-- jolink-java-verification:end -->"
-    rule = incoming.decode("utf-8-sig").strip()
-    if rule.count(begin) != 1 or rule.count(end) != 1:
-        raise SystemExit("Expected the full marked rule, not HTML or a summary.")
-    current = original.decode("utf-8-sig")
-    if begin in current or end in current:
-        if current.count(begin) != 1 or current.count(end) != 1:
-            raise SystemExit("Review duplicate/broken joLink markers before editing.")
-        start, finish = current.index(begin), current.index(end) + len(end)
-        if finish <= start:
-            raise SystemExit("Review reversed joLink markers before editing.")
-        current = current[:start] + rule + current[finish:]
-    else:
-        current = current.rstrip() + ("\n\n" if current.strip() else "") + rule + "\n"
-    headers = {"rule": {}, "copilot": {"applyTo": '"**"'},
-               "codebuddy": {"enabled": "true", "alwaysApply": "true"},
-               "kiro": {"inclusion": "always"}}[mode]
-    if headers:
-        match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)", current, re.S)
-        header = match[1] if match else ""
-        body = current[match.end():] if match else current
-        for key, value in headers.items():
-            line = key + ": " + value
-            if re.search(r"^" + re.escape(key) + r":.*$", header, re.M):
-                header = re.sub(r"^" + re.escape(key) + r":.*$", line, header, flags=re.M)
-            else:
-                header = header.rstrip() + ("\n" if header else "") + line
-        current = "---\n" + header + "\n---\n" + body
-    encoded = current.encode("utf-8")
 if encoded != original:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
@@ -485,11 +444,11 @@ print("saved:", target)
 下面以 **Cursor** 为例；其他客户端使用表中对应的 Skill 路径：
 
 ```sh
-uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/SKILL.md" "$HOME/.cursor/skills/jolink-java/SKILL.md" skill
+uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/SKILL.md" "$HOME/.cursor/skills/jolink-java/SKILL.md"
 ```
 
 ```powershell
-uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "SKILL.md") (Join-Path $HOME ".cursor/skills/jolink-java/SKILL.md") skill
+uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "SKILL.md") (Join-Path $HOME ".cursor/skills/jolink-java/SKILL.md")
 ```
 
 以 UTF-8 重新读取目标，确认 `name: jolink-java` 的 frontmatter 和完整正文，不翻译。
@@ -499,85 +458,79 @@ Kiro 自定义 Agent 若未覆盖该 Skill，向其已有 `resources` 数组追�
 `skill://~/.kiro/skills/jolink-java/SKILL.md`，用精准文件编辑保留其他字段；
 不替换整个 Agent 定义，不额外授予工具权限。
 
-## 5. 用命令写入用户要求的全局规则
+## 5. 按需安装本地 Java 项目发现 Hook
 
-使用同一临时下载目录里的 [rules/jolink-java-verification.md](rules/jolink-java-verification.md)，
-原文写入。用户要求时启用（README 的安装提示词已要求，不再询问）；没有要求则询问一次，
-明确拒绝就跳过。
+**未要求启用就跳过本节。** 只选当前客户端的一行。若该版本无法向模型补充上下文，只完成 MCP 和 Skill。
+不写全局规则，不加第三方插件，不改用户消息。旧版已装的规则由用户决定是否移除。
 
-从表中选择一个目标及模式，交给第 4 步的 `install_text.py`。
-它只更新 `<!-- jolink-java-verification:begin -->` 与
-`<!-- jolink-java-verification:end -->` 标记范围，保留周围指令。
-独立规则格式另补必要的原生 frontmatter，不替换用户系统提示词或其他规则。
+- 优先使用 `UserPromptSubmit` 或等价事件：按会话统计在识别出的工作区内提交的消息，第 **1、6、11…** 轮提醒。工具调用不计数。
+- 只能在会话开始时补充上下文的客户端用 `sessionStart`，每次收到启动事件提醒一次；部分客户端恢复会话也会触发。不要同时装两种事件。
+- [同一份本地脚本](hooks/jolink-discovery.py) 检查当前目录、父目录和最多两层子目录（至多 64 个目录），遇到 Maven/Gradle 构建文件或 Java 源码目录就匹配。它不会解析构建脚本，因此纯 Kotlin 等 Gradle 项目也可能收到提醒。
+  客户端可能把提示词传给脚本，但它不分析、记录或上传对话。只在 `~/.cache/jolink-runtime/discovery/` 记计数和哈希标识，不联网、不调用模型或启动 MCP。
 
-| 客户端 | 用户级规则目标 | 模式 | 依据／限制 |
-|---|---|---|---|
-| Codex 桌面端 / CLI / IDE 插件 | `~/.codex/AGENTS.md`（尊重 `CODEX_HOME`）；若已有非空 `AGENTS.override.md` 则改它，不新建 override | `rule` | [指令](https://learn.chatgpt.com/docs/agent-configuration/agents-md) |
-| Claude Code | `~/.claude/rules/jolink-java-verification.md` | `rule` | [用户规则](https://code.claude.com/docs/en/memory#user-level-rules) |
-| Cursor IDE / CLI | 未确认 IDE User Rules 或 CLI 用户全局规则的终端接口，只交接此组件 | manual | [IDE 规则](https://cursor.com/docs/rules#user-rules)、[CLI 规则](https://cursor.com/docs/cli/using) |
-| VS Code / GitHub Copilot | Copilot harness：`~/.copilot/instructions/jolink-java-verification.instructions.md`；Local harness 复用已定位的 profile 指令文件 | `copilot` | [指令位置](https://code.visualstudio.com/docs/agent-customization/custom-instructions) |
-| GitHub Copilot CLI | `~/.copilot/instructions/jolink-java-verification.instructions.md`，尊重 `COPILOT_HOME` | `copilot` | [指令](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions) |
-| CodeBuddy Code CLI | `~/.codebuddy/rules/jolink-java-verification.md`，尊重 `CODEBUDDY_CONFIG_DIR` | `codebuddy` | [规则](https://www.codebuddy.cn/docs/cli/memory) |
-| CodeBuddy IDE / 编辑器插件 | 已定位用户规则文件就原地更新；否则交接全局规则设置，不假设兼容 CLI 目录 | 路径未知时 manual | [IDE 规则](https://www.codebuddy.cn/docs/ide/User-guide/Rules) |
-| Gemini CLI | `~/.gemini/GEMINI.md`，或已配置的用户上下文文件名 | `rule` | [上下文](https://geminicli.com/docs/cli/gemini-md/) |
-| OpenCode | 活动 `~/.config/opencode/AGENTS.md`；正在使用 Claude 回退时，另写独立规则文件，把绝对路径追加到全局 `instructions` 列表 | `rule` | [规则](https://opencode.ai/docs/rules/) |
-| Cline | `~/Documents/Cline/Rules/jolink-java-verification.md`，除非已配置其他全局规则目录 | `rule` | [规则](https://docs.cline.bot/customization/cline-rules)；Windows 用 `[Environment]::GetFolderPath("MyDocuments")` 取得真实 Documents |
-| Roo Code | `~/.roo/rules/jolink-java-verification.md` | `rule` | [指令](https://docs.roocode.com/features/custom-instructions) |
-| Windsurf / Cascade | `~/.codeium/windsurf/memories/global_rules.md` | `rule` | [规则](https://docs.windsurf.com/windsurf/cascade/memories)；整个文件上限 6,000 字符，不为塞入新规则删除用户原规则 |
-| Kiro IDE / CLI | `~/.kiro/steering/jolink-java-verification.md` | `kiro` | [Steering](https://kiro.dev/docs/steering/)；需要时纳入活动自定义 Agent 的 resources |
+| 客户端 | 安装参数 | 事件与依据 | 默认用户级文件 | 限制／审核 |
+|---|---|---|---|---|
+| Codex | `codex` | [UserPromptSubmit](https://learn.chatgpt.com/docs/hooks) | `$CODEX_HOME/hooks.json` | CLI 用 /hooks，桌面端在设置 → Hooks 审核。默认 ~/.codex。 |
+| Claude Code | `claude` | [UserPromptSubmit](https://code.claude.com/docs/en/hooks) | `~/.claude/settings.json` | 尊重 CLAUDE_CONFIG_DIR，按客户端提示确认写入和目录信任。 |
+| CodeBuddy Code CLI | `codebuddy` | [UserPromptSubmit](https://www.codebuddy.cn/docs/cli/hooks) | `~/.codebuddy/settings.json` | 外部改动须在 /hooks 审核；Windows 需要 Git Bash。 |
+| CodeBuddy IDE | `codebuddy` | [UserPromptSubmit](https://www.codebuddy.cn/docs/ide/Features/Hooks) | `~/.codebuddy/settings.json` | 与 CLI 同文件时只写一次，重启 Agent。独立编辑器插件先确认支持。 |
+| Gemini CLI | `gemini` | [BeforeAgent](https://geminicli.com/docs/hooks/reference/) | `~/.gemini/settings.json` | 使用已信任工作区。 |
+| Windsurf / Devin Local | `devin` | [UserPromptSubmit](https://docs.devin.ai/desktop/devin-local/customizations) | `~/.config/devin/config.json` | 仅 Devin Local，非受限模式。先检查是否已经从 Claude 加载。 |
+| Kiro IDE / CLI V3 | `kiro` | [UserPromptSubmit](https://kiro.dev/docs/hooks/types/) | `~/.kiro/hooks/jolink-discovery.json` | 命令输出；核实当前版本传入会话 ID。CLI 2.x 不套用 V3 配置。 |
+| Cline VS Code | `cline` | [UserPromptSubmit](https://github.com/cline/cline/blob/main/.clinerules/hooks/README.md) | `~/Documents/Cline/Hooks/UserPromptSubmit` | 仅 macOS/Linux 扩展 4.1.20+。不覆盖已有其他脚本。 |
+| Cursor IDE / CLI | `cursor` | [sessionStart](https://cursor.com/docs/hooks) | `~/.cursor/hooks.json` | 异步，需单独确认首轮能否收到提示。 |
+| GitHub Copilot CLI | `copilot` | [sessionStart](https://docs.github.com/en/copilot/reference/hooks-reference) | `~/.copilot/hooks/jolink-discovery.json` | 尊重 COPILOT_HOME。不改写用户消息。 |
+| VS Code / Copilot | `copilot` | [sessionStart](https://code.visualstudio.com/docs/agent-customization/hooks) | `~/.copilot/hooks/jolink-discovery.json` | 与 CLI 共用。旧 Local 模式先核实当前用户 Hook 位置。 |
+| OpenCode | — | [不安装](https://opencode.ai/docs/plugins/) | — | 不额外安装插件。 |
+| Roo Code | — | [不安装](https://github.com/RooCodeInc/Roo-Code) | — | 只安装 MCP 和 Skill。 |
+| Cline CLI | — | [不安装](https://github.com/cline/cline/blob/main/sdk/packages/core/src/hooks/hook-file-hooks.ts) | — | 文件式提交事件没有上下文返回通道。 |
+| Windsurf / Cascade | — | [不安装](https://docs.windsurf.com/zh/windsurf/cascade/hooks) | — | 旧版 Cascade，未确认可用注入入口。 |
 
-以下为 **Codex** 的例子，已包含 override 优先级：
+按轮提醒优先用会话或任务 ID，没有时用对话 ID，最后用会话记录路径作标识（不读文件）。均缺失时静默。
+新会话首次计数时最多每天清理一次，移除超过 30 天未更新的计数文件。
+先检查已有 Hook、客户端实际配置路径和 `~/.jolink/hooks/<client>/jolink-discovery.py`。已有共享配置不重复装，用户定制版先确认。
+沿用第 0 步的临时目录和 ref，换 shell 时先恢复这两个变量。使用本地检出时可直接复制同一版本的脚本到临时目录。
 
 ```sh
-codex_home="${CODEX_HOME:-$HOME/.codex}"
-jolink_rule="$codex_home/AGENTS.md"
-if [ -s "$codex_home/AGENTS.override.md" ]; then jolink_rule="$codex_home/AGENTS.override.md"; fi
-uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/jolink-java-verification.md" "$jolink_rule" rule
+jolink_hook="$jolink_stage/jolink-discovery.py"
+curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/hooks/jolink-discovery.py" --output "$jolink_hook" ||
+curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$jolink_ref" --output "$jolink_hook"
 ```
 
 ```powershell
-$CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
-$JolinkRule = Join-Path $CodexHome "AGENTS.md"
-$Override = Join-Path $CodexHome "AGENTS.override.md"
-if ((Test-Path -LiteralPath $Override) -and (Get-Item -LiteralPath $Override).Length -gt 0) { $JolinkRule = $Override }
-uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "jolink-java-verification.md") $JolinkRule rule
+$JolinkHook = Join-Path $JolinkStage "jolink-discovery.py"
+try {
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/hooks/jolink-discovery.py" -OutFile $JolinkHook
+} catch {
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$JolinkRef" -OutFile $JolinkHook
+}
 ```
 
-其他客户端替换为表中的实际目标和模式，例如 CodeBuddy CLI 使用它的规则路径和
-`codebuddy`，Copilot 使用 `copilot`，Kiro 使用 `kiro`。
-重复执行更新同一标记段落，不重复追加。已有用户定制或破损标记需要处理时，
-先读取并与用户确认，不直接覆盖。
+先核对来源并阅读脚本，下载失败或内容异常就跳过 Hook 并告知用户。将下方 `codex` 换成表中安装参数。
+仅在确认活动用户配置另有位置时追加 `--config` 和文件绝对路径。
 
-manual 项只交接该组件：完成 MCP／Skill，给出准备好的规则文件路径／正文，
-明确“全局规则尚需用户启用”。不操作 GUI，不改内部设置数据库，不偷偷替换成项目规则，
-也不把写入未知路径说成已经生效。
+```sh
+uv run --no-project --python 3.11 python -I "$jolink_stage/jolink-discovery.py" install codex
+```
+
+```powershell
+uv run --no-project --python 3.11 python -I (Join-Path $JolinkStage "jolink-discovery.py") install codex
+```
+
+安装命令复制脚本，合并配置，备份变更前的文件。Hook 使用基础 Python，不依赖当前项目的虚拟环境或临时目录。
+更换 Python 后可重跑本节安装命令，原地更新 joLink 生成的命令。自定义命令不自动改写，客户端可能要求重新审核。
+遇到 JSONC、配置冲突或禁用状态，保留原文件和开关，交给用户审核。不要替用户信任目录或批准命令。
+停用时通过客户端禁用该项，或只移除对应的 joLink 命令，保留同事件的其他 Hook。
 
 ## 6. 检查配置，需要重新加载时交给用户
 
-检查第 1–5 步的结果：uvx 可用，选中客户端的配置已保存 joLink 项及环境变量，
-无关配置保留，英文 Skill 文件在指定位置。这只能确认**安装配置完成**，不代表
-MCP 已连接或 Skill/规则已被客户端加载；软件包下载可能在首次启动时才发生。
-用户要求启用准则时，还要检查全局规则位置、原内容保留情况和自动加载设置；未完成
-的人工组件单独报告。
+确认 uvx 可用、当前客户端的 MCP 条目及环境变量正确、英文 Skill 已复制、无关配置保留。
+若启用了 Hook，检查脚本和解释器路径、事件及命令只注册一次。不要为验证而模拟用户提交。
+报告实际路径和服务名，区分“已保存”“待审核”“已加载”“已连接”。首次启动可能还会下载依赖。
 
-如果客户端已经把新的工具、Skill 和用户要求的规则加载到当前会话，可继续第 7 步。
-否则**到此停止**，告诉用户需要执行的客户端操作：按实际情况重连 MCP 或重启客户端，
-再新建对话。重载当前客户端是交接动作，安装 Agent 不应杀进程来强行代办。
-安装前新开的对话，不保证能看到安装后新增的工具和 Skill。
-
-不要为了绕过当前会话的工具不可见问题，编写独立 MCP 客户端、手动发送协议消息，
-或在终端直接启动服务。不要反复安装、反复修改配置，也不要杀掉或重启用户的 Agent
-进程来强行完成本会话验证。独立脚本连接成功不代表当前客户端已接入；直接读取
-SKILL.md 文件不代表客户端已注册该 Skill。
-
-报告客户端、MCP 配置位置、Skill 位置、全局规则状态／位置和下一步用户操作。例如：
-“安装配置已完成，客户端加载和连接验证尚未完成。请重新加载客户端，再在新对话中
-验证，无需重复安装。”
-没有实际观察到连接成功，就不要报告“已经连接成功”。
-
-交接要写具体：实际 MCP 配置路径和服务名、Skill 文件路径、规则文件／界面条目，
-以及该客户端需要的一个重载动作。区分“已保存”与“已加载／连接”。只有某组件需人工完成时，
-交付其准备好的内容并说明未生效事项，不再把整套安装变成图形界面教程。
+如果本会话没有加载新工具或 Skill，或 Hook 需要审核，**到此停止**。告诉用户具体审核入口，
+按需重连 MCP 或重启客户端，在 Java 项目新建对话执行第 7 步。无需重复安装。
+不要强制关闭用户的 Agent、另写 MCP 客户端、手动发协议消息或从终端直接启动服务来证明本会话已接入。
 
 若要在交接前检查宿主连接，使用已有客户端自己的诊断命令即可：
 
@@ -587,8 +540,8 @@ SKILL.md 文件不代表客户端已注册该 Skill。
 | Cursor CLI | `agent mcp list`、`agent mcp list-tools jolink-runtime` | ready 与实际工具列表 |
 | Gemini CLI | `gemini mcp list`、`gemini skills list` | 连接与 Skill 发现，分别检查 |
 | OpenCode | `opencode mcp list`、`opencode debug skill` | 连接与 Skill 发现，分别检查 |
-| GitHub Copilot CLI | `copilot mcp get jolink-runtime`；`copilot skill list`、`copilot instruction list` | MCP 仅配置（Enabled 不是握手成功）；后二者分别检查 Skill／规则发现 |
-| Cline CLI | `cline config --json` | 查看 joLink 的 MCP、Skill、规则是否被识别；不等于握手或模型调用成功 |
+| GitHub Copilot CLI | `copilot mcp get jolink-runtime`；`copilot skill list` | 分别检查 MCP 配置与 Skill；Enabled 不证明已连接 |
+| Cline CLI | `cline config --json` | 查看 joLink 的 MCP 和 Skill 是否被识别；不等于握手或模型调用成功 |
 | Kiro CLI | `kiro-cli mcp status --name jolink-runtime` | 先满足客户端登录；要求登录时交接，不绕过 |
 
 没有 CLI 时不为验证额外安装一套客户端。GUI 客户端已提供的 MCP 状态／工具清单也可
@@ -597,20 +550,16 @@ SKILL.md 文件不代表客户端已注册该 Skill。
 ## 7. 通过已加载的客户端验证
 
 这是验证已有安装，不是再安装一次。使用当前客户端提供的工具/Skill 发现或加载入口。
-如果仍不可用，说明缺少哪一项后停止，不因会话仍看不到工具、Skill 或规则就重做第 1–5 步。
+如果仍不可用，说明缺少哪一项后停止，不因会话仍看不到工具、Skill 或 Hook 就重做第 1–5 步。
 
 1. 查看客户端实际提供的 joLink 工具，不假定已安装版本具有新版接口。
 2. 调用一次已暴露的状态工具：`java_status(action="status")`；仅在确实暴露旧接口时用
    `java_runtime(action="status")`。不为了检查安装而启动或停止业务应用。
 3. 确认客户端的 Skill 列表能看到 `jolink-java`，或能通过客户端加载它；仅有文件不算。
-4. 启用准则且客户端提供原生指令加载查询／诊断工具时，用它检查 joLink 规则。
-   文件存在或复述规则都不证明已自动加载。没有这类查询能力就报告“文件已保存、
-   加载尚未验证”，不编造工具，不运行业务代码来证明。
+4. 如果装了 Hook，在 Java 项目里通过客户端的 Hook 列表或日志分别核实是否注册、是否已审核、事件是否触发。
+   只有配置文件就报告“已保存，触发未验证”。没有相应诊断入口时说明限制，不发额外消息凑轮次。
 
-分别报告 MCP、Skill 和全局规则的验证结果。观察到规则加载，不代表模型一定遵循；
-后者在正常授权的开发任务中观察，不在安装时运行业务测试。
-若客户端报告了具体连接错误，再据此排查；仅仅是当前对话的工具列表没有更新，
-不能据此判断安装损坏。
+分别报告 MCP、Skill 和可选 Hook 的结果。Hook 触发不代表模型一定会选用 joLink。
 
 ## 遇到问题时
 
@@ -629,18 +578,14 @@ SKILL.md 文件不代表客户端已注册该 Skill。
 - **重装提示服务已存在：** 更新当前有效条目，不重复执行 `mcp add` 或换个名字再加一份。
   检查同名项目覆盖、插件管理的入口，保留其他设置。
 - **升级后仍看到旧工具／Skill：** 通过客户端重启 joLink 服务，再新建对话。
-  `@latest` 仅在该进程启动时更新包，不会更新单独复制的 Skill／规则；后二者更新原文件即可。
+  `@latest` 仅在该进程启动时更新包，不会更新单独复制的 Skill／Hook；后二者更新原文件即可。
 - **国内下载卡住：** 区分 PyPI/Python、Worker JRE/Eclipse、GitHub 指令文件三类下载。
   `JOLINK_DOWNLOAD_MIRROR=cn` 只影响 Worker 下载。针对实际失败的域名使用用户认可的
-  代理／索引，或使用用户提供的 Skill／规则文件；不关闭 TLS，不尝试来历不明的镜像。
+  代理／索引，或使用用户提供的 Skill／Hook 文件；不关闭 TLS，不尝试来历不明的镜像。
 - **当前版本没有用户全局入口：** 完成可支持的部分，列出缺少的组件和界面操作，
   不悄悄改为项目级安装。
 
-各客户端步骤于 2026-10-19 对照官方资料，并在 macOS 隔离用户目录中实走。
-Codex 已完成原生工具调用；Claude Code、CodeBuddy CLI/IDE、Cursor CLI、Gemini、
-OpenCode、VS Code、Kiro IDE 已观察到宿主连接／工具发现。Skill 与全局规则需独立
-确认：例如 VS Code 已在原生清单识别两者，但不能据此替其他客户端宣称通过。
-Copilot CLI、Cline CLI 已识别配置、Skill 和规则；Cline、Roo、Kiro CLI 等的模型调用
-仍有登录／初始化交接点。Cursor IDE、Devin Desktop 的连接尚未验证，不能用其 CLI
-或配置文件代替。
-不是所有客户端的完整对话验收，也不是 Windows/Linux 实测结论。
+此前在 macOS 隔离用户目录中，Codex 完成过原生 MCP 调用；Claude Code、CodeBuddy CLI/IDE、Cursor CLI、
+Gemini、OpenCode、VS Code 和 Kiro IDE 观察到连接或工具发现。Hook 另测：使用真实 Codex、Claude Code、
+CodeBuddy、Gemini CLI 和 Copilot CLI，将请求发给本机模拟模型端点，检查提示是否到达。此结果不能代替
+其他版本、图形客户端、Windows/Linux 或模型自主选用工具的验证。

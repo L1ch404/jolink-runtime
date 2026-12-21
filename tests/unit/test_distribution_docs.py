@@ -14,7 +14,7 @@ from jolink_runtime.server.tool_schema import get_mcp_tools
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = (ROOT / "INSTALL.md", ROOT / "INSTALL.zh-CN.md")
 SKILL = ROOT / "skills/jolink-java/SKILL.md"
-RULE = ROOT / "rules/jolink-java-verification.md"
+HOOK = ROOT / "hooks/jolink-discovery.py"
 
 
 def blocks(path, language):
@@ -117,7 +117,6 @@ def test_translated_readme_examples_validate_against_current_mcp_schemas():
         ROOT / "README.zh-CN.md",
         *INSTALL,
         SKILL,
-        RULE,
         ROOT / "THIRD_PARTY_NOTICES.md",
         ROOT / "licenses/README.md",
     ],
@@ -144,12 +143,12 @@ def test_language_entrypoints_link_to_matching_installation_guide():
         assert url in prompts[0].splitlines()
         assert "MCP" in prompts[0] and "Skill" in prompts[0]
         assert "Java" in prompts[0]
-        assert ("global" if not suffix else "全局") in prompts[0]
+        assert "hook" in prompts[0].lower()
         assert not re.search(r"\]\(INSTALL(?:\.zh-CN)?\.md\)", readme)
     # Both installation guides point to the same deployable English Skill.
     for path in INSTALL:
         assert "](skills/jolink-java/SKILL.md)" in path.read_text(encoding="utf-8")
-        assert "](rules/jolink-java-verification.md)" in path.read_text(
+        assert "](hooks/jolink-discovery.py)" in path.read_text(
             encoding="utf-8"
         )
 
@@ -174,7 +173,7 @@ def test_installation_handoff_is_part_of_the_copied_prompts(
     assert len(verification) == 1
     assert stop in verification[0]
     assert "joLink" in verification[0] and "Skill" in verification[0]
-    assert ("global" if not suffix else "全局") in verification[0]
+    assert "hook" in verification[0].lower()
 
     guide = (ROOT / f"INSTALL{suffix}.md").read_text(encoding="utf-8")
     handoff, client_verification = guide.split("## 6.", 1)[1].split("## 7.", 1)
@@ -184,41 +183,26 @@ def test_installation_handoff_is_part_of_the_copied_prompts(
     assert "java_status(" in client_verification
 
 
-def test_rule_markers_and_tool_references_are_deployable():
-    rule = RULE.read_text(encoding="utf-8")
-    begin = "<!-- jolink-java-verification:begin -->"
-    end = "<!-- jolink-java-verification:end -->"
-    # These markers delimit only joLink's content in a shared user rules file.
-    assert rule.startswith(begin + "\n") and rule.rstrip().endswith(end)
-    assert rule.count(begin) == rule.count(end) == 1
-    assert len(rule) < 6000  # Must fit even in an empty Windsurf global rules file.
-    names = set(re.findall(r"`(java_\w+)`", rule))
-    # Tool names are optional when the rule delegates tool choice to the Skill.
-    assert names <= {tool.name for tool in get_mcp_tools()}
-    assert re.search(r"\bjolink-java\b", rule)
+def test_discovery_install_is_separate_from_mcp_and_skill():
     for path in INSTALL:
         guide = path.read_text(encoding="utf-8")
-        assert begin in guide and end in guide
-        assert "raw.githubusercontent.com/L1ch404/jolink-runtime" in guide
-        assert RULE.relative_to(ROOT).as_posix() in guide
-
-
-def rule_section(path):
-    return path.read_text(encoding="utf-8").split("## 5.", 1)[1].split("## 6.", 1)[0]
-
-
-def test_global_rule_translations_use_same_destinations_and_commands():
-    english, chinese = (rule_section(path) for path in INSTALL)
-    paths = lambda text: set(re.findall(r"`(~[^`]+)`", text))
-    assert paths(english) and paths(english) == paths(chinese)
-    assert snippet(INSTALL[0], "install-text") == snippet(INSTALL[1], "install-text")
+        initial, optional = guide.split("## 5.", 1)
+        assert HOOK.name not in initial
+        assert HOOK.relative_to(ROOT).as_posix() in optional
+        assert "jolink-java-verification" not in guide
+        commands = "\n".join(
+            code for language in ("sh", "powershell", "python", "console")
+            for code in blocks(path, language)
+        )
+        for target in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "global_rules.md"):
+            assert target not in commands
 
 
 @pytest.mark.parametrize("path", INSTALL, ids=lambda p: p.name)
-def test_each_mcp_client_has_a_global_rule_route_or_explicit_handoff(path):
+def test_each_mcp_client_has_a_discovery_route_or_explicit_skip(path):
     guide = path.read_text(encoding="utf-8")
     mcp_table = guide.split("## 1.", 1)[1].split("## 2.", 1)[0]
-    rule_table = rule_section(path)
+    hook_table = guide.split("## 5.", 1)[1].split("## 6.", 1)[0]
 
     def brands(text):
         return {
@@ -227,5 +211,5 @@ def test_each_mcp_client_has_a_global_rule_route_or_explicit_handoff(path):
             if line.startswith("| ") and "https://" in line
         }
 
-    # A newly documented MCP client must not silently miss rule installation.
-    assert brands(mcp_table) and brands(mcp_table) <= brands(rule_table)
+    # A newly documented MCP client must not silently miss the discovery decision.
+    assert brands(mcp_table) and brands(mcp_table) <= brands(hook_table)

@@ -1,19 +1,16 @@
-# Install joLink MCP, Skill and Java verification rule
+# Install joLink MCP, Skill and optional discovery hook
 
 [简体中文](INSTALL.zh-CN.md) · [Overview](README.md)
 
-Configure joLink MCP and install the English `jolink-java` Skill for the user's
-current coding agent. Default to user scope and preserve existing configuration.
-When requested, also enable the global Java change-verification rule in step 5.
-The README installation prompt explicitly requests it, so do not ask again. If the
-user only requested MCP/Skill installation, ask once whether to enable the rule;
-declining it does not block installation. Respect an explicit opt-out without asking.
+Configure MCP and the English `jolink-java` Skill for the current agent at user scope.
+Only perform step 5 when the user explicitly asks for discovery (the full README prompt does).
+For MCP and Skill alone, skip the hook. Never write, migrate or remove global rules or project instructions.
 Complete the steps you can perform; ask only when the target client or an action
 requiring the user's participation is unclear. Do not launch a business application
 or run its tests as part of installation.
 
 **Configuration and client verification are separate stages.** This conversation
-can finish by saving and checking the MCP configuration, Skill and requested rule.
+can finish by saving and checking the MCP configuration, Skill and requested hook.
 If the client has not loaded them, hand off to the user in step 6 and stop; that is
 a normal completion of configuration, not a failed installation. Step 7 is only
 for a conversation in which the client has loaded the tools and instructions.
@@ -25,12 +22,10 @@ when the installed client's version or UI differs. Read the common steps and
 **one** matching client row, not every client's instructions. This guide assumes
 terminal and file-edit tools only; GUI automation is not a prerequisite.
 
-## 0. Prepare the two instruction files
+## 0. Stage the English Skill
 
-There are three independent install targets: the MCP entry, the English Skill,
-and the requested global rule. Installing the PyPI package does not install the
-other two. First download the instruction files to a temporary staging directory;
-inspect them before changing any client files. No repository clone is needed.
+Download and inspect the Skill before editing client files. No clone required.
+Installing the PyPI package does not install the Skill or hook. Fetch the optional script separately in step 5.
 If using a local checkout, use its files instead. If this guide came from a ref
 other than `main`, set that same ref below; do not guess a Git tag from a PyPI version.
 
@@ -41,7 +36,6 @@ jolink_ref=main
 jolink_stage="$(mktemp -d "${TMPDIR:-/tmp}/jolink-install.XXXXXX")" || exit 1
 jolink_raw="https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref"
 curl --fail --location --show-error --retry 2 "$jolink_raw/skills/jolink-java/SKILL.md" --output "$jolink_stage/SKILL.md" &&
-curl --fail --location --show-error --retry 2 "$jolink_raw/rules/jolink-java-verification.md" --output "$jolink_stage/jolink-java-verification.md" &&
 printf '%s\n' "$jolink_stage"
 ```
 
@@ -54,15 +48,11 @@ $JolinkStage = Join-Path ([IO.Path]::GetTempPath()) ("jolink-install-" + [Guid]:
 New-Item -ItemType Directory -Path $JolinkStage | Out-Null
 $JolinkRaw = "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef"
 Invoke-WebRequest -UseBasicParsing -Uri "$JolinkRaw/skills/jolink-java/SKILL.md" -OutFile (Join-Path $JolinkStage "SKILL.md")
-Invoke-WebRequest -UseBasicParsing -Uri "$JolinkRaw/rules/jolink-java-verification.md" -OutFile (Join-Path $JolinkStage "jolink-java-verification.md")
 Write-Output $JolinkStage
 ```
 
-Read both files as UTF-8. The Skill starts with YAML frontmatter containing
-`name: jolink-java`; the rule has the `jolink-java-verification:begin` and `:end`
-HTML comments. Keep the Skill in English and the rule verbatim, not translated or
-summarized. If a download fails or returns HTML, leave the existing installation
-untouched and report that URL/error; do not keep downloading into live config.
+Read the file as UTF-8 and check for `name: jolink-java` in the frontmatter. Preserve the English text.
+On download failure or HTML, leave the client untouched, note the URL and error and try the fallback below.
 Keep the staging path for steps 4–5. If your terminal tool creates a fresh shell
 for every command, retain the returned absolute path instead of relying on shell variables.
 
@@ -81,7 +71,6 @@ jolink_ref=main
 jolink_stage="$(mktemp -d "${TMPDIR:-/tmp}/jolink-install.XXXXXX")" || exit 1
 jolink_api="https://api.github.com/repos/L1ch404/jolink-runtime/contents"
 curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "$jolink_api/skills/jolink-java/SKILL.md?ref=$jolink_ref" --output "$jolink_stage/SKILL.md" &&
-curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "$jolink_api/rules/jolink-java-verification.md?ref=$jolink_ref" --output "$jolink_stage/jolink-java-verification.md" &&
 printf '%s\n' "$jolink_stage"
 ```
 
@@ -95,7 +84,6 @@ New-Item -ItemType Directory -Path $JolinkStage | Out-Null
 $JolinkApi = "https://api.github.com/repos/L1ch404/jolink-runtime/contents"
 $JolinkHeaders = @{ Accept = "application/vnd.github.raw+json" }
 Invoke-WebRequest -UseBasicParsing -Headers $JolinkHeaders -Uri "$JolinkApi/skills/jolink-java/SKILL.md?ref=$JolinkRef" -OutFile (Join-Path $JolinkStage "SKILL.md")
-Invoke-WebRequest -UseBasicParsing -Headers $JolinkHeaders -Uri "$JolinkApi/rules/jolink-java-verification.md?ref=$JolinkRef" -OutFile (Join-Path $JolinkStage "jolink-java-verification.md")
 Write-Output $JolinkStage
 ```
 
@@ -251,7 +239,7 @@ uvx jolink-runtime@latest
 ```
 
 `@latest` resolves the newest published package when the process starts; it does
-not replace a running process or update the separately installed Skill/rule.
+not replace a running process or update the separately installed Skill/hook.
 Set these defaults on the MCP entry, not in the system environment:
 
 - `JOLINK_DOWNLOAD_MIRROR=official` uses official sources only. In China, `cn` tries
@@ -274,7 +262,7 @@ Choose **one** registration path, then continue to step 4:
 - Codex without its CLI, or updating an existing TOML while retaining comments: **3.3**.
 
 Do not execute all three or copy another client's example paths. Determine the
-selected client's actual config, Skill and rule destinations once from the tables,
+selected client's actual config, Skill and optional hook destinations once from the tables,
 then use those same destinations throughout.
 
 ### 3.1 Native CLI registration: new entries only
@@ -325,7 +313,7 @@ or new joLink CLI is needed.
 
 It backs up changed files, merges only joLink, preserves existing command arguments
 and environment values, and prints the saved entry. On an unchanged repeat it makes
-no additional backup. It does not change approvals, start MCP, or install Skill/rules.
+no additional backup. It does not change approvals, start MCP, or install Skill/hooks.
 
 ```python
 # jolink: merge-mcp
@@ -467,10 +455,7 @@ full destination from step 1. Its name is `jolink-java` and filename exactly
 `SKILL.md`, not `SKILL.md.txt`. Read any existing copy first: if it has user
 customizations, preserve those or confirm replacement rather than silently losing them.
 
-Save this shared file-writing helper as `install_text.py` in the staging directory.
-It copies Skill bytes unchanged. Step 5 also uses it to update the rule's marked
-span without replacing other instructions. Changed existing files get backups;
-identical content is left untouched.
+Save the helper as `install_text.py` in the staging directory. Only changed Skill files get backups.
 
 ```python
 # jolink: install-text
@@ -480,42 +465,10 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 source = Path(os.path.expandvars(sys.argv[1])).expanduser()
 target = Path(os.path.expandvars(sys.argv[2])).expanduser()
-mode = sys.argv[3]
-incoming = source.read_bytes()
+encoded = source.read_bytes()
+if not re.match(r"\A---\r?\nname: jolink-java\r?\n", encoded.decode("utf-8-sig")):
+    raise SystemExit("Expected the joLink Skill, not an error page.")
 original = target.read_bytes() if target.exists() else b""
-if mode == "skill":
-    encoded = incoming
-else:
-    begin = "<!-- jolink-java-verification:begin -->"
-    end = "<!-- jolink-java-verification:end -->"
-    rule = incoming.decode("utf-8-sig").strip()
-    if rule.count(begin) != 1 or rule.count(end) != 1:
-        raise SystemExit("Expected the full marked rule, not HTML or a summary.")
-    current = original.decode("utf-8-sig")
-    if begin in current or end in current:
-        if current.count(begin) != 1 or current.count(end) != 1:
-            raise SystemExit("Review duplicate/broken joLink markers before editing.")
-        start, finish = current.index(begin), current.index(end) + len(end)
-        if finish <= start:
-            raise SystemExit("Review reversed joLink markers before editing.")
-        current = current[:start] + rule + current[finish:]
-    else:
-        current = current.rstrip() + ("\n\n" if current.strip() else "") + rule + "\n"
-    headers = {"rule": {}, "copilot": {"applyTo": '"**"'},
-               "codebuddy": {"enabled": "true", "alwaysApply": "true"},
-               "kiro": {"inclusion": "always"}}[mode]
-    if headers:
-        match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)", current, re.S)
-        header = match[1] if match else ""
-        body = current[match.end():] if match else current
-        for key, value in headers.items():
-            line = key + ": " + value
-            if re.search(r"^" + re.escape(key) + r":.*$", header, re.M):
-                header = re.sub(r"^" + re.escape(key) + r":.*$", line, header, flags=re.M)
-            else:
-                header = header.rstrip() + ("\n" if header else "") + line
-        current = "---\n" + header + "\n---\n" + body
-    encoded = current.encode("utf-8")
 if encoded != original:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
@@ -529,11 +482,11 @@ print("saved:", target)
 Example for **Cursor**; use the selected client's Skill destination instead when different:
 
 ```sh
-uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/SKILL.md" "$HOME/.cursor/skills/jolink-java/SKILL.md" skill
+uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/SKILL.md" "$HOME/.cursor/skills/jolink-java/SKILL.md"
 ```
 
 ```powershell
-uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "SKILL.md") (Join-Path $HOME ".cursor/skills/jolink-java/SKILL.md") skill
+uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "SKILL.md") (Join-Path $HOME ".cursor/skills/jolink-java/SKILL.md")
 ```
 
 Re-read the destination as UTF-8. Confirm frontmatter `name: jolink-java` and the
@@ -544,96 +497,80 @@ For a Kiro custom agent, append `skill://~/.kiro/skills/jolink-java/SKILL.md` to
 existing `resources` array if not already covered, using a narrow file edit.
 Do not replace the agent definition or grant additional tools.
 
-## 5. Write the requested global rule by command
+## 5. Optional local Java project discovery hook
 
-Use [rules/jolink-java-verification.md](rules/jolink-java-verification.md) from the
-same staging download, verbatim. Enable it when requested (the README prompt does
-request it); otherwise ask once. An explicit opt-out skips this step.
+**Skip this section unless requested.** Use only the current client's row. If its version cannot add context, finish MCP and Skill only.
+Do not install global rules or plugins, rewrite user messages or remove earlier rules.
 
-Select one destination and pass its mode to `install_text.py` from step 4.
-The helper updates the block bounded by `<!-- jolink-java-verification:begin -->`
-and `<!-- jolink-java-verification:end -->`, preserving surrounding instructions.
-Dedicated rule formats also get their required native frontmatter. This is not
-a replacement for the user's system prompt or other rules.
+- Prefer `UserPromptSubmit` or its equivalent. Count user submissions in Java workspaces per session, reminding on turns **1, 6, 11, …**. Tool calls do not count.
+- For clients that only accept context at session start, use `sessionStart` once per start event. Some clients also emit it on resume. Never register both.
+- [One local script](hooks/jolink-discovery.py) looks for Maven/Gradle files or Java source directories in the current directory, its ancestors and up to two levels below it (64 subdirectories at most). This is a heuristic, not a build parser: a Kotlin-only Gradle project can match too.
+  The host may send the prompt to the script, but it does not analyze, store or upload conversations. Only counts and hashed IDs go in
+  `~/.cache/jolink-runtime/discovery/`. No network, model call or MCP startup.
 
-| Client | User-level rule destination | Mode | Reference / limit |
-|---|---|---|---|
-| Codex desktop / CLI / IDE extension | `~/.codex/AGENTS.md` (respect `CODEX_HOME`); use an existing nonempty `AGENTS.override.md` instead, never create a new override | `rule` | [Instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md) |
-| Claude Code | `~/.claude/rules/jolink-java-verification.md` | `rule` | [User rules](https://code.claude.com/docs/en/memory#user-level-rules) |
-| Cursor IDE / CLI | No verified terminal interface for IDE User Rules or CLI user-global rules; hand off this component only | manual | [IDE rules](https://cursor.com/docs/rules#user-rules), [CLI rules](https://cursor.com/docs/cli/using) |
-| VS Code / GitHub Copilot | Copilot harness: `~/.copilot/instructions/jolink-java-verification.instructions.md`; Local harness: reuse its identified profile instructions file | `copilot` | [Instruction locations](https://code.visualstudio.com/docs/agent-customization/custom-instructions) |
-| GitHub Copilot CLI | `~/.copilot/instructions/jolink-java-verification.instructions.md`, respect `COPILOT_HOME` | `copilot` | [Instructions](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions) |
-| CodeBuddy Code CLI | `~/.codebuddy/rules/jolink-java-verification.md`, respect `CODEBUDDY_CONFIG_DIR` | `codebuddy` | [Rules](https://www.codebuddy.cn/docs/cli/memory) |
-| CodeBuddy IDE / editor plugin | Update an already identified user-rule file; otherwise hand off global-rule setup instead of inventing a CLI-compatible path | manual if path unknown | [IDE rules](https://www.codebuddy.cn/docs/ide/User-guide/Rules) |
-| Gemini CLI | `~/.gemini/GEMINI.md`, or the configured user context filename | `rule` | [Context](https://geminicli.com/docs/cli/gemini-md/) |
-| OpenCode | Active `~/.config/opencode/AGENTS.md`; if Claude fallback is active, write a separate rule file and append its absolute path to the global `instructions` list instead | `rule` | [Rules](https://opencode.ai/docs/rules/) |
-| Cline | `~/Documents/Cline/Rules/jolink-java-verification.md` unless a different global rules directory is configured | `rule` | [Rules](https://docs.cline.bot/customization/cline-rules); on Windows resolve Documents using `[Environment]::GetFolderPath("MyDocuments")` |
-| Roo Code | `~/.roo/rules/jolink-java-verification.md` | `rule` | [Instructions](https://docs.roocode.com/features/custom-instructions) |
-| Windsurf / Cascade | `~/.codeium/windsurf/memories/global_rules.md` | `rule` | [Rules](https://docs.windsurf.com/windsurf/cascade/memories); total file limit 6,000 characters, do not delete user rules to fit |
-| Kiro IDE / CLI | `~/.kiro/steering/jolink-java-verification.md` | `kiro` | [Steering](https://kiro.dev/docs/steering/); include this file in the active custom agent's resources when needed |
+| Client | Argument | Event / reference | Default user file | Limits / approval |
+|---|---|---|---|---|
+| Codex | `codex` | [UserPromptSubmit](https://learn.chatgpt.com/docs/hooks) | `$CODEX_HOME/hooks.json` | Review in CLI /hooks or desktop Settings → Hooks. Default ~/.codex. |
+| Claude Code | `claude` | [UserPromptSubmit](https://code.claude.com/docs/en/hooks) | `~/.claude/settings.json` | Honor CLAUDE_CONFIG_DIR. Allow normal config and workspace review. |
+| CodeBuddy Code CLI | `codebuddy` | [UserPromptSubmit](https://www.codebuddy.cn/docs/cli/hooks) | `~/.codebuddy/settings.json` | Review external edits in /hooks. Git Bash required on Windows. |
+| CodeBuddy IDE | `codebuddy` | [UserPromptSubmit](https://www.codebuddy.cn/docs/ide/Features/Hooks) | `~/.codebuddy/settings.json` | Share with CLI if same file. Reload Agent. Verify standalone extension support first. |
+| Gemini CLI | `gemini` | [BeforeAgent](https://geminicli.com/docs/hooks/reference/) | `~/.gemini/settings.json` | Use a trusted workspace. |
+| Windsurf / Devin Local | `devin` | [UserPromptSubmit](https://docs.devin.ai/desktop/devin-local/customizations) | `~/.config/devin/config.json` | Devin Local only, outside Restricted Mode. Check imported Claude hooks first. |
+| Kiro IDE / CLI V3 | `kiro` | [UserPromptSubmit](https://kiro.dev/docs/hooks/types/) | `~/.kiro/hooks/jolink-discovery.json` | Command output; confirm the active version supplies a session ID. Skip CLI 2.x. |
+| Cline VS Code | `cline` | [UserPromptSubmit](https://github.com/cline/cline/blob/main/.clinerules/hooks/README.md) | `~/Documents/Cline/Hooks/UserPromptSubmit` | Extension 4.1.20+ on macOS/Linux only. Never replace another script. |
+| Cursor IDE / CLI | `cursor` | [sessionStart](https://cursor.com/docs/hooks) | `~/.cursor/hooks.json` | Asynchronous; check the first prompt separately. |
+| GitHub Copilot CLI | `copilot` | [sessionStart](https://docs.github.com/en/copilot/reference/hooks-reference) | `~/.copilot/hooks/jolink-discovery.json` | Honor COPILOT_HOME. Do not rewrite prompts. |
+| VS Code / Copilot | `copilot` | [sessionStart](https://code.visualstudio.com/docs/agent-customization/hooks) | `~/.copilot/hooks/jolink-discovery.json` | Share with CLI. For legacy Local, confirm the active user hook path first. |
+| OpenCode | — | [Skip](https://opencode.ai/docs/plugins/) | — | No extra plugin. |
+| Roo Code | — | [Skip](https://github.com/RooCodeInc/Roo-Code) | — | MCP and Skill only. |
+| Cline CLI | — | [Skip](https://github.com/cline/cline/blob/main/sdk/packages/core/src/hooks/hook-file-hooks.ts) | — | File prompt events cannot inject context. |
+| Windsurf / Cascade | — | [Skip](https://docs.windsurf.com/zh/windsurf/cascade/hooks) | — | Legacy Cascade only; no confirmed injection. |
 
-Example for **Codex**, including its override precedence:
+Periodic reminders use the session or task ID, then conversation ID, then transcript path (as an identifier only, never read).
+Without any of these the hook stays silent. New sessions trigger cleanup at most daily for counters inactive for over 30 days.
+Inspect existing hooks, the active user config and `~/.jolink/hooks/<client>/jolink-discovery.py` first. Do not duplicate shared registrations or overwrite custom copies.
+Reuse step 0's stage and ref; restore both variables in a new shell. For a local checkout, copy the matching script into the stage instead.
 
 ```sh
-codex_home="${CODEX_HOME:-$HOME/.codex}"
-jolink_rule="$codex_home/AGENTS.md"
-if [ -s "$codex_home/AGENTS.override.md" ]; then jolink_rule="$codex_home/AGENTS.override.md"; fi
-uv run --no-project --python 3.11 python "$jolink_stage/install_text.py" "$jolink_stage/jolink-java-verification.md" "$jolink_rule" rule
+jolink_hook="$jolink_stage/jolink-discovery.py"
+curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/hooks/jolink-discovery.py" --output "$jolink_hook" ||
+curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$jolink_ref" --output "$jolink_hook"
 ```
 
 ```powershell
-$CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
-$JolinkRule = Join-Path $CodexHome "AGENTS.md"
-$Override = Join-Path $CodexHome "AGENTS.override.md"
-if ((Test-Path -LiteralPath $Override) -and (Get-Item -LiteralPath $Override).Length -gt 0) { $JolinkRule = $Override }
-uv run --no-project --python 3.11 python (Join-Path $JolinkStage "install_text.py") (Join-Path $JolinkStage "jolink-java-verification.md") $JolinkRule rule
+$JolinkHook = Join-Path $JolinkStage "jolink-discovery.py"
+try {
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/hooks/jolink-discovery.py" -OutFile $JolinkHook
+} catch {
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$JolinkRef" -OutFile $JolinkHook
+}
 ```
 
-For another client, substitute its actual destination and mode from the table.
-For example, CodeBuddy CLI uses its rules path and `codebuddy`; Copilot uses
-`copilot`; Kiro uses `kiro`. Re-run updates the same marked span, not an appended
-duplicate. If existing customized text/markers need review, inspect and resolve it
-with the user's consent before overwriting.
+Check the source and inspect the script before running it. If unavailable or unexpected, skip the hook and report it.
+Replace `codex` below with the table argument. Append `--config` and the absolute filename only for a confirmed alternative user config.
 
-For a manual-only entry, finish MCP/Skill, return the prepared rule file path/body,
-and state precisely that global-rule activation remains manual. Do not open a GUI,
-modify an internal settings database, silently use project rules, or report that
-a file written to an unverified path is active.
+```sh
+uv run --no-project --python 3.11 python -I "$jolink_stage/jolink-discovery.py" install codex
+```
+
+```powershell
+uv run --no-project --python 3.11 python -I (Join-Path $JolinkStage "jolink-discovery.py") install codex
+```
+
+The installer copies the script, merges the configuration and backs up changed files. The hook uses the base Python, not a project virtual environment or the staging directory.
+After changing Python, rerun this step to update the generated command in place. Custom commands are left for review. The client may require approval again.
+Preserve JSONC, conflicts and disabled settings for manual review. Never grant workspace trust or approve a command for the user.
+To disable, use the client controls or remove only the joLink command; preserve other hooks on the same event.
 
 ## 6. Check configuration and hand off if reloading is needed
 
-Check the results of steps 1–5: uvx is available, the selected client's saved
-configuration contains the joLink entry with its environment settings, unrelated
-configuration is preserved, and the English Skill file is in the selected location.
-If requested, also check the global rule's destination, preserved surrounding text
-and automatic-loading setting. Report any manual-only component separately.
-These checks establish **configuration complete**, not a connected MCP server or
-a Skill/rule loaded by the client. Package downloads may still happen on first start.
+Check uvx availability, the active MCP entry and its environment, the English Skill and preservation of unrelated settings.
+For an installed hook, check the interpreter and script paths and a single registration on the intended event. Do not simulate a submission.
+Report actual paths and server name. Distinguish saved, pending review, loaded and connected. First launch may still download dependencies.
 
-If the client has already loaded the new tools, Skill and requested rule into this conversation,
-continue to step 7. Otherwise, **stop here** and tell the user the required client
-action: reconnect MCP or restart the client as appropriate, then start a new chat.
-Reloading the user's active client is the handoff, not a command the installer
-should force by killing processes.
-Opening a chat before installation does not guarantee it sees what is installed later.
-
-Do not bypass an unavailable client tool list by writing a standalone MCP client,
-manually sending protocol messages, or directly launching the server from a terminal.
-Do not reinstall, edit the configuration repeatedly, or kill/restart the user's
-agent process to finish verification in this chat. Independently connecting to a
-server does not prove this client is connected; reading SKILL.md as a file does
-not prove the client has registered the Skill.
-
-Report the client, MCP configuration location, Skill location, global-rule status/location
-and the next user action. For example: “Configuration complete; client loading and connection
-verification are pending. Please reload the client, then verify in a new chat.
-No reinstall is needed.” Do not claim “connected” without observing it.
-
-Give concrete handoff details: the actual MCP config path and server name, Skill
-file path, rule file/UI entry, and the one reload action needed in this client.
-Separate “saved” from “loaded/connected”. If a manual-only component remains, deliver its
-prepared content and explain what is not active. Do not turn the whole installation
-back into a set of GUI instructions.
+If this chat lacks the new tools or Skill, or the hook requires review, **stop here**. Give the specific review step,
+then ask the user to reconnect MCP or restart the client as needed and open a new chat in a Java project for step 7.
+Do not reinstall, kill the agent, write a separate MCP client, send protocol messages or launch the server in a terminal to claim this client is connected.
 
 For a host connection check before handoff, use the existing client's native diagnostics:
 
@@ -643,8 +580,8 @@ For a host connection check before handoff, use the existing client's native dia
 | Cursor CLI | `agent mcp list`, `agent mcp list-tools jolink-runtime` | ready and the actual tool list |
 | Gemini CLI | `gemini mcp list`, `gemini skills list` | Connection and Skill discovery, checked separately |
 | OpenCode | `opencode mcp list`, `opencode debug skill` | Connection and Skill discovery, checked separately |
-| GitHub Copilot CLI | `copilot mcp get jolink-runtime`; `copilot skill list`, `copilot instruction list` | MCP configuration only (Enabled is not a handshake); the latter two check Skill/rule discovery |
-| Cline CLI | `cline config --json` | Check MCP/Skill/rule recognition; not proof of a handshake or model call |
+| GitHub Copilot CLI | `copilot mcp get jolink-runtime`; `copilot skill list` | MCP configuration and Skill discovery; Enabled is not a handshake |
+| Cline CLI | `cline config --json` | Check MCP/Skill recognition; not proof of a handshake or model call |
 | Kiro CLI | `kiro-cli mcp status --name jolink-runtime` | Requires client login first; hand off a login requirement, do not bypass it |
 
 Do not install another CLI just to verify a GUI client. Its native MCP status/tool
@@ -656,7 +593,7 @@ list is also evidence. Logs must explicitly show connection/tool discovery succe
 This is verification of an existing installation, not another installation run.
 Use the current client's supported tool/Skill discovery or loading facilities.
 If either remains unavailable, report the missing item and stop. Do not repeat
-steps 1–5 just because the conversation still lacks the tools, Skill or rule.
+steps 1–5 just because the conversation still lacks the tools, Skill or hook.
 
 1. Inspect the joLink tools actually exposed by the client; do not assume the
    installed release has a newer interface.
@@ -665,16 +602,10 @@ steps 1–5 just because the conversation still lacks the tools, Skill or rule.
    Do not launch or stop a business application for this check.
 3. Confirm `jolink-java` appears in the client's Skill list or can be loaded
    through the client. File existence alone is not this check.
-4. If enabled and the client exposes an instructions-loading query/diagnostic tool,
-   use it to check the joLink rule. File existence or repeating its text is not
-   proof of automatic loading. If no such query is available, report the file
-   saved and loading unverified; do not invent a tool or run business code to prove it.
+4. If installed, use the client's hook list or logs in a Java project to check registration, approval and execution separately.
+   A file alone means “saved, execution unverified”. Report missing diagnostics; do not send extra prompts to advance the counter.
 
-Report MCP, Skill and global-rule results separately. Observing rule loading does
-not prove the model will consistently follow it; that is checked during normal
-authorized development, not by running business tests during installation.
-Diagnose a concrete client connection error if one is reported; an unchanged conversation tool list alone
-is not evidence of a broken installation.
+Report MCP, Skill and optional hook results separately. Hook execution does not guarantee the model will choose joLink.
 
 ## If a step fails
 
@@ -699,21 +630,15 @@ is not evidence of a broken installation.
   and plugin-managed entries; preserve unrelated settings.
 - **Old tools/Skill after an upgrade:** restart only joLink through the client's
   controls and open a new chat. `@latest` updates the package when that process
-  starts, not the separately copied Skill/rule; update their existing files too.
+  starts, not the separately copied Skill/hook; update their existing files too.
 - **Downloads stall in China:** distinguish PyPI/Python downloads from Worker
-  JDK/Eclipse downloads and GitHub instruction files. `JOLINK_DOWNLOAD_MIRROR=cn`
+  JRE/Eclipse downloads and GitHub instruction files. `JOLINK_DOWNLOAD_MIRROR=cn`
   only affects the Worker downloads. Use an approved proxy/index for the actual
-  failing host, or user-provided Skill/rule files; do not disable TLS or try random mirrors.
+  failing host, or user-provided Skill/hook files; do not disable TLS or try random mirrors.
 - **No user-global entry in this client/version:** finish the supported components,
   list the missing component and UI action. Do not silently switch to project scope.
 
-Procedures were checked against official references and exercised in isolated
-macOS homes on 2026-10-19. Codex completed a native tool call; host connection/tool
-discovery was observed in Claude Code, CodeBuddy CLI/IDE, Cursor CLI, Gemini,
-OpenCode, VS Code and Kiro IDE. Skill and rule discovery are separate checks:
-VS Code's native lists recognized both, which is not proof for other clients.
-Copilot CLI and Cline CLI recognized configuration, Skill and rules; model calls
-in Cline, Roo and Kiro CLI still have login/initialization handoffs. Cursor IDE and
-Devin Desktop connections remain unverified; their CLI/config files are not a substitute.
-These are not complete conversational tests
-of every client, nor Windows/Linux runtime results.
+Earlier isolated macOS checks observed a native MCP call in Codex and connection or tool discovery in Claude Code,
+CodeBuddy CLI/IDE, Cursor CLI, Gemini, OpenCode, VS Code and Kiro IDE. Separate hook checks used real Codex, Claude Code,
+CodeBuddy, Gemini and Copilot CLIs with a local mock model endpoint to observe hint delivery.
+These checks do not verify other versions, GUI hook integration, Windows/Linux or model tool selection.

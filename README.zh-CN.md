@@ -26,35 +26,29 @@ joLink 不提供编辑器界面，而是通过 MCP，将增量编译、测试、
 按照这份文档：
 https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md
 为我当前使用的 Agent 安装 joLink MCP 和英文 Skill。
-为该 Agent 启用跨项目生效的全局 Java 自动验证准则。
-默认用户级安装，保留现有配置。
-检查已保存的配置、Skill 和规则。如果需要客户端界面操作或重新加载，
-请停止并告诉我如何操作，连接与规则加载的验证留到重新加载后的会话。
+为该 Agent 启用可选的本地 Java 项目发现 Hook：优先在第 1、6、11… 轮提醒，不支持时仅在会话启动时提醒。
+默认用户级安装，只安装当前客户端支持的组件，不写全局规则，保留已有配置。
+检查已保存的配置、Skill 和已选组件。如需我审核或重新加载，请停止并告诉我怎么做，
+把连接和加载验证留到新会话。
 ```
 
-> [!WARNING]
-> 按上面的提示词安装，会为当前 Agent 添加跨项目生效的全局 Java 验证规则。
-> 这会引导 Agent 主动执行更多测试和运行验证，可能增加 token 消耗，并延长任务完成时间。
-> 如果不需要这条全局规则，请在发送提示词前删除启用准则的那一行。
+> [!NOTE]
+> 完整提示词会在支持的客户端注册用户级命令 Hook。它在消息提交或会话启动时检查本地项目目录，
+> 发现 Maven、Gradle 或 Java 源码目录时，按上述频率给模型一条简短提示。脚本不保存或上传对话，也不运行测试。
 
-3. 如果 Agent 提示需要重新加载，由你按提示重连 MCP 或重启客户端，再新建对话。
-   配置完成但尚未加载，不是安装失败。在加载后的对话里可以发送：
+3. 如有提示，先审核 Hook，再按需重连 MCP 或重启客户端。在 Java 项目中新建对话后，可以发送：
 
 ```text
 验证当前客户端已经配置的 joLink MCP 和 jolink-java Skill，不要重新安装。
 调用当前客户端暴露的 joLink 状态查询工具一次，并通过客户端的技能列表或加载入口确认 Skill。
-如果我启用过全局 Java 自动验证准则，同时通过客户端原生的指令查看入口确认它是否已加载。
-如果仍不可用或无法确认加载，说明情况后停止，不要另写验证脚本。
-不启动应用、不运行测试。
+如果安装了发现 Hook，通过客户端的 Hook 列表或日志检查审核和触发状态。
+无法确认加载的部分请说明后停止，不要另写验证脚本。不启动应用、不运行测试。
 ```
 
-安装文档覆盖 Codex、Claude Code、Cursor、VS Code/Copilot、CodeBuddy、Gemini CLI、
-OpenCode、Cline、Roo Code、Windsurf、Kiro 等客户端的官方接入方式。MCP 和 Skill 分开安装，
-所有客户端通过 `uvx jolink-runtime@latest` 启动 MCP，并使用同一份
-[英文 Skill](skills/jolink-java/SKILL.md)。
-MCP 负责执行，Skill 说明方法，可选的[全局验证准则](rules/jolink-java-verification.md)
-让 Agent 在 Java 实现任务中主动做适量验证，并跨项目生效。上面的提示词明确启用它；
-如果只需要 MCP 和 Skill，删掉启用准则的那一行即可。
+安装指南覆盖 Codex、Claude Code、Cursor、VS Code/Copilot、CodeBuddy、Gemini CLI、OpenCode、Cline、Roo Code、Windsurf 和 Kiro。
+MCP 通过 `uvx jolink-runtime@latest` 提供执行能力，[英文 Skill](skills/jolink-java/SKILL.md) 说明用法。
+[发现 Hook](hooks/jolink-discovery.py) 只做提醒，不能替代 MCP 或证明它已连接。
+没有合适 Hook 的客户端仍可使用 MCP 和 Skill。旧版已安装的全局规则不会自动删除。
 
 ## 为什么需要 joLink
 
