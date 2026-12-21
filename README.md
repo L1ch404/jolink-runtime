@@ -442,12 +442,13 @@ not silently fixed by replacing project dependencies. See
 and actual compatibility results.
 
 First-time JRE/Eclipse downloads use their pinned official URLs by default.
-Set `JOLINK_DOWNLOAD_MIRROR=cn` to try TUNA, then the joLink mirror at
-`https://7355608.net/jolink/assets`, then upstream on connection/transfer failure.
+With `JOLINK_DOWNLOAD_MIRROR=cn`, the Worker JRE uses the joLink mirror at
+`https://7355608.net/jolink/assets` first, while Eclipse JARs use TUNA first.
+Both fall back to the other mirror and then to the official source.
 A custom mirror base URL uses that mirror followed by upstream; `official`
 (or an empty value) uses upstream only. No IP/geolocation detection is performed.
-Existing SHA256 checks and installed caches are unaffected. TUNA access was
-blocked during local verification; selecting `cn` does not guarantee its availability.
+Existing SHA256 checks and installed caches are unaffected. The joLink mirror
+logs download requests, including source IPs, for troubleshooting and statistics.
 See [runtime mirror setup](docs/runtime-download-mirror.zh-CN.md).
 
 The imported IDEA Make/Build flag does not cause Maven or Gradle compilation.

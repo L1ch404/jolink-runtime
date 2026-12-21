@@ -232,9 +232,10 @@ Agent 使用 `java_debugger` 在“中风险”分支设置断点，再次触发
   多模块配置或 Gradle 配置变化会刷新模型；外部脚本/隐藏输入等已知缺口仍见跟进文档。
 - 完整打包、发布及正式 CI 验证继续使用项目原生 Maven/Gradle 工作流。
 
-首次缺少 Worker JRE/Eclipse 资产时会下载，后续复用。默认官方源；JDT 发布版可设置
-`JOLINK_DOWNLOAD_MIRROR=cn` 使用已有镜像链，也可选择批准的自定义镜像。镜像不等于
-保证可达，校验机制不变。这个设置不负责 uv/Python/PyPI 或 Skill 的下载。
+首次缺少 Worker JRE 或 Eclipse 依赖时才下载，后续复用。默认使用官方源。
+设置 `JOLINK_DOWNLOAD_MIRROR=cn` 后，JRE 优先走 joLink 自建镜像，Eclipse 优先走清华；
+失败后尝试另一镜像，最后回到官方源。自建镜像记录下载请求和来源 IP，用于排障和统计。
+也可指定自定义镜像。校验机制不变，不影响 uv/Python/PyPI 或 Skill 的下载。
 
 详见 [Worker/JDK 说明](docs/jdt-346-upgrade.zh-CN.md)、[下载镜像](docs/runtime-download-mirror.zh-CN.md)、
 [多模块编译](docs/gradle-modules.zh-CN.md)、[兼容性跟进](docs/java-compatibility-followup-2026-09.md)。

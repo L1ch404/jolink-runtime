@@ -254,8 +254,10 @@ uvx jolink-runtime@latest
 not replace a running process or update the separately installed Skill/rule.
 Set these defaults on the MCP entry, not in the system environment:
 
-- `JOLINK_DOWNLOAD_MIRROR=official` (`cn` for users in China): Worker JRE/Eclipse
-  download source only; it does not configure PyPI/Python or GitHub downloads.
+- `JOLINK_DOWNLOAD_MIRROR=official` uses official sources only. In China, `cn` tries
+  the joLink mirror first for the Worker JRE and TUNA first for Eclipse JARs.
+  The joLink mirror logs source IPs and download requests for troubleshooting and
+  statistics. This setting does not affect PyPI/Python or installation files on GitHub.
 - `JOLINK_JDT_GC_AFTER_BUILD=1`: request compiler GC after a build, not on no-change
   reuse; this does not GC the application/test JVM.
 

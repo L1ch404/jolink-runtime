@@ -34,22 +34,21 @@ def _download_sources(
         return official
     path = mirror_path.lstrip("/")
     if mirror.lower() == "cn":
-        sources = []
+        jolink = ("jolink", f"{JOLINK_MIRROR}/{path}")
         # The source kit has no architecture/OS directory on the JDK mirror.
         # It is requested only by the offline packaging command.
         if path.startswith(("jdk/temurin-", "jre/temurin-")) and "-sources_" not in path:
             image_type, version, filename = path.split("/", 2)
             major = version.removeprefix("temurin-").split(".", 1)[0]
             arch, system = filename.split("_")[1:3]
-            sources.append(
-                (
-                    "tuna",
-                    f"{TUNA_MIRROR}/Adoptium/{major}/{image_type}/{arch}/{system}/{filename}",
-                )
-            )
-        elif path.startswith("eclipse/"):
-            sources.append(("tuna", f"{TUNA_MIRROR}/eclipse/{path}"))
-        return sources + [("jolink", f"{JOLINK_MIRROR}/{path}")] + official
+            tuna = ("tuna", f"{TUNA_MIRROR}/Adoptium/{major}/{image_type}/{arch}/{system}/{filename}")
+            # TUNA may rotate out the pinned JRE when a newer build arrives.
+            if image_type == "jre":
+                return [jolink, tuna, *official]
+            return [tuna, jolink, *official]
+        if path.startswith("eclipse/"):
+            return [("tuna", f"{TUNA_MIRROR}/eclipse/{path}"), jolink, *official]
+        return [jolink, *official]
     return [("mirror", f"{mirror}/{path}")] + official
 
 

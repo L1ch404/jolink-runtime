@@ -8,11 +8,13 @@ stdio MCP启动后即在后台准备缺少的Worker JRE和Eclipse依赖；缓存
 | `JOLINK_DOWNLOAD_MIRROR` | 下载顺序 |
 |---|---|
 | 未配置、`official`或空字符串 | 官方源 |
-| `cn` | 清华→joLink自建镜像→官方源 |
+| `cn`：Worker JRE | joLink 自建镜像 → 清华 → 官方源 |
+| `cn`：Eclipse JAR、旧版 JDK 安装包 | 清华 → joLink 自建镜像 → 官方源 |
 | 自定义镜像根URL | 自定义镜像→官方源 |
 
-joLink自建镜像地址为`https://7355608.net/jolink/assets`。国内模式针对默认JRE使用
-清华的`Adoptium/<major>/jre/<arch>/<os>/<原文件名>`目录，旧JDK文件仍支持对应的`jdk`目录。对Eclipse使用
+joLink 自建镜像地址为 `https://7355608.net/jolink/assets`。国内模式优先从该镜像获取固定版本的 JRE，
+失败后尝试清华的 `Adoptium/<major>/jre/<arch>/<os>/<原文件名>` 目录。
+旧 JDK 安装包仍优先使用清华的 `jdk` 目录。对 Eclipse 使用
 `https://mirrors.tuna.tsinghua.edu.cn/eclipse/`加原官方站点完整路径；这里可能有连续
 两层`eclipse`，不是笔误。固定版本与文件名不变，不改成镜像站上的其他版本。
 
@@ -132,13 +134,11 @@ JRE预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA�
 现有安装脚本下载区`/jolink/`与依赖区`/jolink/assets/`分开；后者不随前者的
 `current`版本链接切换。运维SSH连接信息不放进此文档或Python包。
 
-## 清华当前可用性
+## 2026-12-21 清华镜像复测
 
-清华提供Adoptium及Eclipse镜像，但本次命令行和用户浏览器都收到异常请求拦截。
-无法下载就不能宣称清华文件已完成校验，也不能把403解释成文件不存在。
-因此保留自建站和官方源备用。国内模式已支持选择清华，不等于已经实际从清华
-下载并校验通过；当前这条网络可能直接回退到自建站。没有通过更换请求指纹或
-代理节点绕过清华限制。
+清华的六个平台目录均可访问。对 joLink 固定的 Temurin JRE 21.0.12.1+1，只有 Windows ARM64
+安装包下载并通过 SHA-256 校验；另外五个平台的固定文件均返回 404，目录列出的是更新版本。
+同次复测的 26 个 Eclipse JAR 全部通过 SHA-256 校验。以上是当天的结果，不保证镜像长期保留旧版本。
 
 ## 2026-09-13服务器接入阶段的实际验证
 
@@ -168,5 +168,5 @@ JRE预期SHA仍来自wheel内的`worker-runtime.json`；Eclipse bundle预期SHA�
   下载镜像文件，两者SHA均匹配。验证中不允许意外访问其他下载源。
 - 设置`cn`后通过真实MCP重开MapStruct＋Lombok，所选测试1/1通过、编译单元0。
 - 国内回退顺序用本地真实HTTP服务模拟清华403/404及自建站失败进行验证，
-  没有将其当成清华公网下载成功。当前清华访问限制仍未解决。
+  没有将其当成清华公网下载成功。上述测试记录的是当时的下载顺序。
 - wheel构建及包内默认配置检查通过。

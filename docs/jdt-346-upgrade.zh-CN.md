@@ -54,9 +54,9 @@ awaitingJobsCount直接返回0。没有重新开启搜索索引。
 
 ## 在线准备与离线资源包
 
-首次下载JRE和Eclipse依赖默认使用官方源。`JOLINK_DOWNLOAD_MIRROR=cn`选择
-清华→joLink自建镜像→官方的顺序，连接或传输失败才换下一个源；也可指定自定义
-镜像URL，设置为`official`则只使用官方源。不自动识别地区；当前本机清华访问仍被拦。
+首次下载 JRE 和 Eclipse 依赖默认使用官方源。设置 `JOLINK_DOWNLOAD_MIRROR=cn` 后，
+JRE 优先从 joLink 自建镜像下载，Eclipse 优先从清华下载；失败后尝试另一镜像，最后回到官方源。
+也可指定自定义镜像 URL，设置为 `official` 则只使用官方源。不自动识别地区。
 安装后的缓存复用、版本和SHA不变，
 不会因为切换下载源而重新FULL。详见[镜像说明](runtime-download-mirror.zh-CN.md)。
 

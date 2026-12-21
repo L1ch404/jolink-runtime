@@ -325,13 +325,17 @@ def test_eclipse_mirror_keeps_full_repository_path(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("tuna_status", "jolink_status"), [(200, 200), (403, 200), (404, 503)]
+    ("first_status", "second_status"), [(200, 200), (403, 200), (404, 503), (503, 404)]
 )
-@pytest.mark.parametrize("kind", ["jdk", "jre", "eclipse"])
+@pytest.mark.parametrize(
+    ("kind", "first", "second"),
+    [("jre", "jolink", "tuna"), ("jdk", "tuna", "jolink"), ("eclipse", "tuna", "jolink")],
+)
 def test_real_http_cn_source_order(
-    tmp_path, monkeypatch, caplog, tuna_status, jolink_status, kind
+    tmp_path, monkeypatch, caplog, fast_retries, first_status, second_status, kind, first, second
 ):
-    with download_server(tuna_status=tuna_status, jolink_status=jolink_status) as (
+    statuses = {first: first_status, second: second_status}
+    with download_server(tuna_status=statuses["tuna"], jolink_status=statuses["jolink"]) as (
         base,
         requests,
     ):
@@ -349,15 +353,18 @@ def test_real_http_cn_source_order(
         sha = runtime_download.download_file(
             base + "/official", destination, mirror_path=relative
         )
-        expected = [tuna]
-        if tuna_status != 200:
-            expected.append("/jolink/" + relative)
-            assert "source=tuna" in caplog.text and "next=jolink" in caplog.text
-            if jolink_status != 200:
-                if jolink_status == 503:
-                    expected.append("/jolink/" + relative)
-                expected.append("/official")
-                assert "source=jolink" in caplog.text and "next=official" in caplog.text
+        paths = {"tuna": tuna, "jolink": "/jolink/" + relative, "official": "/official"}
+        expected = [paths[first]]
+        if first_status == 503:
+            expected.append(paths[first])
+        if first_status != 200:
+            expected.append(paths[second])
+            assert f"fallback source={first}" in caplog.text and f"next={second}" in caplog.text
+            if second_status == 503:
+                expected.append(paths[second])
+            if second_status != 200:
+                expected.append(paths["official"])
+                assert f"fallback source={second}" in caplog.text and "next=official" in caplog.text
         assert requests == expected
         assert sha == hashlib.sha256(b"pinned official bytes").hexdigest()
 
@@ -386,11 +393,11 @@ def test_cn_runtime_paths_keep_pinned_filename(monkeypatch, platform, arch, syst
     monkeypatch.setenv("JOLINK_DOWNLOAD_MIRROR", "cn")
     sources = runtime_download._download_sources(official, relative)
     assert sources == [
+        ("jolink", runtime_download.JOLINK_MIRROR + "/" + relative),
         (
             "tuna",
             f"{runtime_download.TUNA_MIRROR}/Adoptium/{lock['version'].split('.')[0]}/{lock['image_type']}/{arch}/{system}/{name}",
         ),
-        ("jolink", runtime_download.JOLINK_MIRROR + "/" + relative),
         ("official", official),
     ]
 

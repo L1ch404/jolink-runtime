@@ -225,8 +225,9 @@ uvx jolink-runtime@latest
 `@latest` 在进程启动时解析最新发布包，不替换运行中的进程，也不更新单独安装的
 Skill／规则。下列默认值写入 MCP 条目，不修改系统全局环境：
 
-- `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JRE/Eclipse 下载源；境外用户使用
-  `official`。不影响 PyPI/Python 或 GitHub 下载。
+- `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JRE 优先走 joLink 自建镜像，Eclipse 优先走清华。
+  自建镜像记录来源 IP 和下载请求，用于排障和统计。境外用户或只使用官方源时选 `official`。
+  不影响 PyPI/Python 或 GitHub 上的安装文档下载。
 - `JOLINK_JDT_GC_AFTER_BUILD=1`：编译后请求一次编译器 GC，无改动复用不请求；
   不对应用／测试 JVM 做 GC。
 
