@@ -14,6 +14,8 @@ HINT = (
 )
 MARKERS = ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
 SKIP = {"node_modules", "vendor", "out", "target", "build", "dist", "__pycache__"}
+CLIENTS = ("codex", "claude", "codebuddy", "gemini", "devin", "cursor", "copilot", "kiro", "cline")
+SCRIPT_NAME = "jolink-discovery.py"
 
 
 def java_project(cwd):
@@ -221,7 +223,7 @@ def register(config, client, script, entry):
         raise SystemExit("Unexpected hook configuration. Review it manually.")
     if new in target:
         return False
-    if "jolink-discovery.py" in json.dumps(config):
+    if SCRIPT_NAME in json.dumps(config):
         for item in target:
             if client == "kiro":
                 if item.get("trigger") != new["trigger"] or item.get("name") != new["name"]:
@@ -256,10 +258,63 @@ def save(path, content):
     path.write_bytes(content)
 
 
+def _managed_copy(source):
+    return b"# joLink-managed: " + hashlib.sha256(source).hexdigest().encode() + b"\n" + source
+
+
+def _unmodified(content):
+    return content == _managed_copy(content.partition(b"\n")[2])
+
+
+def sync_installed_hooks():
+    """Refresh existing unedited scripts only. Never register hooks or write to stdout."""
+    import logging
+    import tempfile
+
+    log = logging.getLogger(__name__)
+    try:
+        root = Path.home() / ".jolink/hooks"
+        if not root.is_dir() or root.is_symlink() or root.parent.is_symlink():
+            return
+        bundled = _managed_copy(Path(__file__).read_bytes())
+    except (OSError, RuntimeError):
+        log.debug("Cannot check discovery hooks", exc_info=True)
+        return
+
+    for client in CLIENTS:
+        script = root / client / SCRIPT_NAME
+        try:
+            if not script.is_file() or script.is_symlink() or script.parent.is_symlink():
+                continue
+            current = script.read_bytes()
+            if current == bundled or not _unmodified(current):
+                continue
+            # Another client can start or execute this hook during an update.
+            staged = tempfile.NamedTemporaryFile(dir=script.parent, delete=False)
+            try:
+                with staged:
+                    staged.write(bundled)
+                if script.read_bytes() == current:
+                    Path(staged.name).replace(script)
+            finally:
+                Path(staged.name).unlink(missing_ok=True)
+        except OSError:
+            log.debug("Cannot refresh %s discovery hook", client, exc_info=True)
+
+
 def install(client, target):
     if client == "cline" and os.name == "nt":
         raise SystemExit("Cline file hooks require macOS or Linux.")
-    script = Path.home() / ".jolink" / "hooks" / client / "jolink-discovery.py"
+    script = Path.home() / ".jolink" / "hooks" / client / SCRIPT_NAME
+    if script.is_symlink() or script.parent.is_symlink():
+        raise SystemExit(f"Preserving linked hook. Review it first: {script}")
+    source = Path(__file__).read_bytes()
+    if _unmodified(source):
+        source = source.partition(b"\n")[2]
+    if script.exists():
+        current = script.read_bytes()
+        if current != source and not _unmodified(current):
+            raise SystemExit(f"Preserving unmanaged or edited hook. Review it first: {script}")
     entry = hook_entry(client, script)
     if client == "cline":
         prefix = "#!/bin/sh\nexec "
@@ -273,11 +328,11 @@ def install(client, target):
         if client == "codex" and (target.parent / "config.toml").is_file():
             import tomllib
             inline = tomllib.loads((target.parent / "config.toml").read_text(encoding="utf-8"))
-            if "jolink-discovery.py" in str(inline.get("hooks", {})):
+            if SCRIPT_NAME in str(inline.get("hooks", {})):
                 raise SystemExit("An inline Codex hook already references joLink. Review it first.")
         changed = register(config, client, script, entry)
         content = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode() if changed else None
-    save(script, Path(__file__).read_bytes())
+    save(script, _managed_copy(source))
     if content is not None:
         save(target, content)
     if client == "cline":
@@ -286,16 +341,19 @@ def install(client, target):
     print("configured:", target, "(not verified in a session)")
 
 
-if __name__ == "__main__":
+def main():
     if sys.argv[1:2] == ["run"]:
         run(sys.argv[2])
     else:
         import argparse
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("action", choices=["install"])
-        parser.add_argument("client", choices=["codex", "claude", "codebuddy", "gemini", "devin",
-                                               "cursor", "copilot", "kiro", "cline"])
+        parser.add_argument("client", choices=CLIENTS)
         parser.add_argument("--config", type=Path, help="Active user-level hook file")
         args = parser.parse_args()
         sys.stdout.reconfigure(encoding="utf-8")
         install(args.client, args.config or config_path(args.client))
+
+
+if __name__ == "__main__":
+    main()

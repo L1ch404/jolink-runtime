@@ -556,6 +556,27 @@ def validate_install_location(expected_source_root: Path | None) -> Path:
     return package_file
 
 
+def verify_discovery_hook(server: Path, directory: Path) -> None:
+    # Exercise the installed entry point and its standalone copy, never the user's profile.
+    home = directory / "agent home"
+    config = home / ".codex"
+    project = directory / "hook-project"
+    (project / "src/main/java").mkdir(parents=True)
+    env = dict(clean_server_environment(), HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(config))
+    installer = server.with_name("jolink-discovery" + server.suffix)
+    subprocess.run([installer, "install", "codex"], cwd=directory, env=env,
+                   check=True, capture_output=True, timeout=15)
+    settings = json.loads((config / "hooks.json").read_bytes())
+    command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    shell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["sh", "-c"]
+    output = subprocess.check_output(
+        [*shell, command], cwd=project, env=env, timeout=15,
+        input=json.dumps({"session_id": "distribution", "cwd": str(project)}).encode(),
+    )
+    hint = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "java_fast_test" in hint, hint
+
+
 def validate_legal_materials() -> None:
     distribution = importlib.metadata.distribution("jolink-runtime")
     notice = next((file for file in distribution.files or ()
@@ -587,6 +608,7 @@ def main() -> None:
     attached_process: subprocess.Popen[bytes] | None = None
     with tempfile.TemporaryDirectory(prefix="jolink-dist-") as temporary:
         directory = Path(temporary).resolve()
+        verify_discovery_hook(server, directory)
         compile_fixture(directory)
         stderr_path = directory / "mcp-stderr.log"
         try:
@@ -626,6 +648,7 @@ def main() -> None:
         "package_file": str(package_file),
         "verified": [
             "packaged_licenses_and_sources_index",
+            "installed_discovery_hook",
             "initialize",
             "tools/list",
             "launch",

@@ -14,7 +14,8 @@ from jolink_runtime.server.tool_schema import get_mcp_tools
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = (ROOT / "INSTALL.md", ROOT / "INSTALL.zh-CN.md")
 SKILL = ROOT / "skills/jolink-java/SKILL.md"
-HOOK = ROOT / "hooks/jolink-discovery.py"
+HOOK = ROOT / "src/jolink_runtime/discovery_hook.py"
+HOOK_NAME = "jolink-discovery.py"
 
 
 def blocks(path, language):
@@ -148,7 +149,7 @@ def test_language_entrypoints_link_to_matching_installation_guide():
     # Both installation guides point to the same deployable English Skill.
     for path in INSTALL:
         assert "](skills/jolink-java/SKILL.md)" in path.read_text(encoding="utf-8")
-        assert "](hooks/jolink-discovery.py)" in path.read_text(
+        assert "](src/jolink_runtime/discovery_hook.py)" in path.read_text(
             encoding="utf-8"
         )
 
@@ -187,7 +188,10 @@ def test_discovery_install_is_separate_from_mcp_and_skill():
     for path in INSTALL:
         guide = path.read_text(encoding="utf-8")
         initial, optional = guide.split("## 5.", 1)
-        assert HOOK.name not in initial
+        assert HOOK_NAME not in initial
+        command = "uvx --from jolink-runtime@latest jolink-discovery install codex"
+        assert command not in initial
+        assert optional.index(command) < optional.index("curl --fail")
         assert HOOK.relative_to(ROOT).as_posix() in optional
         assert "jolink-java-verification" not in guide
         commands = "\n".join(

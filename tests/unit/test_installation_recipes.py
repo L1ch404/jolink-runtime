@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from test_distribution_docs import (
     HOOK,
+    HOOK_NAME,
     INSTALL,
     ROOT,
     SKILL,
@@ -112,9 +113,10 @@ def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
         assert result.returncode == 0, result.stderr
         stage = home.resolve() if asset == HOOK else Path(result.stdout.strip()).resolve()
         assert stage.is_relative_to(home.resolve())
-        assert (stage / asset.name).read_bytes() == asset.read_bytes()
+        filename = HOOK_NAME if asset == HOOK else asset.name
+        assert (stage / filename).read_bytes() == asset.read_bytes()
         if asset == SKILL:
-            assert not (stage / HOOK.name).exists()
+            assert not (stage / HOOK_NAME).exists()
     assert not (home / ".codex").exists()
     assert not (home / ".agents").exists()
 
@@ -205,7 +207,7 @@ def test_powershell_download_recipe_is_not_a_different_payload(origin):
     )
     relative = SKILL.relative_to(ROOT).as_posix()
     assert relative in shell and relative in powershell
-    assert HOOK.name not in shell + powershell
+    assert HOOK_NAME not in shell + powershell
     assert '$ErrorActionPreference = "Stop"' in powershell
     assert "-OutFile" in powershell and "Out-File" not in powershell
     assert "Write-Output $JolinkStage" in powershell
@@ -462,7 +464,7 @@ def test_command_walkthrough_installs_cursor_then_codex_override_without_gui(
     home.mkdir()
     stage.mkdir()
     shutil.copy2(SKILL, stage / "SKILL.md")
-    shutil.copy2(HOOK, stage / HOOK.name)
+    shutil.copy2(HOOK, stage / HOOK_NAME)
     for marker, filename in (
         ("merge-mcp", "merge_mcp.py"),
         ("install-text", "install_text.py"),
@@ -530,8 +532,8 @@ def test_command_walkthrough_installs_cursor_then_codex_override_without_gui(
     assert base.read_text() == "do not shadow or replace this base"
     assert override.read_text() == "keep the active override\n"
     groups = json.loads((codex_home / "hooks.json").read_text())["hooks"]["UserPromptSubmit"]
-    assert HOOK.name in groups[0]["hooks"][0]["command"]
-    assert (home / ".jolink/hooks/codex" / HOOK.name).read_bytes() == HOOK.read_bytes()
+    assert HOOK_NAME in groups[0]["hooks"][0]["command"]
+    assert (home / ".jolink/hooks/codex" / HOOK_NAME).read_bytes().endswith(HOOK.read_bytes())
     assert tomllib.loads((codex_home / "config.toml").read_text())["mcp_servers"][
         "jolink-runtime"
     ]["env"] == expected_environment(guide)

@@ -24,7 +24,7 @@ Hook 的写入、检查即可。如果客户端尚未加载它们，在第 6 步
 ## 0. 准备英文 Skill
 
 先把 Skill 下载到临时目录，读取确认后再写客户端配置。不需要克隆仓库。
-PyPI 包不会自动安装 Skill 或 Hook。可选脚本在第 5 步单独获取。
+安装 PyPI 包不会自动写入 Skill 或注册 Hook。可选 Hook 在第 5 步配置。
 已有本地源码目录时直接使用其中的文件；若本文来自非 `main` 分支/ref，将下方 ref 改为
 相同值，不要根据 PyPI 版本猜 Git 标签。
 
@@ -215,8 +215,8 @@ GUI 客户端若明确报 `uvx not found`，用 `command -v uvx`（macOS/Linux�
 uvx jolink-runtime@latest
 ```
 
-`@latest` 在进程启动时解析最新发布包，不替换运行中的进程，也不更新单独安装的
-Skill／Hook。下列默认值写入 MCP 条目，不修改系统全局环境：
+`@latest` 在进程启动时解析最新发布包，不替换运行中的进程。MCP 启动时只同步已安装且未修改的
+joLink 发现 Hook，不注册新 Hook，也不更新 Skill。下列默认值写入 MCP 条目，不修改系统全局环境：
 
 - `JOLINK_DOWNLOAD_MIRROR=cn`：Worker JRE 优先走 joLink 自建镜像，Eclipse 优先走清华。
   自建镜像记录来源 IP 和下载请求，用于排障和统计。境外用户或只使用官方源时选 `official`。
@@ -465,7 +465,7 @@ Kiro 自定义 Agent 若未覆盖该 Skill，向其已有 `resources` 数组追�
 
 - 优先使用 `UserPromptSubmit` 或等价事件：按会话统计在识别出的工作区内提交的消息，第 **1、6、11…** 轮提醒。工具调用不计数。
 - 只能在会话开始时补充上下文的客户端用 `sessionStart`，每次收到启动事件提醒一次；部分客户端恢复会话也会触发。不要同时装两种事件。
-- [同一份本地脚本](hooks/jolink-discovery.py) 检查当前目录、父目录和最多两层子目录（至多 64 个目录），遇到 Maven/Gradle 构建文件或 Java 源码目录就匹配。它不会解析构建脚本，因此纯 Kotlin 等 Gradle 项目也可能收到提醒。
+- [同一份本地脚本](src/jolink_runtime/discovery_hook.py) 检查当前目录、父目录和最多两层子目录（至多 64 个目录），遇到 Maven/Gradle 构建文件或 Java 源码目录就匹配。它不会解析构建脚本，因此纯 Kotlin 等 Gradle 项目也可能收到提醒。
   客户端可能把提示词传给脚本，但它不分析、记录或上传对话。只在 `~/.cache/jolink-runtime/discovery/` 记计数和哈希标识，不联网、不调用模型或启动 MCP。
 
 | 客户端 | 安装参数 | 事件与依据 | 默认用户级文件 | 限制／审核 |
@@ -489,20 +489,38 @@ Kiro 自定义 Agent 若未覆盖该 Skill，向其已有 `resources` 数组追�
 按轮提醒优先用会话或任务 ID，没有时用对话 ID，最后用会话记录路径作标识（不读文件）。均缺失时静默。
 新会话首次计数时最多每天清理一次，移除超过 30 天未更新的计数文件。
 先检查已有 Hook、客户端实际配置路径和 `~/.jolink/hooks/<client>/jolink-discovery.py`。已有共享配置不重复装，用户定制版先确认。
-沿用第 0 步的临时目录和 ref，换 shell 时先恢复这两个变量。使用本地检出时可直接复制同一版本的脚本到临时目录。
+
+**首选命令（macOS、Linux、Windows）：** 将 `codex` 换成当前客户端的安装参数。
+只有已确认活动用户配置在其他位置时才追加 `--config` 和文件绝对路径。
+
+```console
+uvx --from jolink-runtime@latest jolink-discovery install codex
+```
+
+成功后直接进入第 6 步。安装器复制脚本、合并配置并备份发生变化的文件。
+脚本使用基础 Python，不依赖 uvx 临时环境。更换 Python 后可重跑该命令，客户端可能要求重新审核。
+如遇定制脚本、命令冲突、JSONC 或禁用状态，保留用户设置并交接；不要改用备用方式绕过审核。
+
+MCP 启动时从包内同步本机各客户端已安装、带 joLink 标记且内容未改的脚本，不联网、不重写客户端配置。
+未安装、已删除、没有标记或用户修改过的脚本保持原样。要停用提醒，在客户端禁用或移除 joLink 命令，保留其他 Hook。
+
+### 备用：发布包尚无入口或无法获取时
+
+仅此时才从 GitHub 下载。沿用第 0 步的临时目录和 ref，换 shell 时先恢复这两个变量。
+使用本地检出时可直接将 `src/jolink_runtime/discovery_hook.py` 复制到临时目录，命名为 `jolink-discovery.py`。
 
 ```sh
 jolink_hook="$jolink_stage/jolink-discovery.py"
-curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/hooks/jolink-discovery.py" --output "$jolink_hook" ||
-curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$jolink_ref" --output "$jolink_hook"
+curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/src/jolink_runtime/discovery_hook.py" --output "$jolink_hook" ||
+curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/src/jolink_runtime/discovery_hook.py?ref=$jolink_ref" --output "$jolink_hook"
 ```
 
 ```powershell
 $JolinkHook = Join-Path $JolinkStage "jolink-discovery.py"
 try {
-    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/hooks/jolink-discovery.py" -OutFile $JolinkHook
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/src/jolink_runtime/discovery_hook.py" -OutFile $JolinkHook
 } catch {
-    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$JolinkRef" -OutFile $JolinkHook
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/src/jolink_runtime/discovery_hook.py?ref=$JolinkRef" -OutFile $JolinkHook
 }
 ```
 
@@ -517,10 +535,7 @@ uv run --no-project --python 3.11 python -I "$jolink_stage/jolink-discovery.py" 
 uv run --no-project --python 3.11 python -I (Join-Path $JolinkStage "jolink-discovery.py") install codex
 ```
 
-安装命令复制脚本，合并配置，备份变更前的文件。Hook 使用基础 Python，不依赖当前项目的虚拟环境或临时目录。
-更换 Python 后可重跑本节安装命令，原地更新 joLink 生成的命令。自定义命令不自动改写，客户端可能要求重新审核。
-遇到 JSONC、配置冲突或禁用状态，保留原文件和开关，交给用户审核。不要替用户信任目录或批准命令。
-停用时通过客户端禁用该项，或只移除对应的 joLink 命令，保留同事件的其他 Hook。
+两种方式只选一种。不要替用户信任目录或批准命令。
 
 ## 6. 检查配置，需要重新加载时交给用户
 
@@ -578,7 +593,7 @@ uv run --no-project --python 3.11 python -I (Join-Path $JolinkStage "jolink-disc
 - **重装提示服务已存在：** 更新当前有效条目，不重复执行 `mcp add` 或换个名字再加一份。
   检查同名项目覆盖、插件管理的入口，保留其他设置。
 - **升级后仍看到旧工具／Skill：** 通过客户端重启 joLink 服务，再新建对话。
-  `@latest` 仅在该进程启动时更新包，不会更新单独复制的 Skill／Hook；后二者更新原文件即可。
+  `@latest` 在进程启动时更新包；Skill 仍需按第 4 步单独更新。Hook 同步不修复失效的 Python 路径，必要时重跑第 5 步。
 - **国内下载卡住：** 区分 PyPI/Python、Worker JRE/Eclipse、GitHub 指令文件三类下载。
   `JOLINK_DOWNLOAD_MIRROR=cn` 只影响 Worker 下载。针对实际失败的域名使用用户认可的
   代理／索引，或使用用户提供的 Skill／Hook 文件；不关闭 TLS，不尝试来历不明的镜像。

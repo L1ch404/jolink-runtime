@@ -23,7 +23,10 @@
 4. 完成本地验证，把发布提交推到 `main`，确认该提交的 CI 通过。
 
 `server.json` 登记的是 PyPI 包和本地 `uvx`/stdio 启动方式，配套 Skill 仍按安装文档
-单独安装。下载源默认 `official`，国内用户可选 `cn`；编译后内存回收默认启用。
+单独安装。wheel 和源码包包含发现 Hook。首次注册用
+`uvx --from jolink-runtime@latest jolink-discovery install <客户端>`；
+后续 MCP 启动只同步已安装且未修改的托管脚本，不修改客户端配置。
+下载源默认 `official`，国内用户可选 `cn`；编译后内存回收默认启用。
 
 ## 在 GitHub 上操作
 

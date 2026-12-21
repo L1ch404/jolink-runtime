@@ -25,7 +25,7 @@ terminal and file-edit tools only; GUI automation is not a prerequisite.
 ## 0. Stage the English Skill
 
 Download and inspect the Skill before editing client files. No clone required.
-Installing the PyPI package does not install the Skill or hook. Fetch the optional script separately in step 5.
+Installing the PyPI package does not write a Skill or register a hook. Configure the optional hook in step 5.
 If using a local checkout, use its files instead. If this guide came from a ref
 other than `main`, set that same ref below; do not guess a Git tag from a PyPI version.
 
@@ -239,7 +239,8 @@ uvx jolink-runtime@latest
 ```
 
 `@latest` resolves the newest published package when the process starts; it does
-not replace a running process or update the separately installed Skill/hook.
+not replace a running process. On startup, MCP refreshes only existing, unmodified
+joLink discovery hooks. It never registers a new hook or updates the Skill.
 Set these defaults on the MCP entry, not in the system environment:
 
 - `JOLINK_DOWNLOAD_MIRROR=official` uses official sources only. In China, `cn` tries
@@ -504,7 +505,7 @@ Do not install global rules or plugins, rewrite user messages or remove earlier 
 
 - Prefer `UserPromptSubmit` or its equivalent. Count user submissions in Java workspaces per session, reminding on turns **1, 6, 11, …**. Tool calls do not count.
 - For clients that only accept context at session start, use `sessionStart` once per start event. Some clients also emit it on resume. Never register both.
-- [One local script](hooks/jolink-discovery.py) looks for Maven/Gradle files or Java source directories in the current directory, its ancestors and up to two levels below it (64 subdirectories at most). This is a heuristic, not a build parser: a Kotlin-only Gradle project can match too.
+- [One local script](src/jolink_runtime/discovery_hook.py) looks for Maven/Gradle files or Java source directories in the current directory, its ancestors and up to two levels below it (64 subdirectories at most). This is a heuristic, not a build parser: a Kotlin-only Gradle project can match too.
   The host may send the prompt to the script, but it does not analyze, store or upload conversations. Only counts and hashed IDs go in
   `~/.cache/jolink-runtime/discovery/`. No network, model call or MCP startup.
 
@@ -529,20 +530,38 @@ Do not install global rules or plugins, rewrite user messages or remove earlier 
 Periodic reminders use the session or task ID, then conversation ID, then transcript path (as an identifier only, never read).
 Without any of these the hook stays silent. New sessions trigger cleanup at most daily for counters inactive for over 30 days.
 Inspect existing hooks, the active user config and `~/.jolink/hooks/<client>/jolink-discovery.py` first. Do not duplicate shared registrations or overwrite custom copies.
-Reuse step 0's stage and ref; restore both variables in a new shell. For a local checkout, copy the matching script into the stage instead.
+
+**Preferred command (macOS, Linux, Windows):** replace `codex` with the current client's argument.
+Append `--config` and the absolute filename only for a confirmed alternative user config.
+
+```console
+uvx --from jolink-runtime@latest jolink-discovery install codex
+```
+
+On success, go straight to step 6. The installer copies the script, merges the configuration and backs up changed files.
+The hook uses the base Python, not the temporary uvx environment. Rerun after changing Python; the client may require approval again.
+For custom scripts, command conflicts, JSONC or disabled settings, preserve user choices and hand off. Do not use the fallback to bypass review.
+
+At startup, MCP refreshes installed, marked, unmodified copies across local clients from the package, without networking or rewriting client configs.
+Missing, deleted, unmarked and user-edited scripts are left alone. To disable reminders, disable or remove only the joLink command in the client.
+
+### Fallback: the published package lacks the entry point or is unavailable
+
+Only then download from GitHub. Reuse step 0's stage and ref; restore both variables in a new shell.
+For a local checkout, copy `src/jolink_runtime/discovery_hook.py` into the stage as `jolink-discovery.py` instead.
 
 ```sh
 jolink_hook="$jolink_stage/jolink-discovery.py"
-curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/hooks/jolink-discovery.py" --output "$jolink_hook" ||
-curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$jolink_ref" --output "$jolink_hook"
+curl --fail --location --show-error --retry 2 "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$jolink_ref/src/jolink_runtime/discovery_hook.py" --output "$jolink_hook" ||
+curl --fail --location --show-error --header 'Accept: application/vnd.github.raw+json' "https://api.github.com/repos/L1ch404/jolink-runtime/contents/src/jolink_runtime/discovery_hook.py?ref=$jolink_ref" --output "$jolink_hook"
 ```
 
 ```powershell
 $JolinkHook = Join-Path $JolinkStage "jolink-discovery.py"
 try {
-    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/hooks/jolink-discovery.py" -OutFile $JolinkHook
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://raw.githubusercontent.com/L1ch404/jolink-runtime/$JolinkRef/src/jolink_runtime/discovery_hook.py" -OutFile $JolinkHook
 } catch {
-    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/hooks/jolink-discovery.py?ref=$JolinkRef" -OutFile $JolinkHook
+    Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers @{ Accept = "application/vnd.github.raw+json" } -Uri "https://api.github.com/repos/L1ch404/jolink-runtime/contents/src/jolink_runtime/discovery_hook.py?ref=$JolinkRef" -OutFile $JolinkHook
 }
 ```
 
@@ -557,10 +576,7 @@ uv run --no-project --python 3.11 python -I "$jolink_stage/jolink-discovery.py" 
 uv run --no-project --python 3.11 python -I (Join-Path $JolinkStage "jolink-discovery.py") install codex
 ```
 
-The installer copies the script, merges the configuration and backs up changed files. The hook uses the base Python, not a project virtual environment or the staging directory.
-After changing Python, rerun this step to update the generated command in place. Custom commands are left for review. The client may require approval again.
-Preserve JSONC, conflicts and disabled settings for manual review. Never grant workspace trust or approve a command for the user.
-To disable, use the client controls or remove only the joLink command; preserve other hooks on the same event.
+Use only one installation method. Never grant workspace trust or approve a command for the user.
 
 ## 6. Check configuration and hand off if reloading is needed
 
@@ -630,7 +646,7 @@ Report MCP, Skill and optional hook results separately. Hook execution does not 
   and plugin-managed entries; preserve unrelated settings.
 - **Old tools/Skill after an upgrade:** restart only joLink through the client's
   controls and open a new chat. `@latest` updates the package when that process
-  starts, not the separately copied Skill/hook; update their existing files too.
+  starts. Update the Skill separately in step 4. Hook sync cannot repair a missing Python path; rerun step 5 if needed.
 - **Downloads stall in China:** distinguish PyPI/Python downloads from Worker
   JRE/Eclipse downloads and GitHub instruction files. `JOLINK_DOWNLOAD_MIRROR=cn`
   only affects the Worker downloads. Use an approved proxy/index for the actual

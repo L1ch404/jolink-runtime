@@ -12,7 +12,9 @@ import venv
 from pathlib import Path
 
 import pytest
-from test_distribution_docs import HOOK
+from test_distribution_docs import HOOK, HOOK_NAME
+
+from jolink_runtime import discovery_hook
 
 
 @pytest.fixture
@@ -89,8 +91,8 @@ def test_installed_command_and_context_per_host(home, client, config, event):
         if "hooks" in item:
             item, = item["hooks"]
     command = host_command(client, item)
-    script = home / ".jolink/hooks" / client / HOOK.name
-    assert script.read_bytes() == HOOK.read_bytes()
+    script = home / ".jolink/hooks" / client / HOOK_NAME
+    assert script.read_bytes().endswith(HOOK.read_bytes())
     payload = {"session_id": "session", "cwd": str(project)}
     if client == "cursor":
         payload = {"workspace_roots": [str(home), str(project)]}
@@ -190,7 +192,7 @@ def test_merge_keeps_existing_commands_and_respects_config_override(home, monkey
     saved = json.loads(target.read_bytes())
     assert saved["theme"] == "dark"
     before, after = saved["hooks"]["UserPromptSubmit"]
-    assert before == old and HOOK.name in after["hooks"][0]["command"]
+    assert before == old and HOOK_NAME in after["hooks"][0]["command"]
     backup, = active.glob("*.bak")
     assert backup.read_bytes() == contents
     assert not (home / ".claude").exists()
@@ -218,12 +220,84 @@ def test_invalid_input_or_unwritable_state_never_blocks_a_prompt(home):
     assert json.loads(run("cline", workspaceRoots=[str(root)], taskId="t")) == {"cancel": False}
 
 
+def test_sync_no_install_no_rewrite_and_no_restore_after_removal(home, capsys):
+    discovery_hook.sync_installed_hooks()
+    assert not (home / ".jolink").exists()
+    install("codex")
+    script = home / ".jolink/hooks/codex" / HOOK_NAME
+    os.utime(script, (1000000000, 1000000000))
+    original = script.stat().st_mtime_ns
+    discovery_hook.sync_installed_hooks()
+    assert script.stat().st_mtime_ns == original
+    script.unlink()
+    discovery_hook.sync_installed_hooks()
+    assert not script.exists() and not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", ["edit", "no-marker", "broken-marker"])
+def test_custom_hook_survives_sync_and_reinstall(home, change):
+    install("codex")
+    script = home / ".jolink/hooks/codex" / HOOK_NAME
+    data = script.read_bytes()
+    if change == "no-marker":
+        custom = b"# custom script\n"
+    elif change == "broken-marker":
+        custom = b"# joLink-managed: not-a-digest\n" + data
+    else:
+        custom = data + b"# my local change\n"
+    script.write_bytes(custom)
+    discovery_hook.sync_installed_hooks()
+    assert script.read_bytes() == custom
+    assert install("codex", check=False).returncode != 0
+    assert script.read_bytes() == custom
+
+
+def test_sync_failure_is_local_and_next_start_recovers(home, monkeypatch, capsys):
+    root = home / ".jolink/hooks"
+    scripts = [root / client / HOOK_NAME for client in ("codex", "claude")]
+    old = discovery_hook._managed_copy(b"# previous release\n")
+    for script in scripts:
+        script.parent.mkdir(parents=True)
+        script.write_bytes(old)
+    replace = Path.replace
+
+    def busy(path, target):
+        if target == scripts[0]:
+            raise PermissionError(target)
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", busy)
+        discovery_hook.sync_installed_hooks()
+    assert scripts[0].read_bytes() == old
+    assert list(scripts[0].parent.iterdir()) == [scripts[0]]
+    assert scripts[1].read_bytes().endswith(HOOK.read_bytes())
+    discovery_hook.sync_installed_hooks()
+    assert scripts[0].read_bytes() == scripts[1].read_bytes()
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink privileges vary on Windows")
+def test_sync_skips_user_symlinks(home):
+    outside = home / "external"
+    outside.mkdir()
+    script = outside / HOOK_NAME
+    old = discovery_hook._managed_copy(b"# previous release\n")
+    script.write_bytes(old)
+    root = home / ".jolink/hooks"
+    (root / "codex").mkdir(parents=True)
+    (root / "codex" / HOOK_NAME).symlink_to(script)
+    (root / "claude").symlink_to(outside, target_is_directory=True)
+    discovery_hook.sync_installed_hooks()
+    assert script.read_bytes() == old and (root / "codex" / HOOK_NAME).is_symlink()
+
+
 @pytest.mark.parametrize("client", ["codex", "claude", "cursor", "copilot", "kiro", "cline"])
 def test_reinstall_updates_only_our_old_python_path(home, client):
     if client == "cline" and os.name == "nt":
         pytest.skip("Cline file hooks are POSIX only")
     target = home / "custom location"
-    script = home / ".jolink/hooks" / client / HOOK.name
+    script = home / ".jolink/hooks" / client / HOOK_NAME
     old = (home / ".venv" / "bin" / "python3").as_posix()
     args = [old, "-I", "-S", script.as_posix(), "run", client]
     command = shlex.join(args)
@@ -244,7 +318,7 @@ def test_reinstall_updates_only_our_old_python_path(home, client):
     target.write_bytes(original.encode())
     install(client, "--config", str(target))
     updated = target.read_text(encoding="utf-8")
-    assert ".venv" not in updated and updated.count(HOOK.name) == 1
+    assert ".venv" not in updated and updated.count(HOOK_NAME) == 1
     install(client, "--config", str(target))
     assert target.read_text(encoding="utf-8") == updated
     backup, = home.glob("*.bak")
@@ -335,7 +409,7 @@ def test_hook_survives_removal_of_installing_virtualenv(home):
 def test_windows_invocation_with_quoted_paths(home, client):
     if client in ("codex", "cursor", "copilot", "gemini") and os.name != "nt" and not shutil.which("pwsh"):
         pytest.skip("requires PowerShell")
-    script = home / "folder & $test" / HOOK.name
+    script = home / "folder & $test" / HOOK_NAME
     script.parent.mkdir()
     shutil.copy2(HOOK, script)
     repo = home / "java"

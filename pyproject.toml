@@ -21,6 +21,7 @@ dependencies = [
 
 [project.scripts]
 jolink-runtime = "jolink_runtime.transport.stdio:main"
+jolink-discovery = "jolink_runtime.discovery_hook:main"
 
 [project.optional-dependencies]
 dev = [

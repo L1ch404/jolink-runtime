@@ -41,6 +41,7 @@ Leave connection and loading checks to a new chat.
 > On supported clients, this prompt registers a user-level command hook. It checks the local workspace
 > for Maven, Gradle or Java source directories and adds a short hint on the schedule above.
 > It does not store or send conversations or run tests.
+> On startup, joLink refreshes only installed, unmodified hook scripts from the package. It does not change client settings.
 
 3. Review the hook if prompted. Reconnect MCP or restart the client as needed, then open a new chat in a Java project:
 
@@ -54,7 +55,7 @@ Do not start applications or run tests.
 
 The guide covers Codex, Claude Code, Cursor, VS Code/Copilot, CodeBuddy, Gemini CLI, OpenCode, Cline, Roo Code, Windsurf and Kiro.
 MCP runs via `uvx jolink-runtime@latest`. The [English Skill](skills/jolink-java/SKILL.md) explains how to use it.
-The [discovery hook](hooks/jolink-discovery.py) offers reminders, not a connection check.
+The [discovery hook](src/jolink_runtime/discovery_hook.py) offers reminders, not a connection check.
 Clients without a suitable hook can still use MCP and the Skill. Existing global rules from older installs are left untouched.
 
 For Chinese instructions, use [the Chinese installation guide](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md).

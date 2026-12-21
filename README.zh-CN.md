@@ -35,6 +35,7 @@ https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md
 > [!NOTE]
 > 完整提示词会在支持的客户端注册用户级命令 Hook。它在消息提交或会话启动时检查本地项目目录，
 > 发现 Maven、Gradle 或 Java 源码目录时，按上述频率给模型一条简短提示。脚本不保存或上传对话，也不运行测试。
+> joLink 启动时只从包内更新已安装且未修改的 Hook 脚本，不改客户端配置。
 
 3. 如有提示，先审核 Hook，再按需重连 MCP 或重启客户端。在 Java 项目中新建对话后，可以发送：
 
@@ -47,7 +48,7 @@ https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md
 
 安装指南覆盖 Codex、Claude Code、Cursor、VS Code/Copilot、CodeBuddy、Gemini CLI、OpenCode、Cline、Roo Code、Windsurf 和 Kiro。
 MCP 通过 `uvx jolink-runtime@latest` 提供执行能力，[英文 Skill](skills/jolink-java/SKILL.md) 说明用法。
-[发现 Hook](hooks/jolink-discovery.py) 只做提醒，不能替代 MCP 或证明它已连接。
+[发现 Hook](src/jolink_runtime/discovery_hook.py) 只做提醒，不能替代 MCP 或证明它已连接。
 没有合适 Hook 的客户端仍可使用 MCP 和 Skill。旧版已安装的全局规则不会自动删除。
 
 ## 为什么需要 joLink
