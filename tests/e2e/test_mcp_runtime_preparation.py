@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -202,7 +202,8 @@ public static void main(String[] args) throws Exception {
 @pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize("action", ["test", "launch"])
 @pytest.mark.parametrize("private_runtime", [False, True])
-def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, private_runtime):
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, private_runtime, concurrent):
     require_real_mcp_java_e2e()
     candidate = JdtCandidate.load_product()
     archive = None
@@ -227,7 +228,7 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
         )
 
     blocked_index = len(candidate.lock["artifacts"]) if private_runtime else 0
-    with paused_mirror(candidate, blocked_index, archive, interrupt=True) as (
+    with paused_mirror(candidate, blocked_index, archive, interrupt=not concurrent) as (
         mirror,
         release,
         requests,
@@ -242,7 +243,8 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
             old.write_bytes(b"keep previous runtime")
 
         async def scenario():
-            async with mcp(tmp_path, env, "request") as session:
+            async with AsyncExitStack() as clients:
+                session = await clients.enter_async_context(mcp(tmp_path, env, "installer"))
                 observed = await wait_progress(session, names[blocked_index])
                 progress = observed["runtime_preparation"]
                 assert progress["state"] == "preparing"
@@ -251,6 +253,15 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                 )
                 assert progress["total_files"] == (1 if private_runtime else len(names))
                 assert progress["downloaded_bytes"] < progress["total_bytes"]
+                if concurrent:
+                    # Another real MCP, same empty cache. Hold the first transfer
+                    # until the new client has submitted work while waiting.
+                    session = await clients.enter_async_context(mcp(tmp_path, env, "request"))
+                    phase = "waiting_for_java_runtime" if private_runtime else "waiting_for_jdt"
+                    with anyio.fail_after(10):
+                        while (await status(session)).get("runtime_preparation", {}).get("phase") != phase:
+                            await anyio.sleep(0.05)
+                    assert requests[names[blocked_index]] == 1
                 with anyio.fail_after(8):
                     started = dict(
                         (
@@ -261,6 +272,8 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                         ).structuredContent
                     )
                 assert started["runtime_preparation"]["state"] == "preparing", started
+                if concurrent:
+                    assert started["runtime_preparation"]["phase"] == phase
                 assert started.get("test_run_id") or started.get("attempt_id")
                 release.set()
                 with anyio.fail_after(120):
@@ -306,8 +319,11 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                     assert restarted.get("applied") and http_value() == b"43", restarted
                     await session.call_tool("java_application", {"action": "stop"})
                 assert "runtime_preparation" not in final
-            assert requests["range:" + names[blocked_index]] == 1
-            assert all(requests[name] == 1 + (i == blocked_index) for i, name in enumerate(names))
+            if concurrent:
+                assert requests == Counter(names)
+            else:
+                assert requests["range:" + names[blocked_index]] == 1
+                assert all(requests[name] == 1 + (i == blocked_index) for i, name in enumerate(names))
             before = requests.copy()
             async with mcp(tmp_path, env, "cached") as session:
                 assert "runtime_preparation" not in await status(session)

@@ -9,8 +9,6 @@ import os
 import platform
 import shutil
 import tarfile
-import threading
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -19,11 +17,12 @@ from .runtime_install import (
     check_cancelled,
     create_directory,
     error_details,
+    install_lock,
+    install_staging,
     report_progress,
 )
 
 logger = logging.getLogger(__name__)
-_install_lock = threading.Lock()
 
 
 class WorkerRuntimeError(RuntimeError):
@@ -58,12 +57,10 @@ def managed_worker_java_home() -> Path:
     executable = Path("bin/java.exe" if system == "Windows" else "bin/java")
     if (home / executable).is_file():
         return home
-    with _install_lock:
+    with install_lock(root.parent / f".{key}.lock", waiting_phase="waiting_for_java_runtime"):
         if (home / executable).is_file():
             return home
-        create_directory(root.parent, parents=True, exist_ok=True)
-        staging = root.parent / (".install-" + uuid.uuid4().hex)
-        create_directory(staging)
+        staging = install_staging(root)
         try:
             check_cancelled()
             archive = staging / distribution["filename"]

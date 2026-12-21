@@ -97,6 +97,7 @@ def test_runtime_install_once_and_offline_reuse(
 
     monkeypatch.setattr(runtime_download.urllib.request, "urlopen", no_network)
     monkeypatch.setattr(runtime_download.hashlib, "sha256", no_network)
+    monkeypatch.setattr(worker_runtime, "install_lock", lambda *a, **kw: pytest.fail("warm cache took lock"))
     for source in ("official", "cn", "https://custom.invalid/mirror"):
         monkeypatch.setenv("JOLINK_DOWNLOAD_MIRROR", source)
         assert managed_worker_java_home() == home

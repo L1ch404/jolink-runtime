@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import contextvars
+import errno
 import os
 import re
+import shutil
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 progress_context = contextvars.ContextVar("runtime_install_progress", default=None)
@@ -34,6 +38,54 @@ def directory_mode() -> int:
 
 def create_directory(path: Path, *, parents=False, exist_ok=False) -> None:
     path.mkdir(parents=parents, exist_ok=exist_ok, mode=directory_mode())
+
+
+def _lock_nowait(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        # LK_LOCK gives up after ten retries, shorter than a normal download.
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@contextmanager
+def install_lock(path: Path, *, waiting_phase: str):
+    """Serialize cold installs. Closing the handle (including exit) releases the lock."""
+    create_directory(path.parent, parents=True, exist_ok=True)
+    # Never unlink the lock file: waiters may already have that same file open.
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        waiting = False
+        while True:
+            check_cancelled()
+            try:
+                _lock_nowait(handle.fileno())
+                break
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                if not waiting:
+                    report_progress(
+                        phase=waiting_phase, current_artifact=None, completed_files=None,
+                        total_files=None, downloaded_bytes=None, total_bytes=None,
+                        source=None, attempt=None, last_error=None,
+                    )
+                    waiting = True
+                time.sleep(0.2)
+        yield
+
+
+def install_staging(destination: Path) -> Path:
+    """Under the install lock, discard only this destination's interrupted attempt."""
+    staging = destination.with_name(f".install-{destination.name}")
+    if staging.exists():
+        shutil.rmtree(staging)
+    create_directory(staging)
+    return staging
 
 
 def error_details(error: BaseException) -> dict:

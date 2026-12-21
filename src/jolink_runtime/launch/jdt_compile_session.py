@@ -34,7 +34,15 @@ from .processor_file_inputs import ProcessorFileInputs
 from .process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from .product_assets import canonical_lf_bytes
 from .runtime_download import DownloadIntegrityError, download_file
-from .runtime_install import PreparationCancelled, check_cancelled, create_directory, error_details, report_progress
+from .runtime_install import (
+    PreparationCancelled,
+    check_cancelled,
+    create_directory,
+    error_details,
+    install_lock,
+    install_staging,
+    report_progress,
+)
 from .toolchain import JavaToolchainCandidate
 
 logger = logging.getLogger(__name__)
@@ -89,7 +97,6 @@ class JdtCandidate:
     lock: dict[str, Any]
     worker_java_minimum: int = 17
     worker_class_major: int = 61
-    _product_install_lock = threading.Lock()
 
     @classmethod
     def load_product(cls) -> "JdtCandidate":
@@ -125,7 +132,8 @@ class JdtCandidate:
             return cls._load_root(lock, product_root, verify=False)
         except JdtCompileError:
             pass
-        with cls._product_install_lock:
+        # Different Worker identities can share the same candidate's plugins/.
+        with install_lock(product_root.parent / ".install.lock", waiting_phase="waiting_for_jdt"):
             try:
                 return cls._load_root(lock, product_root, verify=False)
             except JdtCompileError:
@@ -271,9 +279,7 @@ class JdtCandidate:
         legacy_roots: Sequence[Path],
     ) -> None:
         create_directory(product_root.parent, parents=True, exist_ok=True)
-        temporary = product_root.parent / (
-            f".{product_root.name}.{uuid.uuid4().hex}.tmp"
-        )
+        temporary = install_staging(product_root)
         plugins = temporary / "plugins"
         configuration = temporary / "configuration"
         create_directory(plugins, parents=True)
@@ -318,12 +324,9 @@ class JdtCandidate:
                     )
                 cached = jar_cache / artifact_name
                 if source != cached:
-                    partial = jar_cache / f".{uuid.uuid4().hex}.{artifact_name}.part"
-                    try:
-                        shutil.copyfile(destination, partial)
-                        partial.replace(cached)
-                    finally:
-                        partial.unlink(missing_ok=True)
+                    partial = temporary / "cache.part"
+                    shutil.copyfile(destination, partial)
+                    partial.replace(cached)
                 report_progress(completed_files=index + 1)
 
             check_cancelled()

@@ -1,6 +1,9 @@
 import base64
+import errno
 import hashlib
 import io
+import multiprocessing
+import sys
 import threading
 import time
 from pathlib import Path
@@ -15,6 +18,72 @@ from jolink_runtime.launch.jdt_compile_session import JdtCandidate, JdtCompileEr
 from jolink_runtime.launch.runtime_install import PreparationCancelled, report_progress
 from jolink_runtime.launch.runtime_preparation import RuntimePreparation
 from jolink_runtime.server.mcp_server import RuntimeMCPBoundary
+
+
+def _hold_install(root, ready):
+    with runtime_install.install_lock(root / "install.lock", waiting_phase="waiting_for_jdt"):
+        staging = runtime_install.install_staging(root / "candidate")
+        (staging / "partial").write_bytes(b"unfinished")
+        ready.set()
+        threading.Event().wait(30)
+
+
+def test_install_wait_can_cancel_and_recover_after_process_exit(tmp_path, monkeypatch):
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    owner = ctx.Process(target=_hold_install, args=(tmp_path, ready))
+    owner.start()
+    lock = tmp_path / "install.lock"
+    preparation = RuntimePreparation()
+    token = runtime_install.progress_context.set(preparation)
+    try:
+        assert ready.wait(10)
+        # A cancelled waiter must not enter or delete another process's staging.
+        preparation.update(state="preparing", current_artifact="old.jar", downloaded_bytes=42)
+
+        def cancel_on_wait(_):
+            assert preparation.snapshot() == {"state": "preparing", "phase": "waiting_for_jdt"}
+            preparation.close()
+
+        monkeypatch.setattr(runtime_install, "time", SimpleNamespace(sleep=cancel_on_wait))
+        with pytest.raises(PreparationCancelled):
+            with runtime_install.install_lock(lock, waiting_phase="waiting_for_jdt"):
+                pytest.fail("entered an active install")
+        assert list(tmp_path.rglob("partial"))
+    finally:
+        runtime_install.progress_context.reset(token)
+        owner.kill()
+        owner.join(10)
+    assert owner.exitcode is not None
+    with runtime_install.install_lock(lock, waiting_phase="waiting_for_jdt"):
+        staging = runtime_install.install_staging(tmp_path / "candidate")
+        assert not list(staging.iterdir())
+        assert not list(tmp_path.rglob("partial"))
+
+
+def test_windows_install_wait_outlasts_crt_retry_limit(tmp_path, monkeypatch):
+    attempts = []
+
+    def locking(fd, mode, size):
+        attempts.append((mode, size))
+        if len(attempts) <= 12:
+            raise PermissionError(errno.EACCES, "locked")
+
+    monkeypatch.setattr(runtime_install, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(LK_NBLCK=2, locking=locking))
+    monkeypatch.setattr(runtime_install, "time", SimpleNamespace(sleep=lambda _: None))
+    with runtime_install.install_lock(tmp_path / "install.lock", waiting_phase="waiting_for_jdt"):
+        assert attempts == [(2, 1)] * 13
+
+
+def test_install_lock_does_not_retry_an_io_error(tmp_path, monkeypatch):
+    def fail(fd):
+        raise OSError(errno.EIO, "lock I/O failure")
+
+    monkeypatch.setattr(runtime_install, "_lock_nowait", fail)
+    with pytest.raises(OSError, match="lock I/O failure"):
+        with runtime_install.install_lock(tmp_path / "install.lock", waiting_phase="waiting_for_jdt"):
+            pytest.fail("entered without lock")
 
 
 def test_failed_batch_retains_verified_jars(tmp_path, monkeypatch):
