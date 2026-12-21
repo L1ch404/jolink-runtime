@@ -1,8 +1,128 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-20。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。旧文档包含多轮历史结论，这里只迁移仍存在的问题、已知限制和需要补证的场景。后续按根因更新，不按仓库重复开项。
+更新：2026-12-21。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。兼容性专项暂缓，恢复时从下面的清单开始。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
 
 长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
+## 12 月 21 日：暂停时的待办
+
+已在 `cbca1c0` 跑完发版回归集的 133 个可执行项目，新增一项退步（U28）。恢复时优先处理**测试结果误报和运行时缺产物**，再处理无法进入编译或测试的项目。每项保留原提交、同机制的独立变体和反例，按[通用性准则](java-build-compatibility-strategy.zh-CN.md#准则每解决一类兼容性问题都要证明有一定的通用性)用真实 MCP 交叉验证 Fast Test、启动和 restart。选测通过、实际运行正确、使用 JDT 和无改动复用分别记录。
+
+### U20 · JUnit Platform 双重节点重复计数（已定位，未修）
+
+[GraphQL Java be9c6b5a](https://github.com/graphql-java/graphql-java/blob/be9c6b5a1c77606fe2a753b7231e196c1813a246/src/test/groovy/graphql/GraphqlErrorBuilderTest.groovy#L156)，
+`GraphqlErrorBuilderTest`，JDK 25、Gradle 9.6.1、Spock 2.4-groovy-5.0、JUnit Platform 1.14.4。
+在 `0d0f0b7` 上同时记录 Spock 方法调用和 JUnit 事件。原生、MCP 冷跑、暖跑的事件文件逐字节一致：
+9 个普通测试和两组各 5 行，**方法体实际执行 19 次，没有重复运行**。
+
+Spock 把两组父节点标为 `CONTAINER_AND_TEST`。Gradle 按容器处理，XML 为 19/19；
+连原生进程里的 JUnit 汇总器也报 21/21。[Runner 的 runJUnit5](../java/test-runner/src/net/jolink/runtime/test/TestRunner.java)
+直接返回这份汇总。双重节点自身失败时，JUnit 的总失败数还会把它分别计入测试和容器；
+[Fast Test](../src/jolink_runtime/launch/fast_test.py) 再根据总失败数和明细长度推断截断，造成二次误报。
+
+| 独立对照 | 当前实际返回 | 修复后要验证 |
+|---|---|---|
+| 两行均通过；或一行失败 | 分别报 3 通过、2 通过 1 失败 | 只计两行；第二种仍须整体失败 |
+| 两行均抛 `TestAbortedException` | 1 通过、2 跳过，`passed=true`，只有父节点成功 | 0 通过、2 跳过；不能把无失败当作有测试验证通过 |
+| 数据源为空 | 1 个测试、2 个失败、仅 1 条异常，`failed_tests_truncated=true` | 父节点真实失败只报一次；没有丢明细就不报截断 |
+| 首行通过后第二列数据不足 | 1 通过、2 失败；原生任务失败但 XML 只写了通过的首行 | 保留首行通过及父节点的 1 个真实失败，不能只看 XML |
+| `@Rollup`、整组 `@Ignore`、Jupiter 两行参数化 | 分别为 1 通过、1 跳过、2 通过 | 保持不变；不能按方法调用次数或节点类型一刀切 |
+
+方向：在 Maven／Gradle 共用的 Runner 按节点 ID、父子关系和完成事件汇总，区分成功分组与真实失败。
+按实际明细裁剪情况报告截断。保留[回归脚本](../scripts/java_regression/report.py)的严格比较，不减固定数字、不按项目或展示名称去重。
+
+### U21–U26 · 构建和准备阶段
+
+| 编号与复现入口 | 已确认的现象 | 继续时先验证 |
+|---|---|---|
+| **U21 · Maven 同阶段后置产物**。[Joda-Time 21de5266](https://github.com/JodaOrg/joda-time/tree/21de5266d166b555a0cef56343c9c18cfa5c7a01)，JDK 8，`TestDateTimeZone` | 原生 54/54。joLink 用 Maven 编译显示成功，却漏了同一 `compile` 阶段、编译器之后的 `exec:java@compile-tzdb`。测试不识别 Europe/Paris，应用已就绪却无法读取 Asia/Shanghai。只补跑该目标，无需重编就能读到 `ZoneInfoMap`。 | 核对 [SourcePreparation](../java/maven-probe/src/main/java/io/jolink/maven/SourcePreparation.java) 和 [NativeCompilation](../java/maven-probe/src/main/java/io/jolink/maven/NativeCompilation.java) 的有序执行计划。验证主输出进入两个入口，时区输入变化或产物删除能恢复，无变化不重做。不同于已接入的测试描述符生成。 |
+| **U22 · Gradle 延迟输入**。[grpc-java v1.86.0](https://github.com/grpc/grpc-java/tree/fe53026753123bb8af455235bb5b2ad4d88611c4)，JDK 17，`examples / HelloWorldServerTest` | 原生 1/1，Fast Test 和启动在构图时读取尚未执行的 `:protobufDummy` 的 mapped Provider。新旧 Probe 都复现。Gradle Profiler `d831344d` 的启动在 `:perfetto-trace-proto:protobufDummy` 有同类异常，原生选测下载超时。 | 沿 [sourceProducers](../java/gradle-probe/src/main/java/io/jolink/gradle/JavaCompileActions.java) → `followProducers` → `taskInputs` 区分任务关系和可读取的输入值。延后采集时仍须追踪同任务的其他输入；回归 Mockito、Caffeine。不要和 gRPC 主分支缺快照混为一谈。 |
+| **U23 · Reactor 工具副本缺文件**。[JCTools 8b7fb37e](https://github.com/JCTools/JCTools/tree/8b7fb37eb41d36dcc2f66155a4344fe1c045fa40)，JDK 17，`jctools-core / RangeUtilTest` | 原生 15/15。两入口均报 `MAVEN_PLUGIN_BOOTSTRAP_FAILED`。私有副本安装 `jctools-build` 时触发 verify，Spotless 找不到根目录 `SpotlessStyle.xml`。只补该文件后安装通过，未证明后续全通。 | 核对 [ReactorPluginBootstrap](../java/maven-probe/src/main/java/io/jolink/maven/ReactorPluginBootstrap.java) 的最小执行范围、外部配置复制和缓存输入。验证配置改动、删除、恢复及消费方复用；另有 JDK 8 的 `MpscCompoundQueueTest` 同阶段阻塞。 |
+| **U24 · Maven 编译参数绑定**。[HikariCP a4d93f4f](https://github.com/brettwooldridge/HikariCP/tree/a4d93f4f85517f90e632b795486d7102e933d7ff)，JDK 17，`UtilityElfTest` | 原生 5/5，Fast Test 报 `FAST_TEST_COMPILER_CONFIGURATION_UNSUPPORTED: testCompile.compilerArgs`。POM 用纯文本 `<compilerArgs>-Xlint</compilerArgs>`。临时应用更新通过。 | 对照 Maven 实际绑定的文本、子元素、继承与 execution 覆盖，再进入共用参数分类。不是新增 Surefire 参数，也不能直接忽略未知编译参数。 |
+| **U25 · 准备步骤要求 fork 生命周期**。[MINA SSHD d705d674](https://github.com/apache/mina-sshd/tree/d705d67492b8ee3cdccdf0befc1871631e7a24a7)，`sshd-common / GenericUtilsTest` | Maven 运行在 JDK 17，测试 JDK 21，原生日志 11/11。Fast Test 报 `Source preparation requires a forked lifecycle: check`；临时应用更新通过。`process-test-classes` 绑定的 PMD check 声明了 fork，异常只给出了 goal。 | 先输出插件坐标、execution 和阶段，核准具体触发者。区分可跳过的质量检查与生成必要产物的 fork；不能按 `check` 名称跳过。原生报告漏计另见下文。 |
+| **U26 · Ant 内嵌编译检查**。[ClassGraph 3ab4a2c6](https://github.com/classgraph/classgraph/tree/3ab4a2c66373a93f8c52cda422dd9fe3518b4292)，JDK 25，`classgraph / ClassGraphTest` | JDK 21 不满足项目要求；换 25 后原生 31/31。Fast Test 准备时 Ant fork 的 ECJ 缺项目类型；启动另报 `MAVEN_MODULE_PROBE_FAILED`，未证实同因。 | 对照 `ecj-check-main/test` 执行顺序、主输出是否就绪、子进程 classpath 与 `-d none` 用途。区分只检查和实际生成文件的 Ant 任务。不能把外部 ECJ 错误归到 joLink JDT Worker。 |
+
+### 冷启动选测与诊断
+
+- **U27 · 文件名不等于测试类名。** U20 的独立 Gradle 工程把多个 Spock 类放在
+  `Boundaries.groovy` 中，原生能发现并执行；MCP 冷选 `verify.ExpandedSpec` 报
+  `GRADLE_TARGET_PROJECT_UNRESOLVED`，拆成同名文件后可执行。
+  [JavaSourceLookup](../java/maven-probe/src/main/java/io/jolink/compiler/JavaSourceLookup.java)
+  对 Groovy 等优先按路径匹配，回扫只找同名 Java 文件。与 Javalin 的 Kotlin 冷选测一起对照，
+  不预设根因完全相同。应保留普通路径快查和已有索引复用，补多顶层类及跨模块重名反例。
+- **Maven Wrapper 诊断**：OpenFeign `e8bfc7f3` 在 JDK 17 下连 `mvnw --version`
+  都因 `.mvn/jvm.config` 的 `--sun-misc-unsafe-memory-access=allow` 失败，joLink 曾报
+  `MAVEN_NOT_FOUND`。需区分文件不存在和已有 Wrapper 启动失败，保留原始 JVM 错误。
+- **回归工具单列**：[原生选测统计](../scripts/java_regression/measure.py)只查标准报告目录。
+  MINA SSHD 的 `target/surefire-reports-common` 漏计为 0，未继续原生编辑轮次。
+  后续按实际执行项定位本轮 XML，核对自定义目录、旧报告、跳过、重复报告和真实失败。
+  Spotless 外层限时结束后曾残留下载子进程，需检查测试脚本的清理范围；尚未定位到产品。
+  并行对照使用独立可写缓存，避免锁等待及 Gradle 自动清理共享 Wrapper 干扰结果。
+
+### U28 · Maven 多行用户属性阻塞 Test Runner 启动（已定位，待修）
+
+- **复现**：[jgitver f02ab85](https://github.com/jgitver/jgitver/tree/f02ab852cb8409fd01eb47e9cdd6b3655fde1fb7)，
+  JDK 8，`fr.brouillard.oss.jgitver.VersionTest`，已收录在 [blind-9](../tests/regression/java/blind-9.json)。
+  原生 Maven 18/18。独立工作区的真实 MCP 对照：`a55abd0` 为 18/18；自 `1a83d00` 引入
+  Surefire 属性透传起，`0d0f0b7`、`cbca1c0` 也均在 JDT 编译成功后、执行测试前报
+  `TEST_JVM_ARGUMENTS_INVALID`。该退步早于编译 JDK 与目标平台语义的改动。
+- **原因**：[Maven Probe](../java/maven-probe/src/main/java/io/jolink/maven/TestRuntimeConfiguration.java)
+  把插件写入 Maven 会话的属性导出到 `userPropertiesPrivate`；
+  [runtime_options](../src/jolink_runtime/launch/test_execution.py) 将其拼成 `-D` 参数。
+  本次 `default-test` 只有 `jgitver.session` 含换行，触发 [Runner 启动前检查](../src/jolink_runtime/launch/fast_test.py)。
+  仅在内存中移除该属性重建参数后，不再有违规项；这不是修复后跑通的证据。
+- **后续验收**：对照原生 Surefire / Failsafe，核实哪些属性应传入测试 JVM 及其实际值。
+  用不同属性名覆盖 LF、CRLF、普通属性、覆盖优先级和关闭属性透传的情况，不按 `jgitver` 特判或丢弃所有多行值。
+  原项目须恢复 18/18，验证暖跑、三轮编辑及重开；交叉检查启动和 restart 不引入测试专用属性。
+
+### 最近回归的对账结果
+
+[发版回归集](../tests/regression/java/README.md)登记 134 个仓库，133 项执行、1 项仅登记。
+`a55abd0` → `cbca1c0` 同一批选测及三轮编辑，补跑后两轮均为 113 项严格通过、117 项 MCP 通过。
+**Caffeine 恢复，jgitver 新增阻塞（U28）**，总数不变。MCP 通过中 JDT 从 101 增至 102 项；
+持续通过的项目中只有 Dilithium 切换后端（Maven → JDT）。这是 Fast Test 对照，不代表 133 个项目均验证过启动。
+
+以下保留 `a55abd0` 当时 20 项未严格通过的分组，便于追溯。
+
+- **仅原生通过（4）**：Caffeine 已定向修复。剩余为 [P2-1、P2-2](#jolink-待修与性能优化)
+  和 U8：Keyist-Ecommerce `f917539a` 原生 `ProductControllerTest` 12/12，joLink 拒绝旧
+  Lombok 1.18.12。保留实际版本和错误，暂不替换项目依赖。
+- **仅 MCP 通过（4）**：java8-utils 旧 JaCoCo 插桩失败；pg-index-health 选测本身通过但
+  覆盖率或格式检查失败；highdsa 原生跳过测试；Cactoos 缺 phino / Docker。正式检查未过或未执行不能算双侧通过。
+
+- **两侧均未过（12）**：原有 ANTLR、PiggyMetrics、Mybatis-Spring、springboot-security-open-template、
+  Eventuate、BlindWatermark、lion、scan-gradle-plugin、OpenRewrite 的条件见下文。
+  另有 XXL-JOB `693d2764` 的 JUnit Jupiter Engine 6.1.3 / Platform 6.0.3 不一致；
+  uReplicator 被 Maven HTTP blocker 拦在 Restlet 2.4.0，lin-cms-spring-boot 缺
+  `com.amdelamar:jhash:2.1.2`。先建立同提交、同 JDK 的原生基线，不以共同失败推定同因。
+
+**独立盲测的环境项**：gRPC 主分支 `0eb540be` 缺本地 `1.87.0-SNAPSHOT`，与 U22 发布标签分开；
+gradle-git-version `fa79b995` 的自定义 Wrapper 安装多套 JDK 时超时；Gradle Profiler 仍需补原生对照。
+Mapbox 私服 401 见下文。超时或没有凭据都不计为验证通过。
+
+**12 月 17 日两组 Linux 抽测待补证**（`eedaf9d`，原生只验证主编译，未验启动）。除 U23 和 RefactorFirst 外：
+
+- inject-resources `97917bae` 缺 apiguardian-api 1.1.0；commons-dbcp `1c62f76a` 在
+  Worker 启动后触及 150 秒外层时限；log-captor `f3a77fd8` 的 `ConsoleOutputShould`
+  报 157 条编译诊断。补同选测的原生测试编译及当前后端记录，不按诊断条数统计根因。
+- jpacman-framework `6f703ade` 的 `StartupSystemTest`、junit-extensions `5c498fd7` 的
+  `TemporaryFolderTest` 曾报 `TEST_EXECUTION_CONFIGURATION_UNSUPPORTED`。用新版 Runner
+  核实拒绝的实际选项，不能从参数归类已完成推导这两项通过。
+- HiveRunner `0be34c87`、eazybytes/spring `a136b2af`、express-ssm `b47abd32` 编译和增量通过，
+  选测前后均 0/1，需原生同测和异常。Hollow、scott、GCViewer、kafka-junit 已由原生编译跑通选测，
+  仅为 JDT 提速候选，不列为功能阻塞。
+
+### 已修与待复验的分界
+
+- `0d0f0b7`：[Gradle 编译输入及输出归属](../tests/e2e/test_gradle_compiler_inputs.py)。
+  Caffeine `9b5cd24e` 的 `CaffeineSpecTest` 原生和 MCP 均 3,092/3,092；JDT 冷跑、暖跑、编辑、重开
+  分别编 773、0、4、0。JBang `a0fe20ee` 的 `TestCompilerJavaVersion` 20/20，暖跑不再误触发 Probe；
+  GraphQL Java 普通 Java 编辑不再重复 Probe，但混编仍需原生编译，U20 仍在。三者用隔离临时入口
+  验过 HTTP、HotSwap、换 PID 重启和重开。依赖缓存已准备好，不代表空缓存下载验证。
+- `1a83d00`：[Surefire / Failsafe 参数归类](../tests/unit/test_maven_test_parameter_coverage.py)。
+  OpenFeign `RequestTest` 5/5、HubSpot `9429fce6` 的 `ServiceLoaderTest` 1/1，
+  均已验证 JDT 冷暖、编辑和临时应用更新。原 `jdkToolchain`、`useManifestOnlyJar` 阻塞已解除；
+  94 个参数名有行为分类，不表示已实现完整 CI 调度。
 
 ## 12 月 20 日：冷编译选择、上游制品与 javac 参数
 
@@ -65,7 +185,7 @@
 - [RefactorFirst 44aa0778](https://github.com/refactorfirst/RefactorFirst/tree/44aa0778ce53eebc27a75eb8e7d98c0dd6404523)，
   joLink `0.1.0a12`、macOS ARM64、JDK 17、Maven 3.9.11。父 POM 保留
   `-XDcompilePolicy=simple`，但已注释 `-Xplugin:ErrorProne`。
-  [参数分类器](../src/jolink_runtime/launch/compiler_profile.py)只在跳过已识别的 Error Prone
+  当时的[参数分类器](../src/jolink_runtime/launch/compiler_profile.py)只在跳过已识别的 Error Prone
   检查时一并处理该参数。这里在编译前触发 `UNMAPPED_COMPILER_ARGUMENT`，不是 ECJ 编译失败。
 - 真实 MCP 冷启动对照：两个独立副本分别跑 `report` 的 InteractiveTemplateTest、
   ReportGuideTest、SimpleHtmlReportTemplateTest、ViewModelFactoryTest。原样用
@@ -75,7 +195,8 @@
   非符号链接且不在 Git 工作树中的路径。6 项均为 ReportWriterTest，原生 Maven 同名失败。
   CLI 未列入默认 reactor，先在隔离仓库安装上游快照后，joLink 启动原入口生成了 HTML，
   退出码 0。撤参对照只覆盖上述选测，未验收 JDT 启动、编辑与 restart。
-  本条独立保留发布版观察，不据后续通用参数分类的改动推断该项目已通过新版本回归。
+  后续已[单独识别编译调度参数](../tests/unit/test_compiler_profile.py)，原 POM 在新版的
+  JDT 选路、编辑和启动／restart 待复验；不能把撤参结果当作新版验收。
 
 ## 12 月 16 日：APT 读取 CLASS_OUTPUT 资源
 
@@ -107,7 +228,7 @@
 | 问题 | 实测与归因 | 通用方向 |
 |---|---|---|
 | 已修：Gradle 内部 API 版本差异 · c011 Brigadier | 4.10.2 + JDK 8 在 settings 阶段缺少任务事件类型。修复后原生与真实 MCP 均通过 `StringReaderTest` 65/65，无改动编 0，改动后增量编 1 个文件；隔离副本加 HTTP 入口验证启动和 restart。 | [通用性验证](java-build-compatibility-strategy.zh-CN.md#gradle-内部-api-首轮收敛2026-12-16)：普通子模块、复合构建、buildSrc、文件树与 ZIP 输入，未覆盖所有插件。 |
-| Java 编译平台语义 · c014 Dilithium | JDK 17 的原生 `PerfTest` 1/1。POM 只设 source/target 8，未设 release；[平台选择](../src/jolink_runtime/launch/maven_module_world.py) 实测给 JDT 选了 JDK 8，缺少 `Provider(String,String,String)`。最小例 javac 17 的 source/target 8 能编，release 8 不能编；前者用 Java 8 运行抛 `NoSuchMethodError`。 | 区分字节码级别和可见 API，保留显式 release、平台类库和编译工具链约束。用 17→8 两种配置及 8/17 真实运行验证，不能一律放开高版本 API。 |
+| 原选测已复验：编译平台语义 · c014 Dilithium `d671f12f` | JDK 17、source/target 8、未设 release。此前 JDT 用 JDK 8 平台，缺 `Provider(String,String,String)`；`a55abd0` 回退 Maven 后 `PerfTest` 1/1。 | `cbca1c0` 已区分 source/target 与 release，原项目直接走 JDT，`PerfTest` 各轮 1/1，冷编、暖跑及三轮编辑分别编 23、0、1、1、1 个源文件。[Maven / Gradle 对照](../tests/e2e/test_compile_platform_semantics.py)验证了能生成 Java 8 字节码不保证能在 Java 8 调用新 API。 |
 | 已修：先编译再生成 · c035 Spring AI | `42bdf6dd` 原来的 `UNMAPPED_SOURCE_PRODUCER` 已消除：JDT 编译上游，Gradle 生成，再由 JDT 编译下游。测试和应用分别持久化。 | [实测与独立样本](java-build-compatibility-strategy.zh-CN.md#gradle-读编译产物的生成器2026-12-17)。禁用 Ollama 开发服务和自动拉取，未验证 Docker。 |
 | 已修：原生构建清除测试 JVM 的临时依赖 | [realworld-spring-boot-native](https://github.com/softwaremill/realworld-spring-boot-native/tree/bf9a2d961abde66f24602926ec90f98ea10b754b) 的 `clean` 清除了解出的测试 agent。保留构建目录内 JVM 参数引用的文件后，原生和 MCP 的 `TagTest` 均为 3/3；应用重启后 HTTP 更新，重复测试和无改动重启均编 0。 | 保留原生编译动作及 Hibernate 增强，不把它计作 JDT 命中。 |
 | 部分：JSqlParser 的生成源码与泛型诊断 | [bfcfd546](https://github.com/JSQLParser/JSqlParser/tree/bfcfd5469942f43d7488af50eb5e5ec9d0a02f52) 的 JavaCompile 主、测任务共享 16 个生成 Java 文件和一个中间文件。修复后应用使用 JDT，改 .jjt 后实际增量编译 1 个文件，HTTP 读到新生成值。 | 测试工程中 `MySqlAlterAddGroupAstTest.java:88` 的 AssertJ 泛型调用报 JDT 诊断。Fast Test 回退 Gradle，`CCJSqlParserUtilTest` 53 通过，2 跳过，与原生一致。 |
@@ -145,8 +266,8 @@
 |---|---|---|
 | 待修：Maven 同路径资源覆盖 | [ordered-overwrite](../tests/e2e/test_maven_resource_reuse.py) 仍为 XFAIL。多个 goal 先写 A 再覆盖为 B；另一入口从头准备时，最终字节仍为 B，但文件时间戳改变，可能触发额外准备。尚未发现最终内容错误。 | 记录每个 goal 的写入和下游读取顺序，保留中间消费者对 A 的可见性。分别从 Fast Test 和启动进入，确认最终字节不变时不会使另一入口的缓存失效；真正改成 C 时两边都要更新。 |
 | 待优化：Google Truth `d14afb50` | `core/PathSubjectTest` 通过。无改动约 0.59 秒；两次修改 `Fact.java` 后总耗时 3.55–3.75 秒，其中 Maven 准备 2.76–2.84 秒。JDT 复用同一个 Worker，实际为增量，各编译 51 个文件。 | AntRun 的 `copy-gwt-files` 确实读取并转换了改动的 Java 源码，不能直接跳过。先分开测 Maven 启动、复制和转换成本，再评估按受影响输出更新；校验 GWT 副本、删除和重开。 |
-| P2-1 暂缓：Javalin `87182751` | 原选测 `io.javalin.TestRequest_Java` 在 JDT 编译时无法解析 Kotlin 提供的类型，如 `JavalinConfig`。 | 核对 Maven 混编任务顺序、Kotlin 输出和 JDT 实际 classpath。先验证 Java 单独编辑、Kotlin API 变化及无改动复用，不预判是 ECJ 语法问题。 |
-| P2-2 暂缓：Checkstyle `2e146b00` | 原选测 `ApiUtilTest` 遇到 `MAVEN_COMPILER_EXECUTION_AMBIGUOUS`；单独启动 CLI 时 `org.apache.commons.beanutils` 模块无法解析。与下文 U5 的注解位置差异是不同问题。 | 分别核对多次 `testCompile` 的输入、输出与执行顺序，以及 CLI 的模块路径。修复后分开验证选测和启动／restart。 |
+| P2-1 暂缓：Javalin `87182751` | 发版清单的 Kotlin 类 `io.javalin.http.HttpStatusCodeTest` 原生 8/8，MCP 冷选测报 `FAST_TEST_MODULE_AMBIGUOUS`。另一选测 `io.javalin.TestRequest_Java` 已进入 JDT，但无法解析 Kotlin 提供的 `JavalinConfig`。 | 分开核对模块归属和 Maven 混编任务顺序、Kotlin 输出及 JDT classpath。验证 Java 单独编辑、Kotlin API 变化及无改动复用。 |
+| P2-2 暂缓：Checkstyle `2e146b00` | `ApiUtilTest` 和发版清单的 `TokenUtilTest`（原生 22/22）均遇到 `MAVEN_COMPILER_EXECUTION_AMBIGUOUS`；单独启动 CLI 时 `org.apache.commons.beanutils` 模块无法解析。与下文 U5 的注解位置差异是不同问题。 | 分别核对多次 `testCompile` 的输入、输出与执行顺序，以及 CLI 的模块路径。修复后分开验证选测和启动／restart。 |
 
 ### P2-3：原生也失败，需进一步取证
 
@@ -302,7 +423,9 @@
   `process-sources`。真实 MCP 选测列出全部 44 个跳过项，启动和 restart 后 HTTP
   均符合预期。覆盖的是本次选择的插件版本及目标，并非 21 个独立项目。
 
-## 下一批建议
+## 既有性能与覆盖待办
+
+专项恢复顺序以[暂停时的待办](#12-月-21-日暂停时的待办)为准。以下优化和已暂缓的编译器差异继续保留。
 
 1. **继续查 Maven 重复准备。** Maven 同路径资源覆盖仍待排查。记录二次实际执行的任务、耗时、JDT Worker 是否重建，区分“准备慢”和“重新编译”。验证真改输入仍会更新。
 2. **扩大抽样前补失效用例。** 本地脚本条件文件、生成器输入、可变的上游制品和多窗口同目录；对照无变更、只改辅助文件、删除、错误恢复、重开。不要为每个仓库增加专用开关。
