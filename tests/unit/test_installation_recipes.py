@@ -19,7 +19,8 @@ from test_distribution_docs import (
     HOOK_NAME,
     INSTALL,
     ROOT,
-    SKILL,
+    client_guide,
+    client_pages,
     blocks,
     expected_environment,
     snippet,
@@ -29,14 +30,14 @@ from test_distribution_docs import (
 @pytest.mark.skipif(
     os.name == "nt", reason="POSIX shell recipe; PowerShell is listed separately"
 )
-@pytest.mark.parametrize("asset,fail", [(SKILL, False), (SKILL, True), (HOOK, False), (HOOK, True)])
+@pytest.mark.parametrize("fail", [False, True])
 @pytest.mark.parametrize("origin", ["raw", "api"])
 def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
-    tmp_path, asset, fail, origin
+    tmp_path, fail, origin
 ):
     if not shutil.which("curl"):
         pytest.skip("curl required for the documented shell recipe")
-    expected = "/main/" + asset.relative_to(ROOT).as_posix()
+    expected = "/main/" + HOOK.relative_to(ROOT).as_posix()
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -57,7 +58,7 @@ def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
                 self.send_error(404)
                 return
             assert path == expected
-            data = asset.read_bytes()
+            data = HOOK.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -69,15 +70,7 @@ def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
 
     home = tmp_path / "isolated home 中文"
     home.mkdir()
-    recipe = next(
-        code
-        for code in blocks(INSTALL[0], "sh")
-        if code.startswith("jolink_ref=")
-        and ("jolink_api=" in code) == (origin == "api")
-    )
-    if asset == HOOK:
-        download = next(code for code in blocks(INSTALL[0], "sh") if code.startswith("jolink_hook="))
-        recipe = "jolink_ref=main\njolink_stage=" + shlex.quote(str(home)) + "\n" + download
+    recipe = next(code for code in blocks(INSTALL[0], "sh") if code.startswith("jolink_ref="))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -101,7 +94,7 @@ def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
         server.server_close()
         thread.join(2)
     api = origin == "api"
-    sequence = [False, True] if asset == HOOK and (fail or api) else [api]
+    sequence = [False, True] if fail or api else [api]
     assert requests == [(expected, via_api) for via_api in sequence]
     if fail:
         assert result.returncode != 0
@@ -111,12 +104,7 @@ def test_staging_recipe_downloads_utf8_and_stops_on_http_errors(
         assert "404" in result.stderr
     else:
         assert result.returncode == 0, result.stderr
-        stage = home.resolve() if asset == HOOK else Path(result.stdout.strip()).resolve()
-        assert stage.is_relative_to(home.resolve())
-        filename = HOOK_NAME if asset == HOOK else asset.name
-        assert (stage / filename).read_bytes() == asset.read_bytes()
-        if asset == SKILL:
-            assert not (stage / HOOK_NAME).exists()
+        assert (home / HOOK_NAME).read_bytes() == HOOK.read_bytes()
     assert not (home / ".codex").exists()
     assert not (home / ".agents").exists()
 
@@ -134,7 +122,7 @@ def test_codex_registration_recipe_preserves_unrelated_config(tmp_path, guide):
     config.write_text(original, encoding="utf-8")
     command = next(
         line
-        for block in blocks(guide, "console")
+        for block in blocks(client_guide(guide, "codex"), "console")
         for line in block.splitlines()
         if line.startswith("codex mcp add ")
     )
@@ -171,46 +159,22 @@ def test_codex_registration_recipe_preserves_unrelated_config(tmp_path, guide):
 
 @pytest.mark.parametrize("guide", INSTALL, ids=lambda path: path.name)
 def test_every_listed_client_has_an_executable_format(guide):
-    text = guide.read_text(encoding="utf-8")
-    table = text.split("## 1.", 1)[1].split("## 2.", 1)[0]
-    rows = [
-        line.split("|")
-        for line in table.splitlines()
-        if line.startswith("| ") and "https://" in line
-    ]
-    assert rows
-    for row in rows:
-        assert set(re.findall(r"`(\w+)`", row[3])) & {
-            "codex",
-            "basic",
-            "gemini",
-            "stdio",
-            "vscode",
-            "copilot",
-            "opencode",
-        }, row
-    assert "Command Palette" not in table and "Add MCP**" not in table
+    for file in client_pages(guide):
+        commands = [code.strip() for code in blocks(file, "console")]
+        assert any(" mcp add " in cmd or "merge_mcp.py " in cmd or "merge_codex.py " in cmd
+                   for cmd in commands), file
+        for command in commands:
+            if "merge_mcp.py " in command:
+                args = shlex.split(command)
+                assert args[-1] == expected_environment(guide)["JOLINK_DOWNLOAD_MIRROR"]
+                assert args[-2] in {"basic", "stdio", "gemini", "vscode", "copilot", "copilot_stdio", "opencode"}
 
 
-@pytest.mark.parametrize("origin", ["raw", "api"])
-def test_powershell_download_recipe_is_not_a_different_payload(origin):
-    shell = next(
-        code
-        for code in blocks(INSTALL[0], "sh")
-        if code.startswith("jolink_ref=")
-        and ("jolink_api=" in code) == (origin == "api")
-    )
-    powershell = next(
-        code
-        for code in blocks(INSTALL[0], "powershell")
-        if "$JolinkStage" in code and ("$JolinkApi" in code) == (origin == "api")
-    )
-    relative = SKILL.relative_to(ROOT).as_posix()
-    assert relative in shell and relative in powershell
-    assert HOOK_NAME not in shell + powershell
-    assert '$ErrorActionPreference = "Stop"' in powershell
-    assert "-OutFile" in powershell and "Out-File" not in powershell
-    assert "Write-Output $JolinkStage" in powershell
+def test_powershell_hook_download_has_the_same_fallback():
+    for language in ("sh", "powershell"):
+        code = next(b for b in blocks(INSTALL[0], language) if "raw.githubusercontent.com" in b)
+        assert code.count(HOOK.relative_to(ROOT).as_posix()) == 2
+        assert "api.github.com" in code and HOOK_NAME in code
 
 
 def execute_recipe(tmp_path, marker, *args, env=None):
@@ -234,7 +198,7 @@ def execute_recipe(tmp_path, marker, *args, env=None):
         ("basic", "mcpServers"),
         ("gemini", "mcpServers"),
         ("stdio", "mcpServers"),
-        ("copilot", "mcpServers"),
+        ("copilot", "mcpServers"), ("copilot_stdio", "mcpServers"),
         ("vscode", "servers"),
         ("opencode", "mcp"),
     ],
@@ -333,28 +297,6 @@ def test_jsonc_is_not_destroyed_by_strict_json_command(tmp_path):
     assert target.read_bytes() == original and not list(tmp_path.glob("*.bak"))
 
 
-def test_skill_copy_is_byte_exact_and_repeat_does_not_add_backup(tmp_path):
-    target = tmp_path / "user 中文" / "skills/jolink-java/SKILL.md"
-    assert (
-        execute_recipe(tmp_path, "install-text", SKILL, target).returncode == 0
-    )
-    assert target.read_bytes() == SKILL.read_bytes()
-    assert (
-        execute_recipe(tmp_path, "install-text", SKILL, target).returncode == 0
-    )
-    assert not list(target.parent.glob("*.bak"))
-
-
-def test_error_page_does_not_replace_installed_skill(tmp_path):
-    target = tmp_path / "SKILL.md"
-    target.write_bytes(SKILL.read_bytes())
-    source = tmp_path / "error.html"
-    source.write_bytes(b"<html>proxy</html>")
-    result = execute_recipe(tmp_path, "install-text", source, target)
-    assert result.returncode != 0
-    assert target.read_bytes() == SKILL.read_bytes() and not list(tmp_path.glob("*.bak"))
-
-
 def test_editor_config_discovery_only_lists_current_host_candidates(tmp_path):
     home = tmp_path / "home"
     base = (
@@ -399,7 +341,7 @@ def test_editor_discovery_accepts_custom_user_data_path_without_reading_files(tm
 
 def test_vscode_native_command_passes_one_json_argument_with_matching_environment():
     for guide in INSTALL:
-        command = next(code for code in blocks(guide, "sh")
+        command = next(code for code in blocks(client_guide(guide, "vscode"), "sh")
                        if code.startswith("code --add-mcp "))
         args = shlex.split(command)
         assert args[:2] == ["code", "--add-mcp"] and len(args) == 3
@@ -410,7 +352,7 @@ def test_vscode_native_command_passes_one_json_argument_with_matching_environmen
         assert entry["env"] == expected_environment(guide)
 
 
-@pytest.mark.parametrize("marker", ["find-config", "merge-mcp", "merge-codex", "install-text"])
+@pytest.mark.parametrize("marker", ["find-config", "merge-mcp", "merge-codex"])
 def test_recipes_print_unicode_paths_in_non_utf8_terminal(tmp_path, marker):
     if marker == "merge-codex":
         pytest.importorskip("tomlkit")
@@ -419,7 +361,6 @@ def test_recipes_print_unicode_paths_in_non_utf8_terminal(tmp_path, marker):
         "find-config": (target.parent,),
         "merge-mcp": (target, "basic", "cn"),
         "merge-codex": (target.with_suffix(".toml"), "cn"),
-        "install-text": (SKILL, target.with_suffix(".md")),
     }[marker]
     result = execute_recipe(
         tmp_path, marker, *arguments,
@@ -449,86 +390,71 @@ def test_toml_fallback_preserves_comments_and_repeat(tmp_path):
     assert target.read_text() == text and len(list(tmp_path.glob("*.bak"))) == 1
 
 
+@pytest.mark.parametrize(
+    "guide,client", [(guide, file) for guide in INSTALL for file in client_pages(guide)
+                    if file != client_guide(guide, "codex")], ids=lambda p: p.name
+)
+def test_common_json_recipe_with_each_client_guide(tmp_path, guide, client):
+    home = tmp_path / "isolated home 中文"
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    commands = [shlex.split(block) for block in blocks(client, "console") if "merge_mcp.py " in block]
+    assert commands
+    for command in commands:
+        path, kind, mirror = command[-3:]
+        if path.startswith("~/"):
+            target = home / path[2:]
+        else:
+            assert path in {"PROFILE_FILE", "EXTENSION_FILE", "ROO_FILE"}
+            path = str(home / path / "settings.json")
+            target = Path(path)
+        assert command[:-3] == ["uv", "run", "--no-project", "--python", "3.11", "python", "merge_mcp.py"]
+        (tmp_path / "merge_mcp.py").write_text(snippet(guide, "merge-mcp"), encoding="utf-8")
+        for _ in range(2):
+            subprocess.run(
+                [sys.executable, "merge_mcp.py", path, kind, mirror], cwd=tmp_path,
+                env=env, capture_output=True, timeout=10, check=True,
+            )
+        config = json.loads(target.read_bytes())
+        key = {"vscode": "servers", "opencode": "mcp"}.get(kind, "mcpServers")
+        entry = config[key]["jolink-runtime"]
+        assert entry.get("environment", entry.get("env")) == expected_environment(guide)
+        assert entry["command"] == (["uvx", "jolink-runtime@latest"] if kind == "opencode" else "uvx")
+        assert not list(home.rglob("*.bak"))
+
+
 @pytest.mark.skipif(
     os.name == "nt" or sys.version_info[:2] != (3, 11),
     reason="execute documented POSIX + Python 3.11 commands",
 )
 @pytest.mark.parametrize("guide", INSTALL, ids=lambda path: path.name)
-def test_command_walkthrough_installs_cursor_then_codex_override_without_gui(
-    tmp_path, guide
-):
+def test_codex_guide_and_common_hook_fallback_preserve_instructions(tmp_path, guide):
     if not shutil.which("uv") or not shutil.which("codex"):
         pytest.skip("uv and Codex required for command walkthrough")
     home = tmp_path / "用户 home"
-    stage = tmp_path / "stage files"
-    home.mkdir()
-    stage.mkdir()
-    shutil.copy2(SKILL, stage / "SKILL.md")
-    shutil.copy2(HOOK, stage / HOOK_NAME)
-    for marker, filename in (
-        ("merge-mcp", "merge_mcp.py"),
-        ("install-text", "install_text.py"),
-    ):
-        (stage / filename).write_text(snippet(guide, marker), encoding="utf-8")
+    codex_home = home / "codex config"
+    codex_home.mkdir(parents=True)
+    shutil.copy2(HOOK, tmp_path / HOOK_NAME)
     env = {
         **os.environ,
         "HOME": str(home),
         "USERPROFILE": str(home),
-        "CODEX_HOME": str(home / "codex config"),
+        "CODEX_HOME": str(codex_home),
         "UV_CACHE_DIR": str(tmp_path / "uv cache"),
         "UV_PYTHON_DOWNLOADS": "never",
         "UV_OFFLINE": "true",
-        "PATH": str(Path(sys.executable).resolve().parent)
-        + os.pathsep
-        + os.environ["PATH"],
+        "PATH": str(Path(sys.executable).resolve().parent) + os.pathsep + os.environ["PATH"],
     }
-    shell = blocks(guide, "sh")
-    merge = next(code for code in shell if '/merge_mcp.py" "$HOME/.cursor' in code)
-    skill = next(
-        code for code in shell if '/install_text.py" "$jolink_stage/SKILL.md"' in code
-    )
-    prefix = "jolink_stage=" + shlex.quote(str(stage)) + "\n"
-    for _ in range(2):
-        result = subprocess.run(
-            ["sh", "-c", prefix + merge + "\n" + skill],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-    config = json.loads((home / ".cursor/mcp.json").read_text())
-    assert config["mcpServers"]["jolink-runtime"]["env"] == expected_environment(guide)
-    assert (
-        home / ".cursor/skills/jolink-java/SKILL.md"
-    ).read_bytes() == SKILL.read_bytes()
-    assert not list(home.rglob("*.bak"))
-
-    codex_home = Path(env["CODEX_HOME"])
-    codex_home.mkdir()
     base = codex_home / "AGENTS.md"
     base.write_text("do not shadow or replace this base")
     override = codex_home / "AGENTS.override.md"
     override.write_text("keep the active override\n")
-    register = next(
-        line
-        for block in blocks(guide, "console")
-        for line in block.splitlines()
-        if line.startswith("codex mcp add ")
-    )
-    hook = next(code for code in shell if 'jolink-discovery.py" install codex' in code)
-    result = subprocess.run(
-        ["sh", "-c", prefix + register + "\n" + hook],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
+    commands = blocks(client_guide(guide, "codex"), "console")
+    register = next(c for c in commands if c.startswith("codex mcp add "))
+    hook_client = next(c.split()[-1] for c in commands if c.startswith("uvx --from "))
+    fallback = next(c for c in blocks(guide, "console") if "install CLIENT" in c)
+    for cmd in (register, fallback.replace("CLIENT", hook_client)):
+        subprocess.run(shlex.split(cmd), cwd=tmp_path, env=env, capture_output=True, check=True, timeout=30)
     assert base.read_text() == "do not shadow or replace this base"
     assert override.read_text() == "keep the active override\n"
     groups = json.loads((codex_home / "hooks.json").read_text())["hooks"]["UserPromptSubmit"]

@@ -15,7 +15,7 @@ joLink 不提供编辑器界面，而是通过 MCP，将增量编译、测试、
 当测试、日志和接口响应不足以解释问题时，还可以使用断点、异常事件、调用栈和变量。
 
 免费、本地运行。不需要 joLink 账号、额外模型 API Key 或另外启动一个编程 Agent。
-使用你现有的 Agent，通过 MCP 接入；英文 Skill 帮助它发现和使用这些能力。
+使用你现有的 Agent，通过 MCP 接入。
 
 ## 安装
 
@@ -25,10 +25,10 @@ joLink 不提供编辑器界面，而是通过 MCP，将增量编译、测试、
 ```text
 按照这份文档：
 https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md
-为我当前使用的 Agent 安装 joLink MCP 和英文 Skill。
+只读公共流程和当前客户端对应的那一份分册，为我安装 joLink MCP。
 为该 Agent 启用可选的本地 Java 项目发现 Hook：优先在第 1、6、11… 轮提醒，不支持时仅在会话启动时提醒。
 默认用户级安装，只安装当前客户端支持的组件，不写全局规则，保留已有配置。
-检查已保存的配置、Skill 和已选组件。如需我审核或重新加载，请停止并告诉我怎么做，
+检查已保存的配置和已选组件。如需我审核或重新加载，请停止并告诉我怎么做，
 把连接和加载验证留到新会话。
 ```
 
@@ -40,16 +40,16 @@ https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md
 3. 如有提示，先审核 Hook，再按需重连 MCP 或重启客户端。在 Java 项目中新建对话后，可以发送：
 
 ```text
-验证当前客户端已经配置的 joLink MCP 和 jolink-java Skill，不要重新安装。
-调用当前客户端暴露的 joLink 状态查询工具一次，并通过客户端的技能列表或加载入口确认 Skill。
+验证当前客户端已经配置的 joLink MCP，不要重新安装。
+调用当前客户端暴露的 joLink 状态查询工具一次。
 如果安装了发现 Hook，通过客户端的 Hook 列表或日志检查审核和触发状态。
 无法确认加载的部分请说明后停止，不要另写验证脚本。不启动应用、不运行测试。
 ```
 
 安装指南覆盖 Codex、Claude Code、Cursor、VS Code/Copilot、CodeBuddy、Gemini CLI、OpenCode、Cline、Roo Code、Windsurf 和 Kiro。
-MCP 通过 `uvx jolink-runtime@latest` 提供执行能力，[英文 Skill](skills/jolink-java/SKILL.md) 说明用法。
+MCP 通过 `uvx jolink-runtime@latest` 提供执行能力。
 [发现 Hook](src/jolink_runtime/discovery_hook.py) 只做提醒，不能替代 MCP 或证明它已连接。
-没有合适 Hook 的客户端仍可使用 MCP 和 Skill。旧版已安装的全局规则不会自动删除。
+没有合适 Hook 的客户端仍可使用 MCP。旧版已安装的全局规则不会自动删除。
 
 ## 为什么需要 joLink
 
@@ -230,7 +230,7 @@ Agent 使用 `java_debugger` 在“中风险”分支设置断点，再次触发
 首次缺少 Worker JRE 或 Eclipse 依赖时才下载，后续复用。默认使用官方源。
 设置 `JOLINK_DOWNLOAD_MIRROR=cn` 后，JRE 优先走 joLink 自建镜像，Eclipse 优先走清华；
 失败后尝试另一镜像，最后回到官方源。自建镜像记录下载请求和来源 IP，用于排障和统计。
-也可指定自定义镜像。校验机制不变，不影响 uv/Python/PyPI 或 Skill 的下载。
+也可指定自定义镜像。校验机制不变，不影响 uv/Python/PyPI 或安装文档的下载。
 
 详见 [Worker/JDK 说明](docs/jdt-346-upgrade.zh-CN.md)、[下载镜像](docs/runtime-download-mirror.zh-CN.md)、
 [多模块编译](docs/gradle-modules.zh-CN.md)、[兼容性跟进](docs/java-compatibility-followup-2026-09.md)。
@@ -289,14 +289,13 @@ uv run python scripts/jolink_mcp_dev_client.py
 JOLINK_RUN_MCP_JAVA_E2E=1 uv run pytest -q -m mcp_java_e2e tests/e2e/test_stdio_mcp_java.py
 ```
 
-安装模板检查、Skill 元数据与示例参数检查不等于真实 Agent 的发现率验证；后者需要在
+安装模板与示例参数检查不等于真实 Agent 的发现率验证；后者需要在
 各客户端的新会话中实际使用。当前分支包含的历史实验/验证记录，也不代表所有组合均
 可用于正式构建。
 
 ## 更多文档
 
 - [中文安装说明](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md)
-- [英文 Skill](skills/jolink-java/SKILL.md)
 - [MCP 接口](docs/mcp-contract-v0.1.md)
 - [Fast Test](docs/fast-test-v0.1.zh-CN.md)
 - [Restart](docs/project-restart.zh-CN.md)

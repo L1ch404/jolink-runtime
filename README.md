@@ -30,7 +30,7 @@ provider, or separate agent application.
 ```text
 Follow this guide:
 https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.md
-Install joLink MCP and its English Skill for my current agent.
+Read the common steps and only the linked guide for my current client. Install joLink MCP.
 Enable the optional local Java discovery hook for this agent: remind on prompts 1, 6, 11, … or at session start if per-prompt context is unsupported.
 Install only supported components at user scope. Preserve existing settings and do not write global rules.
 Check the saved configuration and selected components. If review or reload is needed, stop and tell me what to do.
@@ -46,17 +46,17 @@ Leave connection and loading checks to a new chat.
 3. Review the hook if prompted. Reconnect MCP or restart the client as needed, then open a new chat in a Java project:
 
 ```text
-Verify the existing joLink MCP and jolink-java Skill in this client without reinstalling them.
-Call the joLink status tool exposed by this client once, and check its Skill list or loading facility.
+Verify the existing joLink MCP in this client without reinstalling it.
+Call the joLink status tool exposed by this client once.
 If installed, check the discovery hook's review and execution status through the client's hook list or logs.
 If anything cannot be confirmed, report it and stop; do not write a standalone verification script.
 Do not start applications or run tests.
 ```
 
 The guide covers Codex, Claude Code, Cursor, VS Code/Copilot, CodeBuddy, Gemini CLI, OpenCode, Cline, Roo Code, Windsurf and Kiro.
-MCP runs via `uvx jolink-runtime@latest`. The [English Skill](skills/jolink-java/SKILL.md) explains how to use it.
+MCP runs via `uvx jolink-runtime@latest`.
 The [discovery hook](src/jolink_runtime/discovery_hook.py) offers reminders, not a connection check.
-Clients without a suitable hook can still use MCP and the Skill. Existing global rules from older installs are left untouched.
+Clients without a suitable hook can still use MCP. Existing global rules from older installs are left untouched.
 
 For Chinese instructions, use [the Chinese installation guide](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md).
 
@@ -592,9 +592,7 @@ Description: No description
 ```
 
 Use the host's tool-definition loading/search facility to obtain the actual schema.
-Do not infer arguments from a tool name alone. The independently installed
-`jolink-java` Skill provides a discovery and workflow entry point; it does not
-replace the MCP connection or guarantee tool selection. Follow the
+Do not infer arguments from a tool name alone. Follow the
 [installation guide](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.md) for the specific CodeBuddy surface (CLI, IDE or
 editor plugin), rather than assuming their configuration files are interchangeable.
 

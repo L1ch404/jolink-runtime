@@ -10,7 +10,7 @@ from pathlib import Path
 HINT = (
     "For Java changes, prefer joLink MCP when available: java_fast_test for selected tests, "
     "java_application for launch/restart, java_status and java_debugger for investigation. "
-    "See the jolink-java Skill. Respect the user's scope."
+    "Check the available tool schemas and respect the user's scope."
 )
 MARKERS = ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
 SKIP = {"node_modules", "vendor", "out", "target", "build", "dist", "__pycache__"}

@@ -107,7 +107,7 @@ def test_installed_command_and_context_per_host(home, client, config, event):
         output = json.loads(response)["hookSpecificOutput"]
         assert output["hookEventName"] == event
         hint = output["additionalContext"]
-    assert "java_fast_test" in hint and "jolink-java" in hint
+    assert "java_fast_test" in hint and "jolink-java" not in hint
     second = invoke(command, payload)
     if event == "sessionStart":
         assert second == response and not (home / ".cache/jolink-runtime/discovery").exists()
