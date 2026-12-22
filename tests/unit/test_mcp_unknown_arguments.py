@@ -303,5 +303,10 @@ def test_dispatch_exceptions_keep_annotation_without_exposing_ignored_values(exc
         "action": "status", "unknown": "private-value-not-for-response",
     })
     assert annotated.isError and clean.isError
-    assert annotated.structuredContent == {**clean.structuredContent, "ignored_arguments": ["unknown"]}
+    expected = deepcopy(clean.structuredContent)
+    received = deepcopy(annotated.structuredContent)
+    if "diagnostic" in expected:
+        # Each failed call owns its archive; only the path should differ.
+        assert expected["diagnostic"].pop("diagnostic_file") != received["diagnostic"].pop("diagnostic_file")
+    assert received == {**expected, "ignored_arguments": ["unknown"]}
     assert "private-value-not-for-response" not in annotated.content[0].text

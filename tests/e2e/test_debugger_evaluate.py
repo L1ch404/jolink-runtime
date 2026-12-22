@@ -182,6 +182,8 @@ def _prepare(
     # application and MCP processes are created; no user project is modified.
     environment = {
         **os.environ,
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "LOCALAPPDATA": str(tmp_path / "cache"),
         "JAVA_HOME": str(java_home),
         "PATH": str(java_home / "bin") + os.pathsep + os.environ.get("PATH", ""),
     }
@@ -234,6 +236,16 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                 try:
                     if mode == "attach":
                         assert external is not None
+                        # Reserve a local non-listening port. Use only our own fixture PID.
+                        with socket.socket() as closed_port:
+                            closed_port.bind(("127.0.0.1", 0))
+                            refused = await call_payload(session, {
+                                "action": "attach", "pid": external.pid,
+                                "jdwp_port": closed_port.getsockname()[1],
+                            })
+                        assert not refused["ok"] and refused["diagnostic"]["stage"] == "debugger", refused
+                        assert Path(refused["diagnostic"]["diagnostic_file"]).is_file()
+                        assert external.poll() is None
                         started = assert_ok(await call_payload(session, {
                             "action": "attach", "pid": external.pid,
                             "main_class": "EvaluationFixture", "jdwp_port": jdwp_port,
@@ -362,6 +374,8 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                                     failed = await evaluate("count +")
                                     assert failed.get("ok") is False, failed
                                     assert failed["error_code"] == "EVALUATION_COMPILE_FAILED", failed
+                                    assert failed["diagnostic"]["stage"] == "evaluate"
+                                    assert "diagnostic_file" not in failed["diagnostic"]
                                     assert failed["diagnostics"], failed
                                     # A compile error must not poison the current suspension.
                                     assert await value("count") == 4
@@ -369,6 +383,7 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                                     thrown = await evaluate("explode()")
                                     assert thrown.get("ok") is False, thrown
                                     assert thrown["error_code"] == "EVALUATION_EXCEPTION", thrown
+                                    assert "diagnostic_file" not in thrown["diagnostic"]
                                     assert "evaluation-boom" in json.dumps(thrown), thrown
                                     # A target exception must leave the original frame usable.
                                     assert await value("count") == 4
@@ -496,6 +511,11 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                             })
                             assert timed_out.get("ok") is False, timed_out
                             assert timed_out["error_code"] == "EVALUATION_OUTCOME_UNKNOWN", timed_out
+                            diagnostic = timed_out["diagnostic"]
+                            assert diagnostic["outcome"] == "unknown" and diagnostic["retryable"] is False
+                            archive = Path(diagnostic["diagnostic_file"]).read_text(encoding="utf-8")
+                            assert "slow()" not in archive and "expression" not in json.loads(archive)
+                            assert json.loads(archive)["diagnostic"]["execution_completed"] is None
                             # A reply timeout is not a cancellation. Wait for the
                             # original invocation; never submit the expression again.
                             await anyio.sleep(1)

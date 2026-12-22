@@ -263,7 +263,7 @@ class JdtLaunchService:
             details = dict(getattr(error, "context", {}) or {})
             if "lombok" in session.compile_details:
                 details["lombok"] = session.compile_details["lombok"]
-            advice = "Inspect the JDT startup error."
+            advice = details.get("suggested_next_step", "Inspect the JDT startup error.")
             if details.get("compile_backend") == "gradle_native":
                 from .gradle_diagnostics import gradle_next_step
                 advice = gradle_next_step(details) or "Inspect the Gradle compilation diagnostics and compile_log."

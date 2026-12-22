@@ -12,6 +12,7 @@ from ..adapters.java.jdwp_adapter import JavaRuntime
 from ..adapters.java.process_discovery import discover_java_processes
 from ..launch import ProjectLaunchRequest
 from ..launch.runtime_observation import status_summary
+from ..diagnostics.tools import dispatch_failure
 from ..launch.startup_timing import StartupTimings
 from .models import RuntimeAction, RuntimeResult
 from .session_manager import SessionManager
@@ -134,6 +135,8 @@ class ProjectLaunchArgumentError(ValueError):
 
 def parse_project_launch_request(
     arguments: dict[str, Any],
+    *,
+    restart_project: Path | None = None,
 ) -> ProjectLaunchRequest | None:
     """Parse project launch settings independently of the direct JAR/classpath path."""
     action = str(arguments.get("action", "status"))
@@ -179,20 +182,26 @@ def parse_project_launch_request(
                 message="Fast Test cannot be combined with direct JVM launch arguments.",
             )
         return None
-    if action != "run":
-        raise ProjectLaunchArgumentError(
-            argument="project_path",
-            message=(
-                "project_path is only valid for launch. Restart reuses the "
-                "current project session and compiles changed sources."
-            ),
-        )
     raw_project_path = arguments.get("project_path")
     if not isinstance(raw_project_path, str) or not raw_project_path.strip():
         raise ProjectLaunchArgumentError(
             argument="project_path",
             message="project_path must be a non-empty local path.",
         )
+    if action not in {"run", "restart"}:
+        raise ProjectLaunchArgumentError(argument="project_path", message="project_path is not valid for this action.")
+    project_path = Path(raw_project_path).expanduser().resolve(strict=False)
+    if action == "restart":
+        # A repeated project_path identifies the existing session; it never creates a new launch.
+        if restart_project is None or project_path != restart_project:
+            raise ProjectLaunchArgumentError(argument="project_path", message=(
+                "Restart did not run: project_path must match the current project session. "
+                "Use launch to start a different project."))
+        for name in ("main_class", "jar_path", "classpath", "launch_name", "build_system",
+                     "build_java_home", "maven_home", "maven_settings"):
+            if name in arguments:
+                raise ProjectLaunchArgumentError(argument=name, message=f"Project restart inherits {name} from launch.")
+        return None
     raw_launch_name = arguments.get("launch_name")
     if raw_launch_name is not None and (
         not isinstance(raw_launch_name, str)
@@ -231,7 +240,7 @@ def parse_project_launch_request(
                                   or not all(isinstance(value, str) for value in arguments[name])):
             raise ProjectLaunchArgumentError(argument=name, message=f"{name} must be an array of strings.")
     return ProjectLaunchRequest(
-        project_path=Path(raw_project_path).expanduser().resolve(strict=False),
+        project_path=project_path,
         launch_name=(
             raw_launch_name
             if isinstance(raw_launch_name, str)
@@ -383,8 +392,13 @@ class Dispatcher:
         """Run one Java Runtime action with the established handler semantics."""
         started_at = time.monotonic()
         action = parse_runtime_action(arguments)
+        restart_project = None
+        if action.action == "restart" and "project_path" in arguments:
+            current = self.sessions.get_existing_runtime(session_key)
+            request = getattr(current, "_last_project_request", None)
+            restart_project = request.project_path if request else None
         try:
-            project_request = parse_project_launch_request(arguments)
+            project_request = parse_project_launch_request(arguments, restart_project=restart_project)
         except ProjectLaunchArgumentError as error:
             return dict(error.payload)
         context_key = str(session_key or "default")
@@ -491,22 +505,16 @@ class Dispatcher:
                 payload["previous_startup_ms"] = previous_startup_ms
             return payload
         except Exception as error:
-            logger.exception(
-                "java_runtime.action.crash action=%s context=%s duration_ms=%.1f",
-                action.action,
-                context_key,
-                (time.monotonic() - started_at) * 1000,
-            )
-            message = f"{type(error).__name__}: {error}"
+            failure = dispatch_failure(error, action.action)
             logger.error(
                 "java_runtime.action.finish action=%s context=%s ok=False "
                 "duration_ms=%.1f error=%s",
                 action.action,
                 context_key,
                 (time.monotonic() - started_at) * 1000,
-                _log_error_summary(message),
+                failure["error"],
             )
-            return {"ok": False, "error": message}
+            return failure
 
     def settle_cancelled_wait(
         self,

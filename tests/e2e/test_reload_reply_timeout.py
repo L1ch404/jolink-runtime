@@ -135,10 +135,17 @@ public class SlowAgent {
                             result
                         )
                         assert result["applied"] is None
+                        diagnostic = result["diagnostic"]
+                        assert diagnostic["outcome"] == "unknown" and diagnostic["retryable"] is False
+                        path = Path(diagnostic["diagnostic_file"])
+                        archived = json.loads(path.read_text(encoding="utf-8"))
+                        assert archived["operation_id"] == accepted["reload_id"]
+                        assert archived["diagnostic"]["applied"] is None
                         assert result["total_ms"] - result["compile_total_ms"] >= 29000
                     else:
                         assert result["applied"] is True, result
                         assert result["apply_method"] == "hotswap"
+                        assert "diagnostic" not in result
                     # Timing out does not cancel the real JVM command. Verify
                     # success/unknown against actual fresh requests in both cases.
                     with anyio.fail_after(15):
@@ -147,6 +154,7 @@ public class SlowAgent {
                     if delay_ms > 30000:
                         state = await call("java_status", {"action": "status"})
                         assert state["last_reload"]["applied"] is None
+                        assert state["last_reload"]["diagnostic"]["diagnostic_file"] == str(path)
                 finally:
                     assert (await call("java_application", {"action": "stop"}))["ok"]
                     source.write_text(original)

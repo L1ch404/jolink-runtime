@@ -84,7 +84,11 @@ status摘要只返回`deferred_class_count`，详情保留类名，不把完整�
   不尝试HotSwap模块描述符。命名模块启动使用模块路径，沿用当前编译产物及资源。
   已修复命名模块重开后首次方法修改无故FULL；FULL重写的module-info.class也不再被
   当作普通类送入HotSwap检查。单/双模块重开增量及PID不变已验证，详见兼容性跟进。
-- 显式提供新 `project_path`/启动选择时，沿用指定项目的完整重新启动。
+- restart 默认复用当前项目，可省略 `project_path` 或重复传入相同目录（按规范化路径判断）。
+  路径不匹配时请求不会执行，原进程不受影响。切换项目请使用 stop 后再 launch。
+- HotSwap 被 JVM 明确拒绝时，保留 `jdwp_error_code`，已知错误同时提供标准名称和解释。
+  例如 63 表示本次不能添加方法，64 表示不接受类结构变化，并不表示所有热替换都不受支持。
+  若替换 JVM 也启动失败，仍以启动异常为主诊断。
 - 直接 JAR/classpath 启动没有源码 Build World，只重启该产物，不承诺源码编译。
   两种方式的launch同样支持`java_home`，直接restart也继承/覆盖该选择与已有启动参数。
   一个新的launch若省略`java_home`，仍走原有PATH默认行为，不继承前一次显式JDK。

@@ -30,7 +30,7 @@ from jolink_runtime.launch import lombok_agent
 
 
 @contextmanager
-def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=False):
+def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=False, fault=None):
     release = threading.Event()
     requests = Counter()
     artifacts = [a["filename"] for a in candidate.lock["artifacts"]]
@@ -44,6 +44,15 @@ def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=F
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             name = self.path.rsplit("/", 1)[-1]
+            if fault == "jre" and name.startswith("OpenJDK"):
+                self.send_error(403)
+                return
+            if fault == "jdt" and name == blocked and not release.is_set():
+                self.send_response(200)
+                self.send_header("Content-Length", "3")
+                self.end_headers()
+                self.wfile.write(b"bad")
+                return
             if name not in artifacts:
                 self.send_error(404)
                 return
@@ -92,7 +101,7 @@ def paused_mirror(candidate, blocked_index, runtime_archive=None, *, interrupt=F
 
 
 @asynccontextmanager
-async def mcp(tmp_path, env, label):
+async def mcp(tmp_path, env, label, *, setup=""):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     exited = tmp_path / (label + ".exited")
@@ -102,6 +111,7 @@ async def mcp(tmp_path, env, label):
         "from pathlib import Path; import atexit; "
         f"Path.home=staticmethod(lambda:Path({str(home)!r})); "
         f"atexit.register(lambda:Path({str(exited)!r}).write_text('done')); "
+        f"{setup}"
         "from jolink_runtime.transport.stdio import main; main()"
     )
     parameters = StdioServerParameters(
@@ -202,6 +212,78 @@ public static void main(String[] args) throws Exception {
 <dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies>
 <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin></plugins></build></project>""")
     return project
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("asset", ["jdt", "jre"])
+def test_failed_download_diagnostic_reaches_mcp_without_polling_writes(tmp_path, asset):
+    require_real_mcp_java_e2e()
+    candidate = JdtCandidate.load_product()
+    project = make_test_project(tmp_path)
+    # Only isolate source selection. Never contact a public mirror to force an outage.
+    isolate = ("from jolink_runtime.launch import runtime_download as d; "
+               "sources=d._download_sources; d._download_sources=lambda url,path:sources(url,path)[:1]; ")
+    with paused_mirror(candidate, 0, fault=asset) as (mirror, release, _, names):
+        env = environment(tmp_path, candidate, mirror)
+        env["LOCALAPPDATA"] = env["XDG_CACHE_HOME"]
+        if asset == "jre":
+            env["JOLINK_WORKER_JAVA_HOME"] = ""
+            release.set()
+
+        async def scenario():
+            async with mcp(tmp_path, env, "download", setup=isolate) as session:
+                args = dict(project_path=str(project), tests=["example.ReadyTest"], timeout=30)
+                result = await call_workflow(session, "java_fast_test", args, tmp_path / "calls.jsonl")
+                assert not result["ok"], result
+                diagnostic = result["diagnostic"]
+                assert diagnostic["stage"] == "runtime_download"
+                assert diagnostic["source"] == "mirror"
+                if asset == "jre":
+                    assert diagnostic["http_status"] == 403 and diagnostic["current_artifact"].startswith("OpenJDK")
+                else:
+                    assert diagnostic["failed_phase"] == "checksum" and diagnostic["current_artifact"] == names[0]
+                index = Path(diagnostic["diagnostic_file"])
+                before = set((tmp_path / "cache").rglob("summary.json"))
+                assert index in before
+                for _ in range(2):
+                    observed = await status(session)
+                    assert observed["fast_test"]["diagnostic"]["diagnostic_file"] == str(index)
+                    assert observed["runtime_preparation"]["diagnostic"] == diagnostic
+                assert set((tmp_path / "cache").rglob("summary.json")) == before
+                if asset == "jdt":
+                    release.set()
+                    assert (await call_workflow(session, "java_fast_test", args))["passed"]
+                    assert "runtime_preparation" not in await status(session) and index.exists()
+        anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
+def test_dispatch_failure_is_local_to_one_stdio_call(tmp_path):
+    require_real_mcp_java_e2e()
+    # Inject only the discovery failure inside the child. Transport, validation,
+    # dispatch, diagnostics and the following healthy call are all real.
+    inject = ("from jolink_runtime.core import dispatcher as d; "
+              "d.discover_java_processes=lambda **kw:(_ for _ in ()).throw(RuntimeError('token=private-fault')); ")
+    candidate = JdtCandidate.load_product()
+    with paused_mirror(candidate, 0) as (mirror, release, _, _):
+        release.set()
+        env = environment(tmp_path, candidate, mirror)
+        env["LOCALAPPDATA"] = env["XDG_CACHE_HOME"]
+
+        async def scenario():
+            async with mcp(tmp_path, env, "dispatch", setup=inject) as session:
+                failed = await session.call_tool("java_status", {"action": "processes", "filter": "private-input"})
+                result = failed.structuredContent
+                assert failed.isError and result["error_code"] == "MCP_DISPATCH_FAILED", result
+                diagnostic = result["diagnostic"]
+                raw = Path(diagnostic["diagnostic_file"]).read_text(encoding="utf-8")
+                assert "private-" not in (raw + str(result))
+                assert any("dispatcher:dispatch" in site for site in json.loads(raw)["frames"])
+                assert (await status(session))["ok"]
+
+        anyio.run(scenario)
+        assert "private-fault" not in (tmp_path / "dispatch.log").read_text()
+        assert "private-fault" not in (tmp_path / "cache/jolink-runtime/logs/mcp.log").read_text()
 
 
 @pytest.mark.mcp_java_e2e

@@ -140,6 +140,29 @@ def test_redefine_classes_sends_one_atomic_batch(monkeypatch) -> None:
     )
 
 
+@pytest.mark.parametrize("code,name", [
+    (13, "THREAD_NOT_SUSPENDED"), (30, "INVALID_FRAMEID"), (60, "INVALID_CLASS_FORMAT"),
+    (62, "FAILS_VERIFICATION"), (63, "ADD_METHOD_NOT_IMPLEMENTED"),
+    (64, "SCHEMA_CHANGE_NOT_IMPLEMENTED"), (66, "HIERARCHY_CHANGE_NOT_IMPLEMENTED"),
+    (67, "DELETE_METHOD_NOT_IMPLEMENTED"), (68, "UNSUPPORTED_VERSION"),
+    (72, "CLASS_ATTRIBUTE_CHANGE_NOT_IMPLEMENTED"), (99, "NOT_IMPLEMENTED"),
+    (101, "ABSENT_INFORMATION"), (112, "VM_DEAD"), (502, "ALREADY_INVOKING"),
+])
+def test_jdwp_replies_expose_standard_names_and_reasons(code, name):
+    error = JDWPCommandRejected(code, command_set=1, command=18, operation="test")
+    assert error.details["jdwp_error_code"] == error.code == code
+    assert error.details["jdwp_error_name"] == name and name in str(error)
+    assert error.details["jdwp_error_reason"]
+
+
+def test_vendor_code_and_transport_timeout_are_not_guessed():
+    error = JDWPCommandRejected(45678, command_set=1, command=18, operation="test")
+    assert error.details == {"jdwp_error_code": 45678}
+    unknown = JDWPCommandOutcomeUnknown(packet_id=1, command_set=1, command=18,
+                                        operation="test", cause=TimeoutError())
+    assert unknown.details == {}
+
+
 def test_redefine_classes_distinguishes_rejection_from_unknown_outcome(
     monkeypatch,
 ) -> None:

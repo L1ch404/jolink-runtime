@@ -65,8 +65,65 @@ def recovered(details, failure):
 
 def brief(diagnostic):
     """Keep polling small, including if the same failure is observed repeatedly."""
-    return {k: diagnostic[k] for k in ("stage", "category", "summary", "first_error", "last_output", "diagnostic_file")
+    return {k: diagnostic[k] for k in ("stage", "category", "outcome", "summary", "first_error", "last_output",
+                                       "retryable", "suggested_next_step", "diagnostic_file")
             if k in diagnostic}
+
+
+def _publish(kind, operation_id, outcome, code, diagnostic, facts, logs):
+    """The caller selects evidence. Never serialize a whole MCP request or response."""
+    snapshot = {"operation": kind, "outcome": outcome, "error_code": code,
+                "diagnostic": diagnostic, **facts}
+    if operation_id:
+        snapshot["operation_id"] = operation_id
+    try:
+        return store.save(operation_id or kind, snapshot, logs)
+    except Exception:
+        _log.warning("Could not store %s evidence", kind, exc_info=True)
+        return None
+
+
+def event(kind, stage, code, summary, *, operation_id=None, category="unknown",
+          outcome="failed", archive=True, facts=None, **fields):
+    """For operations without build logs; fields must be safe for both MCP and disk."""
+    diagnostic = {"stage": stage, "category": category, "outcome": outcome,
+                  "summary": summary, **fields}
+    if archive:
+        index = _publish(kind, operation_id, outcome, code, diagnostic, facts or {}, {})
+        if index:
+            diagnostic["diagnostic_file"] = str(index)
+    return diagnostic
+
+
+def update_result(evidence, data, details):
+    """Retain the outcome of the JVM command, distinct from any replacement launch."""
+    code = data.get("error_code")
+    if code == "HOT_SWAP_OUTCOME_UNKNOWN":
+        outcome, stage = "unknown", "hotswap"
+        summary = "The JVM did not confirm HotSwap. The new code may already be active."
+    elif data.get("post_apply_state") == "incomplete":
+        code, outcome, stage = "POST_APPLY_INCOMPLETE", "applied", "post_apply"
+        summary = "The update was applied, but post-update bookkeeping failed. Verify behavior before retrying."
+    elif data.get("reason_code") == "HOT_SWAP_REJECTED" or (
+            data.get("restart_reason") == "HOT_SWAP_REJECTED" and data.get("applied")):
+        code, stage = "HOT_SWAP_REJECTED", "hotswap"
+        outcome = "recovered" if data.get("applied") else "rejected"
+        summary = ("JVM rejected HotSwap; the change was applied by restart." if data.get("applied")
+                   else "JVM rejected HotSwap. The change was not applied.")
+    else:
+        return False
+    facts = {k: data[k] for k in ("attempt_id", "apply_method", "jdwp_error_code", "jdwp_error_name",
+                                  "jdwp_error_reason", "cause_type",
+                                  "post_apply_error_type", "compile_ms", "total_ms") if k in data}
+    diagnostic = event(evidence.kind, stage, code, summary, operation_id=evidence.id, outcome=outcome,
+                       facts={**facts, "compile_details": details or {}},
+                       applied=data.get("applied"), retryable=False)
+    if outcome == "recovered":
+        if "diagnostic_file" in diagnostic:
+            data["fallback_file"] = diagnostic["diagnostic_file"]
+    else:
+        data["diagnostic"] = diagnostic
+    return True
 
 
 def _classify(code, data):
@@ -91,7 +148,7 @@ def _classify(code, data):
 
 def _environment(details):
     env = details.get("environment", {})
-    result = {name: {k: value[k] for k in ("major", "source", "started") if k in value}
+    result = {name: {k: value[k] for k in ("major", "source", "started", "required_minimum") if k in value}
               for name, value in env.items() if name in
               ("build_jdk", "build_jvm", "worker_java", "test_jvm", "application_jvm")}
     for name in ("main", "test"):
@@ -116,6 +173,11 @@ class Evidence:
             _log.warning("Diagnostic unavailable for %s", self.id, exc_info=True)
 
     def _attach(self, data, details, recovered, runner_log, code, message):
+        if worker := data.get("worker_java"):
+            # The preparation future is shared; never mix one project's JDK into another's report.
+            details.setdefault("environment", {})["worker_java"] = worker
+            if diagnostic := data.get("diagnostic"):
+                data["diagnostic"] = {**diagnostic, "environment": _environment(details)}
         if not code or code.endswith("CANCELLED") or data.get("diagnostic"):
             return
         # Editable Java errors already have located diagnostics; no archive on each typo.
@@ -176,6 +238,8 @@ class Evidence:
             if f"code {rc}" not in summary:
                 summary += f" Exit code: {rc}."
         diagnostic = {"stage": stage, "category": category, "summary": summary}
+        if worker and data.get("suggested_next_step"):
+            diagnostic["suggested_next_step"] = data["suggested_next_step"]
         if native and data.get("diagnostics"):
             first = data["diagnostics"][0]
             if isinstance(first, dict) and first.get("message"):
@@ -191,16 +255,15 @@ class Evidence:
             diagnostic["environment"] = env
         if snippet:
             diagnostic[section] = snippet
-        report = {"operation": self.kind, "operation_id": self.id, "error_code": code,
-                  "outcome": "recovered" if recovered else "failed",
-                  "diagnostic": diagnostic, "compile_details": details}
+        facts = {"compile_details": details}
         for key in ("diagnostics", "error_count", "suggested_next_step", "gradle_reason",
                     "gradle_stage", "gradle_task", "failure_type", "error_type", "exit_code", "applied"):
             if key in data:
-                report[key] = data[key]
+                facts[key] = data[key]
         if not recovered:
             data["diagnostic"] = diagnostic
-        index = store.save(self.id, report, logs)
+        index = _publish(self.kind, self.id, "recovered" if recovered else "failed",
+                         code, diagnostic, facts, logs)
         if index:
             if recovered:
                 details["fallback_file"] = str(index)

@@ -502,7 +502,7 @@ JAVA_APPLICATION_INPUT_SCHEMA["properties"]["build_java_home"] = {
 JAVA_APPLICATION_INPUT_SCHEMA["properties"]["project_path"]["description"] = (
     "Maven or Gradle project directory. Supply main_class for an IDEA-independent launch, "
     "or import an IDEA launch configuration (launch_name selects one). "
-    "Compiles changed sources before starting the application. "
+    "Restart reuses the current project; omit project_path or repeat the same directory. "
     "Do not combine with direct jar_path or classpath."
 )
 JAVA_APPLICATION_INPUT_SCHEMA["properties"]["hotswap"]["description"] = (

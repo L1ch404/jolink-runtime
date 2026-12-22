@@ -116,7 +116,7 @@ def download_file(
             attempt = full_attempts + resumes
             report_progress(
                 current_artifact=destination.name, source=source, attempt=attempt,
-                downloaded_bytes=offset, total_bytes=expected, last_error=None,
+                downloaded_bytes=offset, total_bytes=expected, last_error=None, failed_phase=None,
             )
             logger.info(
                 "jdt.download.started source=%s artifact=%s attempt=%s offset=%s",
@@ -173,7 +173,7 @@ def download_file(
                     source, destination.name, phase, attempt, expected, total,
                     expected_sha256, digest.hexdigest() if total else None, details,
                 )
-                report_progress(last_error=details)
+                report_progress(last_error=details, failed_phase=phase)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
                 if phase not in {"connect", "response_headers", "read_network", "checksum"}:

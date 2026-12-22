@@ -76,7 +76,8 @@ def test_project_timing_survives_stop_but_does_not_cross_projects_or_profiles(tm
         dispatcher.close_session()
 
 
-def test_restart_captures_previous_value_before_replacing_current_success(tmp_path, monkeypatch):
+@pytest.mark.parametrize("repeat_path", [False, True])
+def test_restart_captures_previous_value_before_replacing_current_success(tmp_path, monkeypatch, repeat_path):
     dispatcher = Dispatcher()
     runtime = dispatcher.sessions.get_runtime()
     runtime._last_project_request = project_request(tmp_path)
@@ -90,7 +91,10 @@ def test_restart_captures_previous_value_before_replacing_current_success(tmp_pa
         return RuntimeResult(ok=True, data={"status": "restarted", "last_successful_startup_ms": 2500.0})
     monkeypatch.setattr(runtime, "restart", restart)
     try:
-        result = dispatcher.dispatch("java_application", {"action": "restart"})
+        args = {"action": "restart"}
+        if repeat_path:
+            args["project_path"] = str(tmp_path / "module" / "..")
+        result = dispatcher.dispatch("java_application", args)
         assert result["previous_startup_ms"] == 1200
         assert result["last_successful_startup_ms"] == 2500
         # HotSwap leaves that successful JVM startup duration unchanged.

@@ -67,7 +67,7 @@ class StartupTimings:
         return ("class", main_class, tuple(absolute(p or ".") for p in classpath.split(os.pathsep)), bool(ready_port))
 
     def previous(self, runtime, arguments):
-        if arguments.get("project_path"):
+        if arguments.get("project_path") and arguments["action"] != "restart":
             key = (
                 "project", os.path.normcase(str(Path(arguments["project_path"]).expanduser().resolve())),
                 arguments.get("launch_name") or arguments.get("main_class") or "", arguments.get("build_system", ""),

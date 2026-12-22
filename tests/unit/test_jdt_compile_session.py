@@ -177,6 +177,29 @@ def test_portable_product_candidate_accepts_verified_minimum_worker_jdk(
     assert runtime.data_model == 64
 
 
+def test_invalid_worker_override_uses_locked_minimum_without_a_second_probe(tmp_path, monkeypatch):
+    home = tmp_path / "worker"
+    monkeypatch.setenv("JOLINK_WORKER_JAVA_HOME", str(home))
+    candidate = JdtCandidate(candidate_id="test", root=tmp_path, launcher=tmp_path / "launcher",
+                             worker_java_sha256=None, lock={"worker_runtime": "temurin-21"}, worker_java_minimum=21)
+    with pytest.raises(JdtCompileError) as missing:
+        candidate.select_worker_java()
+    assert missing.value.context["worker_java"]["major"] is None
+    java = home / "bin" / ("java.exe" if os.name == "nt" else "java")
+    java.parent.mkdir(parents=True)
+    java.touch()
+    calls = []
+    def probe(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(stderr='openjdk version "17.0.1"', stdout="")
+    monkeypatch.setattr(subprocess, "run", probe)
+    with pytest.raises(JdtCompileError) as old:
+        candidate.select_worker_java()
+    assert len(calls) == 1
+    assert old.value.context["worker_java"] == {
+        "source": "JOLINK_WORKER_JAVA_HOME", "major": 17, "required_minimum": 21}
+
+
 def test_worker_selection_prefers_build_jdk_and_skips_32_bit(
     tmp_path: Path,
     monkeypatch,

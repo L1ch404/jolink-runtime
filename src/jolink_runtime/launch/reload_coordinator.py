@@ -29,9 +29,13 @@ class BackgroundReloadCoordinator:
                 execute(evidence)
 
         def diagnose(evidence, data, error=None):
-            if data.get("launch_error") or data.get("applied") is None:
-                return  # A replacement launch owns its report; an unknown outcome isn't failure.
-            evidence.attach(data, getattr(project_session, "compile_details", None), message=error)
+            if data.get("launch_error"):
+                return  # The replacement JVM owns the failure; restart_reason only explains the fallback.
+            details = getattr(project_session, "compile_details", None)
+            if report.update_result(evidence, data, details):
+                return
+            if data.get("applied") is False:
+                evidence.attach(data, details, message=error)
 
         def execute(evidence):
             result: RuntimeResult | None = None
@@ -53,7 +57,7 @@ class BackgroundReloadCoordinator:
                         )
                         return
                     result = operation()
-                    if not result.ok:
+                    if not result.ok or result.data.get("restart_reason") == "HOT_SWAP_REJECTED":
                         diagnose(evidence, result.data, result.error)
                     project_session.record_reload_result(
                         reload_attempt,
@@ -95,8 +99,7 @@ class BackgroundReloadCoordinator:
                         ],
                         "post_apply_error_type": type(error).__name__,
                     }
-                if not applied:
-                    diagnose(evidence, payload)
+                diagnose(evidence, payload)
                 project_session.record_reload_result(reload_attempt, payload)
                 if project_session.active_reload is reload_attempt:
                     project_session.finish_reload(

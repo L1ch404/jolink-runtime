@@ -58,11 +58,12 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(last, dict):
         result["last_reload"] = _select(last, (
             "ok", "status", "reload_id", "stage", "applied", "apply_method",
-            "error_code", "restart_reason", "compile_ms", "startup_ms", "total_ms",
+            "error_code", "restart_reason", "jdwp_error_code", "jdwp_error_name", "jdwp_error_reason",
+            "compile_ms", "startup_ms", "total_ms",
             "compiled_source_count", "source_changes_pending", "post_apply_state",
             "deferred_class_count",
         ))
-        if diagnostic := last.get("diagnostic") or last.get("launch_error", {}).get("diagnostic"):
+        if diagnostic := (last.get("launch_error") or {}).get("diagnostic") or last.get("diagnostic"):
             result["last_reload"]["diagnostic"] = report.brief(diagnostic)
         result["last_reload"]["next_action"] = _details_action()
     elif "last_reload" in payload:

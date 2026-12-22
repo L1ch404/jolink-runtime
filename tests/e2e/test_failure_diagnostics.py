@@ -119,13 +119,169 @@ def test_diagnostic_lifecycle(tmp_path, system):
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
                         assert reply.read() == b"B"
                     assert "diagnostic" not in (await status())["last_reload"]
+                    before = (await status())["pid"]
+                    refused = await call("java_application", action="restart", project_path=str(tmp_path))
+                    assert refused["error_code"] == "INVALID_ARGUMENT" and refused["argument"] == "project_path"
+                    assert (await status())["pid"] == before
                     assert all(p.read_bytes() == saved for p, saved in files.items())
                     assert set(cache.rglob("summary.json")) == {p for p in files if p.name == "summary.json"}
+
+                    # A bad line is a correctable request. The application stays live; it is
+                    # not a JDWP transport failure and should not create another archive.
+                    invalid = await call("java_debugger", action="breakpoint", bp_action="set",
+                                         class_pattern="example.App", line=9999)
+                    assert invalid["error_code"] == "NO_EXECUTABLE_LOCATION_AT_LINE", invalid
+                    assert invalid["diagnostic"]["category"] == "request"
+                    assert "diagnostic_file" not in invalid["diagnostic"]
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
+                        assert reply.read() == b"B"
+                    source.write_text(source.read_text().replace('return "B";', 'return "C";')
+                                      .replace("class App {", "class App { public static int added;"))
+                    updated = await call("java_application", action="restart", timeout=30,
+                                         project_path=str(root / "src" / ".."))
+                    assert updated["restart_reason"] == "HOT_SWAP_REJECTED" and updated["applied"], updated
+                    assert updated["jdwp_error_name"] == "SCHEMA_CHANGE_NOT_IMPLEMENTED"
+                    assert "SCHEMA_CHANGE_NOT_IMPLEMENTED" in json.dumps(updated)[:1500]
+                    assert updated["previous_startup_ms"] > 0
+                    assert "diagnostic" not in updated
+                    fallback = json.loads(Path(updated["fallback_file"]).read_text(encoding="utf-8"))
+                    assert fallback["outcome"] == "recovered" and fallback["operation_id"] == updated["reload_id"]
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
+                        assert reply.read() == b"C"
+                    # Only change the method list; the added field remains present.
+                    baseline = source.read_text()
+                    for method, value, number, name in (
+                        ("public static int extra(){return 1;}", "D", 63, "ADD_METHOD_NOT_IMPLEMENTED"),
+                        ("", "E", 67, "DELETE_METHOD_NOT_IMPLEMENTED"),
+                    ):
+                        source.write_text(baseline.replace("class App {", "class App { " + method)
+                                          .replace('return "C";', f'return "{value}";'))
+                        change = await call("java_application", action="restart", project_path=str(root))
+                        assert change["applied"] and change["jdwp_error_code"] == number, change
+                        assert change["jdwp_error_name"] == name and change["apply_method"] == "restart"
+                        with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
+                            assert reply.read() == value.encode()
                 finally:
                     config.write_text(valid)
                     source.write_text(original)
                     test.write_text(suite)
                     await session.call_tool("java_application", {"action": "stop"})
+
+    anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+@pytest.mark.parametrize("timeout", [30, 0], ids=["sync", "background"])
+def test_rejected_hotswap_then_jvm_crash_keeps_launch_evidence(tmp_path, system, timeout):
+    require_real_mcp_java_e2e()
+    home = os.environ.get("JOLINK_TEST_JAVA17_HOME")
+    if not home:
+        pytest.skip("Set JOLINK_TEST_JAVA17_HOME")
+    root, _, _, source, port = project_fixture(tmp_path, system, False)
+    original = source.read_text()
+    cache = tmp_path / "cache"
+    env = dict(os.environ, JAVA_HOME=home, XDG_CACHE_HOME=str(cache), LOCALAPPDATA=str(cache),
+               MAVEN_ARGS="--offline", GRADLE_ARGS="--offline")
+    common = dict(project_path=str(root), build_java_home=home, java_home=home)
+
+    async def scenario():
+        with (tmp_path / "stderr.log").open("w") as log:
+            async with open_mcp_session(log, environment=env) as session:
+                async def call(tool, **args):
+                    return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
+
+                try:
+                    assert (await call("java_fast_test", **common, tests=["example.ReadyTest"]))["passed"]
+                    app = await call("java_application", **common, action="launch", main_class="example.App",
+                                     ready_port=port, jdwp_port=reserve_local_port())
+                    assert app["startup_state"] == "ready", app
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
+                        assert reply.read() == b"A"
+                    source.write_text(original.replace("class App {", "class App { public static int added;")
+                        .replace("  com.sun.net.httpserver.HttpServer s=",
+                                 '  if(args.length == 0) throw new IllegalStateException("replacement-crashed");\n'
+                                 '  com.sun.net.httpserver.HttpServer s='))
+                    submitted = (await session.call_tool("java_application",
+                        dict(action="restart", timeout=timeout, project_path=str(root)))).structuredContent
+                    if not timeout:
+                        assert submitted["status"] == "restart_started", submitted
+                    else:
+                        prefix = json.dumps(submitted)[:1500]
+                        assert "SCHEMA_CHANGE_NOT_IMPLEMENTED" in prefix and "replacement-crashed" in prefix
+                    with anyio.fail_after(100):
+                        while True:
+                            state = await call("java_status", action="status")
+                            last = state.get("last_reload") or {}
+                            if last.get("reload_id") == submitted["reload_id"] and last.get("stage") == "failed":
+                                break
+                            await anyio.sleep(.2)
+                    full = await call("java_status", action="status", details=True)
+                    diagnostic = full["launch_error"]["diagnostic"]
+                    assert diagnostic["stage"] == "app_launch" and "replacement-crashed" in diagnostic["first_error"]
+                    assert last["diagnostic"] == state["launch_error"]["diagnostic"]
+                    for result in (last, full["last_reload"], *([submitted] if timeout else [])):
+                        assert result["error_code"] == "JVM_START_FAILED" and result["applied"] is False
+                        assert result["restart_reason"] == "HOT_SWAP_REJECTED" and result["jdwp_error_code"]
+                        assert result["jdwp_error_name"] == "SCHEMA_CHANGE_NOT_IMPLEMENTED"
+                        assert "schema" in result["jdwp_error_reason"]
+                        primary = result.get("diagnostic") or result["launch_error"]["diagnostic"]
+                        assert primary["diagnostic_file"] == diagnostic["diagnostic_file"]
+                    path = Path(diagnostic["diagnostic_file"])
+                    report = json.loads(path.read_text(encoding="utf-8"))
+                    assert report["operation_id"] == state["attempt_id"] and report["error_code"] == "JVM_START_FAILED"
+                    assert "replacement-crashed" in (path.parent / "application.log").read_text(encoding="utf-8")
+                    assert list(cache.rglob("summary.json")) == [path]
+                finally:
+                    source.write_text(original)
+                    await session.call_tool("java_application", {"action": "stop"})
+
+    anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+def test_worker_override_is_distinct_from_project_jdks(tmp_path, system):
+    require_real_mcp_java_e2e()
+    java8, java17 = (os.getenv(f"JOLINK_TEST_JAVA{v}_HOME") for v in (8, 17))
+    if not java8 or not java17:
+        pytest.skip("Set JOLINK_TEST_JAVA8_HOME and JOLINK_TEST_JAVA17_HOME")
+    root, _, _, _, port = project_fixture(tmp_path, system, False)
+    cache = tmp_path / "cache"
+    env = dict(os.environ, JAVA_HOME=java17, XDG_CACHE_HOME=str(cache), LOCALAPPDATA=str(cache),
+               MAVEN_ARGS="--offline", GRADLE_ARGS="--offline")
+    common = dict(project_path=str(root), java_home=java17, build_java_home=java17)
+
+    async def scenario():
+        with (tmp_path / "stderr.log").open("w") as log:
+            for override in (java8, ""):
+                async with open_mcp_session(log, environment=dict(env, JOLINK_WORKER_JAVA_HOME=override)) as session:
+                    try:
+                        tested = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                        app = await call_workflow(session, "java_application", dict(common, action="launch",
+                            main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
+                        if override:
+                            for result in (tested, app["launch_error"]):
+                                assert result["error_code"] == "JDT_WORKER_JDK_IDENTITY_MISMATCH", result
+                                d = result["diagnostic"]
+                                assert d["environment"]["build_jdk"]["major"] == 17
+                                worker = d["environment"]["worker_java"]
+                                assert worker["source"] == "JOLINK_WORKER_JAVA_HOME"
+                                assert worker["major"] == 8 < worker["required_minimum"]
+                                assert "Unset JOLINK_WORKER_JAVA_HOME" in d["suggested_next_step"]
+                                assert "build_java_home" in d["suggested_next_step"]
+                                archived = json.loads(Path(d["diagnostic_file"]).read_text(encoding="utf-8"))
+                                assert archived["diagnostic"]["environment"] == {"worker_java": worker}
+                            assert not tested["diagnostic"]["environment"]["test_jvm"]["started"]
+                            continue
+                        assert tested["passed"] and app["startup_state"] == "ready"
+                        restart = await call_workflow(session, "java_application",
+                            dict(action="restart", project_path=str(root), hotswap=False))
+                        assert restart["applied"] and restart["compiled_source_count"] == 0
+                        with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
+                            assert reply.read() == b"A"
+                    finally:
+                        await session.call_tool("java_application", {"action": "stop"})
 
     anyio.run(scenario)
 

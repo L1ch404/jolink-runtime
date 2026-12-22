@@ -254,6 +254,19 @@ macOS/Linux: $XDG_CACHE_HOME/jolink-runtime/logs/mcp.log
 默认 `WARNING`；`INFO` 增加编译/缓存/生命周期摘要，`DEBUG` 更详细，`OFF` 关闭。
 日志分享前检查并脱敏，尤其是公司项目路径、配置和应用输出。
 
+失败时先看返回的 `diagnostic`。后台任务可在 `java_status(action=status)` 查看对应操作的摘要；
+如果 `outcome=unknown`，操作可能已经执行，先核对实际行为，不要自动重复求值或热替换。
+出现 `diagnostic_file` 时，它指向独立保存的本地 `summary.json`。不要直接公开原始归档。
+
+可用随包提供的 `jolink-diagnostics` 生成 GitHub Issue 草稿。以下命令在仓库根目录使用当前源码：
+
+```sh
+uvx --from . jolink-diagnostics "/path/to/summary.json" --output issue.md
+```
+
+命令只读取指定的摘要，按选定字段生成 Markdown，不附带原始日志、源码、求值表达式或本机路径，
+也不会上传。省略 `--output` 可直接预览。分享前请检查内容，补充复现步骤和预期结果。
+
 `java_status(action=status)` 默认只返回就绪状态、进程/调试状态、当前操作和最近更新/测试摘要。
 `java_status(action=status, details=true)` 按需读取当前启动错误、完整 `last_reload`、编译缓存和内部耗时。
 `launch/restart` 在同步等待内完成时，本身就返回本次详细结果；可选字段主要用于超时转后台后读取结果。

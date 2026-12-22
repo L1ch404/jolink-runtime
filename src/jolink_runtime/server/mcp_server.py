@@ -22,6 +22,7 @@ from .. import __version__
 from ..core.dispatcher import Dispatcher, runtime_operation
 from ..core.json_values import json_values
 from ..core.wait_state import WaitControl
+from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload
 from ..launch.application_wait import WAIT_NEXT_STEP
 from .http_trigger import (
     HTTPTriggerControl,
@@ -195,18 +196,6 @@ def _invalid_argument_payload(
     }:
         payload["expected"] = error.validator_value
     return payload
-
-
-def _execution_error_payload(error: Exception) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "error": f"{type(error).__name__}: {error}",
-        "error_code": "MCP_DISPATCH_FAILED",
-        "retryable": False,
-        "suggested_next_step": (
-            "Check the server's stderr logs and java_runtime status before retrying."
-        ),
-    }
 
 
 def _argument_parsing_error_payload(_error: Exception) -> dict[str, Any]:
@@ -548,17 +537,27 @@ class RuntimeMCPBoundary:
         """Ignore unused top-level fields and annotate this call's response only."""
         args = dict(arguments or {})
         schema = _TOOL_INPUT_SCHEMAS.get(name)
-        accepted = schema["properties"].keys() if schema else args.keys()
+        if schema is None:
+            raise ValueError(f"Unknown tool: {name}")
+        accepted = schema["properties"].keys()
         if name == "java_fast_test" and args.get("action") in ("result", "cancel"):
             accepted = {"action", "test_run_id"}
         ignored = sorted(set(args) - accepted)
         for key in ignored:
             args.pop(key)
-        result = await self._call_tool(name, args, request_id=request_id)
-        if not ignored:
+        try:
+            result = await self._call_tool(name, args, request_id=request_id)
+        except Exception as error:
+            return _call_tool_result(_execution_error_payload(error, name))
+        debug_failure = result.isError and (name == "java_debugger" or (
+            name == "java_application" and args.get("action") in ("attach", "detach")))
+        if not ignored and not debug_failure:
             return result
         payload = dict(result.structuredContent or {})
-        payload["ignored_arguments"] = ignored
+        if debug_failure:
+            payload = debugger_failure(args.get("action"), payload)
+        if ignored:
+            payload["ignored_arguments"] = ignored
         return _call_tool_result(payload)
 
     async def _call_tool(
@@ -709,8 +708,7 @@ class RuntimeMCPBoundary:
         except (TypeError, ValueError) as error:
             payload = _argument_parsing_error_payload(error)
         except Exception as error:
-            logger.exception("mcp.tool.dispatch_failed tool=%s", name)
-            payload = _execution_error_payload(error)
+            payload = _execution_error_payload(error, name)
 
         payload = _normalize_mcp_payload(name, args, payload)
         if name == "java_application":
@@ -722,9 +720,12 @@ class RuntimeMCPBoundary:
                     failure.pop("native_failure", None)
                     failure.pop("bootstrap_log_tail", None)
                     failure = {"diagnostic": diagnostic, **failure}
-                # A synchronous response can be clipped by the client. Keep failure evidence first.
-                prefix = {k: payload[k] for k in ("ok", "error_code", "attempt_id", "reload_id") if k in payload}
-                payload = {**prefix, "launch_error": failure, **{k: v for k, v in payload.items() if k != "launch_error"}}
+                payload["launch_error"] = failure
+            if "launch_error" in payload or "jdwp_error_code" in payload:
+                # Keep the outcome and fallback reason visible on clients that clip replies.
+                first = ("ok", "error_code", "attempt_id", "reload_id", "applied", "apply_method",
+                         "restart_reason", "jdwp_error_code", "jdwp_error_name", "jdwp_error_reason", "launch_error")
+                payload = {**{k: payload[k] for k in first if k in payload}, **payload}
         request_needs_runtime = (
             wait_for_application and bool(args.get("project_path"))
         )
@@ -1030,15 +1031,11 @@ class RuntimeMCPBoundary:
                 ),
             })
         except Exception as error:
-            logger.exception(
-                "mcp.wait_event.background_failed wait_handle=%s",
-                control.wait_handle,
-            )
             self._cancel_http_trigger(
                 control,
                 reason="runtime_wait_worker_failed",
             )
-            control.publish_result(_execution_error_payload(error))
+            control.publish_result(_execution_error_payload(error, "wait_event"))
         finally:
             control.mark_worker_done()
             self._background_wait_finished(control)
@@ -1309,8 +1306,7 @@ class RuntimeMCPBoundary:
             except (TypeError, ValueError) as error:
                 return _call_tool_result(_argument_parsing_error_payload(error))
             except Exception as error:
-                logger.exception("mcp.wait_event.dispatch_failed")
-                return _call_tool_result(_execution_error_payload(error))
+                return _call_tool_result(_execution_error_payload(error, "wait_event"))
             finally:
                 self._clear_waiter(control)
 

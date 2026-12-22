@@ -295,10 +295,10 @@ def test_dispatcher_preserves_runtime_error_crash_and_unknown_payloads() -> None
         "error": "cannot read log",
         "error_code": "LOG_READ_FAILED",
     }
-    assert dispatcher.dispatch("java_runtime", {"action": "status"}) == {
-        "ok": False,
-        "error": "ValueError: broken status",
-    }
+    failed = dispatcher.dispatch("java_runtime", {"action": "status"})
+    assert not failed["ok"] and failed["error_code"] == "MCP_DISPATCH_FAILED"
+    assert failed["diagnostic"]["error_type"] == "ValueError"
+    assert "broken status" not in str(failed)
     assert dispatcher.dispatch("java_runtime", {"action": "unknown"}) == {
         "ok": False,
         "error": "Unknown action: unknown",
@@ -406,6 +406,26 @@ def test_product_restart_rejects_project_path_before_runtime_allocation() -> Non
     assert result["argument"] == "project_path"
     assert "current project session" in result["error"]
     assert sessions.session_keys == ()
+
+
+def test_restart_path_matches_only_the_project_in_this_session(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    sessions = SessionManager(_RoutingRuntime)
+    runtime = sessions.get_runtime("current")
+    runtime._last_project_request = dispatcher_module.parse_project_launch_request({
+        "action": "run", "project_path": str(tmp_path), "main_class": "example.App"})
+    runtime._last_direct_action = None
+    dispatcher = Dispatcher(sessions)
+    args = {"action": "restart", "project_path": "."}
+    assert not dispatcher.dispatch("java_application", args, session_key="other")["ok"]
+    for change in ({"project_path": "different"}, {"project_path": " "}, {"main_class": "Other"},
+                   {"jar_path": "wrong.jar"}, {"build_java_home": "not-a-jdk"}):
+        rejected = dispatcher.dispatch("java_application", {**args, **change}, session_key="current")
+        assert not rejected["ok"] and rejected["error_code"] == "INVALID_ARGUMENT"
+    assert not runtime.calls
+    matched = dispatcher.dispatch("java_application", args, session_key="current")
+    assert matched["ok"] and [name for name, _ in runtime.calls] == ["restart"]
+    assert not hasattr(runtime.calls[0][1], "project_path")
 
 
 def test_java_processes_preserves_full_bool_coercion(monkeypatch) -> None:

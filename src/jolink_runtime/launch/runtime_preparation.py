@@ -6,11 +6,37 @@ import logging
 import threading
 from concurrent.futures import Future, TimeoutError
 
+from ..diagnostics.report import event
 from .lombok_agent import ensure_agent
 from .runtime_install import PreparationCancelled, check_cancelled, error_details, progress_context
 
 logger = logging.getLogger(__name__)
 _active = None
+
+
+def _preparation_failure(error, progress):
+    """One terminal report per preparation, not one per retry or waiting client."""
+    details = error_details(error)
+    download = progress.get("failed_phase")
+    phase = progress.get("phase", "worker_java" if str(getattr(error, "error_code", "")).startswith("JDT_WORKER")
+                         else "runtime_preparation")
+    stage = "runtime_download" if download else "runtime_preparation"
+    cause = details.get("cause_type", details["type"])
+    code = getattr(error, "error_code", "RUNTIME_PREPARATION_FAILED")
+    context = getattr(error, "context", {})
+    if worker := context.get("worker_java"):
+        return event("runtime", stage, code, str(error), category="environment",
+                     phase=phase, environment={"worker_java": worker},
+                     suggested_next_step=context["suggested_next_step"])
+    summary = f"{phase} failed: {cause}."
+    fields = {k: progress[k] for k in ("current_artifact", "source", "attempt", "failed_phase",
+              "downloaded_bytes", "total_bytes") if k in progress}
+    if status := details.get("code"):
+        fields["http_status"] = status
+        summary += f" HTTP {status}."
+    fields.update({k: details[k] for k in ("errno", "winerror") if k in details})
+    return event("runtime", stage, code, summary, category="environment" if download else "unknown",
+                 phase=phase, cause_type=cause, **fields)
 
 
 class RuntimePreparation:
@@ -50,6 +76,9 @@ class RuntimePreparation:
         logger.info("jdt.preparation.started")
         try:
             candidate = JdtCandidate.load_product()
+            # Resolving an installed JVM isn't download progress.
+            with self._lock:
+                self._progress = {"state": "preparing"}
             runtime = candidate.select_worker_java()
             if self.cancelled.is_set():
                 raise PreparationCancelled("Runtime preparation was cancelled.")
@@ -61,10 +90,15 @@ class RuntimePreparation:
             future.set_exception(error)
             logger.info("jdt.preparation.cancelled")
         except Exception as error:
-            with self._lock:
-                self._progress.update(state="failed", error=error_details(error))
-            future.set_exception(error)
-            logger.exception("jdt.preparation.failed")
+            try:
+                diagnostic = _preparation_failure(error, self._progress)
+                if isinstance(getattr(error, "context", None), dict):
+                    error.context["diagnostic"] = diagnostic
+                with self._lock:
+                    self._progress.update(state="failed", error=error_details(error), diagnostic=diagnostic)
+            finally:
+                future.set_exception(error)  # Diagnostic I/O must never strand a waiting client.
+            logger.error("jdt.preparation.failed error=%s", type(error).__name__)
         else:
             # The shared JDT/JRE future is already ready. Only a Lombok build
             # needs this optional download and can retry it on demand.
@@ -74,7 +108,8 @@ class RuntimePreparation:
             except PreparationCancelled:
                 logger.info("lombok.prefetch.cancelled")
             except Exception as error:
-                logger.warning("lombok.prefetch.failed; will retry on demand: %s", error)
+                # Optional warmup: only an actual Lombok build should consume an archive slot.
+                logger.warning("lombok.prefetch.failed; will retry on demand: %s", type(error).__name__)
         finally:
             progress_context.reset(token)
 

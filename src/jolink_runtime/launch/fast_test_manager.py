@@ -2035,6 +2035,8 @@ class FastTestManager:
     @staticmethod
     def _error_next_step(error: BaseException) -> str:
         code = str(getattr(error, "error_code", ""))
+        if hint := getattr(error, "context", {}).get("suggested_next_step"):
+            return hint
         if getattr(error, "context", {}).get("source_rewrite"):
             return "Disable in-place patching in the selected build configuration before retrying."
         if isinstance(error, ProbeConfigurationChanged):

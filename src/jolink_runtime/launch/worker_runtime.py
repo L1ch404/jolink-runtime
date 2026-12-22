@@ -108,7 +108,7 @@ def managed_worker_java_home() -> Path:
             raise WorkerRuntimeError("Worker Java runtime archive checksum mismatch.") from error
         except (OSError, ValueError, http.client.HTTPException, tarfile.TarError, zipfile.BadZipFile) as error:
             details = error_details(error)
-            logger.exception("jdt.worker.runtime.install_failed details=%s", details)
+            logger.error("jdt.worker.runtime.install_failed details=%s", details)
             raise WorkerRuntimeError(
                 "Unable to install the private Worker Java runtime. Prepare the Worker offline bundle "
                 "or set JOLINK_WORKER_JAVA_HOME to an installed compatible Java runtime."

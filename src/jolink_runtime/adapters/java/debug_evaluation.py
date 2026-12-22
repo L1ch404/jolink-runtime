@@ -258,6 +258,7 @@ class DebugEvaluation:
             runtime._invalidate_suspension()
             return RuntimeResult(ok=False, error=str(error), data={**context,
                 "error_code": "EVALUATION_OUTCOME_UNKNOWN", "execution_completed": None,
+                "retryable": False, "cause_type": error.cause_type,
                 "valid_while_suspended": False, "debug_state": "unknown",
                 "suggested_next_step": "Evaluation may still be running. Do not automatically retry it; inspect or clean up the debug session.",
             })
@@ -265,7 +266,10 @@ class DebugEvaluation:
             return RuntimeResult(ok=False, error=str(error), data={**context,
                 "error_code": error.error_code, **error.context})
         except (JDWPError, RuntimeError, OSError) as error:
-            return RuntimeResult(ok=False, error=str(error), data={**context, "error_code": "EVALUATION_FAILED"})
+            return RuntimeResult(ok=False, error=str(error), data={
+                **context, "error_code": "EVALUATION_FAILED", "cause_type": type(error).__name__,
+                **(error.details if isinstance(error, JDWPError) else {}),
+            })
         finally:
             if vm is not None:
                 # Each invocation owns its instance. Escaped closures keep their

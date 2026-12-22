@@ -73,6 +73,7 @@ from .process_manager import (
 )
 from ...launch.application_completion import ApplicationCompleted, direct_completion
 from ...diagnostics.logs import redact_line
+from ...diagnostics.jdwp import jdwp_fields, jdwp_label
 from ...diagnostics.report import direct_exit
 
 logger = logging.getLogger(__name__)
@@ -1823,7 +1824,7 @@ class JavaRuntime(Runtime):
             try:
                 err, _ = self._jdwp.command(Cmd.VM, 9)
                 if err:
-                    return RuntimeResult(ok=False, error=f"VM resume before detach failed (err {err})")
+                    return RuntimeResult(ok=False, error=f"VM resume before detach failed (err {jdwp_label(err)})")
             except Exception as e:
                 return RuntimeResult(ok=False, error=f"VM resume before detach failed: {e}")
         self._invalidate_suspension()
@@ -2814,7 +2815,7 @@ class JavaRuntime(Runtime):
                         payload = struct.pack(">BI", EventKind.BREAKPOINT, remote_id)
                         err, _ = jdwp.command(Cmd.EVENT, 2, payload)
                         if err:
-                            clear_error = f"Clear breakpoint failed (err {err})"
+                            clear_error = f"Clear breakpoint failed (err {jdwp_label(err)})"
                             break
                         self._armed_breakpoint_requests.pop(remote_id, None)
                         cleared_remote_ids.append(remote_id)
@@ -2868,7 +2869,7 @@ class JavaRuntime(Runtime):
                 "java_runtime.breakpoint.failed operation=%s class_pattern=%s line=%s error=%s",
                 action.bp_action, action.class_pattern or "-", action.line or "-", e,
             )
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details)
 
     def exception(self, action: RuntimeAction) -> RuntimeResult:
         if not self._proc.is_running:
@@ -2985,7 +2986,7 @@ class JavaRuntime(Runtime):
                         payload = struct.pack(">BI", EventKind.EXCEPTION, remote_id)
                         err, _ = jdwp.command(Cmd.EVENT, 2, payload)
                         if err:
-                            clear_error = f"Clear exception event failed (err {err})"
+                            clear_error = f"Clear exception event failed (err {jdwp_label(err)})"
                             break
                         self._armed_exception_requests.pop(remote_id, None)
                         cleared_remote_ids.append(remote_id)
@@ -3033,7 +3034,7 @@ class JavaRuntime(Runtime):
                 "java_runtime.exception.failed operation=%s exception_class=%s error=%s",
                 action.exception_action, action.exception_class or "-", e,
             )
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details)
 
     def _arm_debug_requests(
         self,
@@ -3177,9 +3178,10 @@ class JavaRuntime(Runtime):
                 if err or len(data) < 4:
                     return RuntimeResult(
                         ok=False,
-                        error=f"Arm breakpoint failed (err {err})",
+                        error=f"Arm breakpoint failed (err {jdwp_label(err)})",
                         data={
                             "error_code": "ARM_BREAKPOINT_FAILED",
+                            **jdwp_fields(err),
                             "breakpoint_id": breakpoint_id,
                             "retryable": True,
                             "suggested_next_step": (
@@ -3234,9 +3236,10 @@ class JavaRuntime(Runtime):
                 if err or len(data) < 4:
                     return RuntimeResult(
                         ok=False,
-                        error=f"Arm exception event failed (err {err})",
+                        error=f"Arm exception event failed (err {jdwp_label(err)})",
                         data={
                             "error_code": "ARM_EXCEPTION_EVENT_FAILED",
+                            **jdwp_fields(err),
                             "request_id": request_id,
                             "retryable": True,
                             "suggested_next_step": (
@@ -3290,7 +3293,7 @@ class JavaRuntime(Runtime):
                         "event_kind": "breakpoint",
                         "breakpoint_id": breakpoint_id,
                         "jdwp_request_id": remote_id,
-                        "error": f"Clear failed (err {err})",
+                        "error": f"Clear failed (err {jdwp_label(err)})",
                     })
 
             for remote_id, request_id in armed_exceptions.items():
@@ -3304,7 +3307,7 @@ class JavaRuntime(Runtime):
                         "event_kind": "exception",
                         "request_id": request_id,
                         "jdwp_request_id": remote_id,
-                        "error": f"Clear failed (err {err})",
+                        "error": f"Clear failed (err {jdwp_label(err)})",
                     })
 
             # A command/reply round trip is a protocol barrier: events already
@@ -3313,7 +3316,7 @@ class JavaRuntime(Runtime):
             if err:
                 failures.append({
                     "event_kind": "barrier",
-                    "error": f"VM.Version barrier failed (err {err})",
+                    "error": f"VM.Version barrier failed (err {jdwp_label(err)})",
                 })
 
             for composite in jdwp.drain_events():
@@ -3594,7 +3597,7 @@ class JavaRuntime(Runtime):
                 "threads": rows,
             })
         except (JDWPError, RuntimeError) as e:
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details if isinstance(e, JDWPError) else {})
 
     def stack(self, action: RuntimeAction) -> RuntimeResult:
         try:
@@ -3616,7 +3619,7 @@ class JavaRuntime(Runtime):
                 "frames": [self._public_frame(frame) for frame in frames],
             })
         except (JDWPError, RuntimeError) as e:
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details if isinstance(e, JDWPError) else {})
 
     def variables(self, action: RuntimeAction) -> RuntimeResult:
         try:
@@ -3646,10 +3649,10 @@ class JavaRuntime(Runtime):
                 return RuntimeResult(
                     ok=False,
                     error=(
-                        f"VariableTable failed (err {err}); compile the class "
-                        "with debug variable information (-g)"
+                        f"VariableTable failed (err {jdwp_label(err)})"
+                        + ("; compile the class with debug variable information (-g)" if err == 101 else "")
                     ),
-                    data={"frame": self._public_frame(frame)},
+                    data={"frame": self._public_frame(frame), **jdwp_fields(err)},
                 )
             variables = self._visible_variables_for_location(
                 variable_data, frame["location_index"]
@@ -3716,7 +3719,7 @@ class JavaRuntime(Runtime):
                                     f"({value_count} value(s) for {len(variables)} variable(s))"
                                 )
                 else:
-                    getvalues_error = f"StackFrame/GetValues failed (err {err})"
+                    getvalues_error = f"StackFrame/GetValues failed (err {jdwp_label(err)})"
 
                     for variable in variables:
                         variable.error = getvalues_error
@@ -3761,7 +3764,7 @@ class JavaRuntime(Runtime):
                 "getvalues_error": getvalues_error,
             })
         except (JDWPError, RuntimeError) as e:
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details if isinstance(e, JDWPError) else {})
 
     def evaluate(self, action: RuntimeAction) -> RuntimeResult:
         from .debug_evaluation import DebugEvaluation
@@ -3778,9 +3781,10 @@ class JavaRuntime(Runtime):
             if err:
                 return RuntimeResult(
                     ok=False,
-                    error=f"{resume_scope} resume failed (err {err})",
+                    error=f"{resume_scope} resume failed (err {jdwp_label(err)})",
                     data={
                         "error_code": "resume_failed",
+                        **jdwp_fields(err),
                         **self._snapshot_context(snapshot),
                         "resume_scope": resume_scope,
                         "suggested_next_step": (
@@ -3810,7 +3814,7 @@ class JavaRuntime(Runtime):
                 "suggested_next_step": _TWO_PHASE_WAIT_NEXT_STEP,
             })
         except (JDWPError, RuntimeError) as e:
-            return RuntimeResult(ok=False, error=str(e))
+            return RuntimeResult(ok=False, error=str(e), data=e.details if isinstance(e, JDWPError) else {})
 
     def cleanup_debug_state(self, action: RuntimeAction) -> RuntimeResult:
         """Best-effort recovery for dirty dogfood debug state."""
@@ -3870,7 +3874,7 @@ class JavaRuntime(Runtime):
                         "event_kind": "breakpoint",
                         "breakpoint_id": breakpoint_id,
                         "jdwp_request_id": remote_id,
-                        "error": f"Clear breakpoint failed (err {err})",
+                        "error": f"Clear breakpoint failed (err {jdwp_label(err)})",
                     })
 
             for remote_id, request_id in list(
@@ -3883,7 +3887,7 @@ class JavaRuntime(Runtime):
                         "event_kind": "exception",
                         "request_id": request_id,
                         "jdwp_request_id": remote_id,
-                        "error": f"Clear exception event failed (err {err})",
+                        "error": f"Clear exception event failed (err {jdwp_label(err)})",
                     })
 
             if (
@@ -3893,14 +3897,14 @@ class JavaRuntime(Runtime):
             ):
                 err, scope = self._resume_snapshot(jdwp, self._active_suspension)
                 if err:
-                    warnings.append(f"{scope} resume failed (err {err})")
+                    warnings.append(f"{scope} resume failed (err {jdwp_label(err)})")
                 else:
                     self._active_suspension.resumed = True
                     resumed_active_suspension = True
 
             err, _ = jdwp.command(Cmd.VM, 9)
             if err:
-                warnings.append(f"Emergency VM.Resume failed (err {err})")
+                warnings.append(f"Emergency VM.Resume failed (err {jdwp_label(err)})")
             else:
                 emergency_vm_resume = True
 
@@ -4815,7 +4819,7 @@ class JavaRuntime(Runtime):
     ) -> tuple[str | None, str | None]:
         err, data = jdwp.command(Cmd.REF_TYPE, 7, ids.pack_ref(class_id))
         if err:
-            return None, f"ReferenceType.SourceFile failed (err {err})"
+            return None, f"ReferenceType.SourceFile failed (err {jdwp_label(err)})"
         if len(data) < 4:
             return None, "ReferenceType.SourceFile reply too short"
         length = struct.unpack_from(">I", data, 0)[0]
@@ -4857,9 +4861,10 @@ class JavaRuntime(Runtime):
         if err:
             return None, RuntimeResult(
                 ok=False,
-                error=f"AllClasses failed (err {err})",
+                error=f"AllClasses failed (err {jdwp_label(err)})",
                 data={
                     "error_code": "ALL_CLASSES_FAILED",
+                    **jdwp_fields(err),
                     "retryable": True,
                     "suggested_next_step": "Retry after the JVM is reachable, or restart/attach again.",
                 },
@@ -4995,9 +5000,10 @@ class JavaRuntime(Runtime):
         if err:
             return [], RuntimeResult(
                 ok=False,
-                error=f"Methods failed (err {err})",
+                error=f"Methods failed (err {jdwp_label(err)})",
                 data={
                     "error_code": "METHODS_FAILED",
+                    **jdwp_fields(err),
                     "matched_class": candidate.name,
                     "line": 0,
                     "retryable": True,
@@ -5620,7 +5626,7 @@ class JavaRuntime(Runtime):
     ) -> tuple[int, int, str]:
         err, rt_data = jdwp.command(Cmd.OBJ_REF, 1, ids.pack_obj(obj_id))
         if err:
-            return 0, 0, f"ObjectReference.ReferenceType failed (err {err})"
+            return 0, 0, f"ObjectReference.ReferenceType failed (err {jdwp_label(err)})"
         expected_len = 1 + ids.reference_type_id_size
         if len(rt_data) < expected_len:
             return 0, 0, "ObjectReference.ReferenceType reply too short"
@@ -5639,7 +5645,7 @@ class JavaRuntime(Runtime):
     ) -> tuple[str, str]:
         err, sig_data = jdwp.command(Cmd.REF_TYPE, 1, ids.pack_ref(ref_type_id))
         if err:
-            return "", f"ReferenceType.Signature failed (err {err})"
+            return "", f"ReferenceType.Signature failed (err {jdwp_label(err)})"
         if len(sig_data) < 4:
             return "", "ReferenceType.Signature reply too short"
         slen = struct.unpack_from(">I", sig_data, 0)[0]
@@ -5669,7 +5675,7 @@ class JavaRuntime(Runtime):
     ) -> tuple[list[dict[str, Any]], str]:
         err, f_data = jdwp.command(Cmd.REF_TYPE, 4, ids.pack_ref(ref_type_id))
         if err:
-            return [], f"ReferenceType.Fields failed (err {err})"
+            return [], f"ReferenceType.Fields failed (err {jdwp_label(err)})"
         if len(f_data) < 4:
             return [], "ReferenceType.Fields reply too short"
 
@@ -5818,7 +5824,7 @@ class JavaRuntime(Runtime):
 
         err, values_data = jdwp.command(Cmd.OBJ_REF, 2, payload)
         if err:
-            return {}, f"ObjectReference.GetValues failed (err {err})"
+            return {}, f"ObjectReference.GetValues failed (err {jdwp_label(err)})"
         if len(values_data) < 4:
             return {}, "ObjectReference.GetValues reply too short"
 
@@ -5978,7 +5984,7 @@ class JavaRuntime(Runtime):
                 result: dict[str, Any] = self._expanded_value_base(obj_id, "object")
                 result["_class"] = sig
                 if err:
-                    result["_error"] = f"ReferenceType.Fields failed (err {err})"
+                    result["_error"] = f"ReferenceType.Fields failed (err {jdwp_label(err)})"
                 return result
 
             field_count = struct.unpack_from(">I", f_data, 0)[0]
@@ -6008,7 +6014,7 @@ class JavaRuntime(Runtime):
             if err:
                 result = self._expanded_value_base(obj_id, "object")
                 result["_class"] = sig
-                result["_error"] = f"ObjectReference.GetValues failed (err {err})"
+                result["_error"] = f"ObjectReference.GetValues failed (err {jdwp_label(err)})"
                 return result
 
             value_count = struct.unpack_from(">I", gv_data, 0)[0]
@@ -6045,7 +6051,7 @@ class JavaRuntime(Runtime):
     ) -> tuple[int, str]:
         err, len_data = jdwp.command(Cmd.ARRAY, 1, ids.pack_obj(arr_id))
         if err:
-            return 0, f"ArrayReference.Length failed (err {err})"
+            return 0, f"ArrayReference.Length failed (err {jdwp_label(err)})"
         if len(len_data) < 4:
             return 0, "ArrayReference.Length reply too short"
         return struct.unpack_from(">I", len_data, 0)[0], ""
@@ -6062,7 +6068,7 @@ class JavaRuntime(Runtime):
         payload = ids.pack_obj(arr_id) + struct.pack(">II", 0, requested_len)
         err, ev_data = jdwp.command(Cmd.ARRAY, 2, payload)
         if err:
-            return [], 0, f"ArrayReference.GetValues failed (err {err})"
+            return [], 0, f"ArrayReference.GetValues failed (err {jdwp_label(err)})"
         if len(ev_data) < 5:
             return [], 0, "ArrayReference.GetValues reply too short"
 
@@ -6637,11 +6643,11 @@ class JavaRuntime(Runtime):
                     result["truncated"] = False
                     result["item_limit"] = item_limit
                     return self._mark_value_state(
-                        result, "unavailable", f"ArrayReference.Length failed (err {err})"
+                        result, "unavailable", f"ArrayReference.Length failed (err {jdwp_label(err)})"
                     )
                 result: dict[str, Any] = self._expanded_value_base(arr_id, "array")
                 result["_length"] = "?"
-                result["_error"] = f"length failed (err {err})"
+                result["_error"] = f"length failed (err {jdwp_label(err)})"
                 return result
             total_len = struct.unpack_from(">I", len_data, 0)[0]
 

@@ -265,13 +265,14 @@ class JdtReloadService:
             try:
                 jdwp.redefine_classes(definitions)
             except JDWPCommandRejected as error:
-                timing["jdwp_error_code"] = error.code
+                timing.update(error.details)
                 return replace_process("HOT_SWAP_REJECTED")
-            except JDWPCommandOutcomeUnknown:
+            except JDWPCommandOutcomeUnknown as error:
                 runtime._runtime_overlay_state = "unknown"
                 return RuntimeResult(ok=False, error="The JVM did not confirm HotSwap.", data={
                     **timing, "error_code": "HOT_SWAP_OUTCOME_UNKNOWN", "applied": None,
-                    "suggested_next_step": "Call restart with hotswap=false to establish the application's code state.",
+                    "retryable": False, "cause_type": error.cause_type,
+                    "suggested_next_step": "Do not repeat HotSwap. Verify the running behavior or restart with hotswap=false to establish the code state.",
                 })
             apply_ms = round((time.monotonic() - started) * 1000, 1)
         # Compiled outputs are already on disk; only nonempty definitions were

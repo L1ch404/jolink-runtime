@@ -1,6 +1,7 @@
 """Real MCP -> persistent JDT -> HotSwap or new JVM, verified by HTTP."""
 
 import http.client
+import json
 import os
 import time
 from pathlib import Path
@@ -94,6 +95,10 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 edit("45", "public static int extra;")
                 pid, structural = await restarted("45", "restart", previous_pid=pid)
                 assert structural["restart_reason"] == "HOT_SWAP_REJECTED", structural
+                assert "diagnostic" not in structural
+                recovered = json.loads(Path(structural["fallback_file"]).read_text(encoding="utf-8"))
+                assert recovered["outcome"] == "recovered" and recovered["diagnostic"]["applied"]
+                assert recovered["jdwp_error_code"] == structural["jdwp_error_code"]
                 assert structural["compiled_source_count"] >= 1, structural
                 assert structural["build_kind"] == "INCREMENTAL", structural
                 edit("46", "public static int extra;")

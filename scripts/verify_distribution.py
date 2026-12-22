@@ -577,6 +577,23 @@ def verify_discovery_hook(server: Path, directory: Path) -> None:
     assert "java_fast_test" in hint, hint
 
 
+def verify_diagnostics(server: Path, directory: Path) -> None:
+    """The installed CLI must export usable call sites without copying private evidence."""
+    command = server.with_name("jolink-diagnostics" + server.suffix)
+    index = directory / "summary.json"
+    draft = directory / "issue.md"
+    frame = "jolink_runtime.core.dispatcher:dispatch:341"
+    index.write_text(json.dumps({
+        "operation": "java_status", "error_code": "MCP_DISPATCH_FAILED", "outcome": "failed",
+        "diagnostic": {"stage": "mcp_dispatch", "summary": "private-marker"},
+        "frames": [frame, "/private-marker/dispatcher.py:341"],
+    }), encoding="utf-8")
+    subprocess.run([command, index, "--output", draft], cwd=directory, env=clean_server_environment(),
+                   check=True, capture_output=True, timeout=15)
+    text = draft.read_text(encoding="utf-8")
+    assert "MCP_DISPATCH_FAILED" in text and frame in text and "private-marker" not in text
+
+
 def validate_legal_materials() -> None:
     distribution = importlib.metadata.distribution("jolink-runtime")
     notice = next((file for file in distribution.files or ()
@@ -609,6 +626,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="jolink-dist-") as temporary:
         directory = Path(temporary).resolve()
         verify_discovery_hook(server, directory)
+        verify_diagnostics(server, directory)
         compile_fixture(directory)
         stderr_path = directory / "mcp-stderr.log"
         try:
@@ -649,6 +667,7 @@ def main() -> None:
         "verified": [
             "packaged_licenses_and_sources_index",
             "installed_discovery_hook",
+            "installed_diagnostics_export",
             "initialize",
             "tools/list",
             "launch",

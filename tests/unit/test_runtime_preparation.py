@@ -214,6 +214,8 @@ def test_lombok_prefetch_is_optional_and_does_not_hold_the_runtime(monkeypatch, 
 
     monkeypatch.setattr(JdtCandidate, "load_product", lambda: candidate)
     monkeypatch.setattr(runtime_preparation, "ensure_agent", prefetch)
+    archived = []
+    monkeypatch.setattr(runtime_preparation, "_preparation_failure", lambda *args: archived.append(args))
     monkeypatch.setattr(runtime_preparation, "_active", None)
     preparation = RuntimePreparation()
     try:
@@ -224,6 +226,7 @@ def test_lombok_prefetch_is_optional_and_does_not_hold_the_runtime(monkeypatch, 
         release.set()
         preparation._thread.join(3)
         assert "lombok.prefetch.failed" in caplog.text
+        assert not archived
         assert preparation.result() == (candidate, "jdk")
         assert preparation.snapshot(requested=True) is None
         assert calls == [1]

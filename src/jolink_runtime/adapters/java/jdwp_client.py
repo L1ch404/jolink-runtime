@@ -23,6 +23,8 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
+from ...diagnostics.jdwp import jdwp_fields
+
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +33,10 @@ class JDWPError(Exception):
     def __init__(self, code: int, message: str = ""):
         self.code = code
         self.message = message
-        super().__init__(f"JDWP error {code}: {message}")
+        self.details = jdwp_fields(code)
+        label = self.details.get("jdwp_error_name")
+        title = f"JDWP error {code}" + (f" ({label})" if label else "")
+        super().__init__(f"{title}: {message or self.details.get('jdwp_error_reason', '')}")
 
 
 class JDWPCommandRejected(JDWPError):

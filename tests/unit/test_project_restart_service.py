@@ -292,6 +292,8 @@ def test_output_only_post_apply_failure_does_not_claim_jvm_redefinition(running)
     result = finish(running)
     assert result["ok"] and result["applied"] and result["status"] == "updated", result
     assert result["apply_method"] == "class_output" and result["post_apply_state"] == "incomplete"
+    assert result["diagnostic"]["outcome"] == "applied"
+    assert not result["diagnostic"]["retryable"]
     assert "first loading" in result["warnings"][0] and "JVM accepted" not in result["warnings"][0]
     running.replace.assert_not_called()
     running.jdwp.redefine_classes.assert_not_called()
@@ -313,6 +315,8 @@ def test_unknown_hotswap_is_not_treated_as_rejection(running):
     result = finish(running)
     assert not result["ok"] and result["applied"] is None, result
     assert result["error_code"] == "HOT_SWAP_OUTCOME_UNKNOWN", result
+    assert result["diagnostic"]["outcome"] == "unknown"
+    assert result["diagnostic"]["applied"] is None and not result["diagnostic"]["retryable"]
     assert "hotswap=false" in result["suggested_next_step"]
     running.replace.assert_not_called()
 
@@ -322,6 +326,18 @@ def test_start_failure_is_reported_not_promoted(running):
     result = finish(running, hotswap=False)
     assert not result["ok"] and not result["applied"], result
     assert result["error_code"] == "JVM_START_FAILED"
+
+
+def test_hotswap_rejection_does_not_replace_early_restart_failure(running):
+    running.jdwp.redefine_classes.side_effect = JDWPCommandRejected(
+        64, command_set=1, command=18, operation="redefine_classes")
+    # The launcher can also fail before there is a nested launch attempt.
+    running.replace.return_value = RuntimeResult(
+        ok=False, error="cannot start", data={"error_code": "JVM_START_FAILED"})
+    result = finish(running)
+    assert result["restart_reason"] == "HOT_SWAP_REJECTED" and result["jdwp_error_code"] == 64
+    assert result["diagnostic"]["stage"] == "app_launch"
+    assert "cannot start" in result["diagnostic"]["summary"]
 
 
 def test_cancel_while_compiling_leaves_jvm_unmodified(running):

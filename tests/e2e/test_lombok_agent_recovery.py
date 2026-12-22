@@ -1,5 +1,7 @@
 """A missing Worker agent must not persist as a project backend decision."""
+import json
 import sys
+from pathlib import Path
 from urllib.request import urlopen
 
 import anyio
@@ -68,9 +70,15 @@ main()
                             info = observation["compile_details"]
                             if restored:
                                 assert info["backend"] == "jdt" and "jdt_failure" not in info
+                                assert "fallback_file" not in info
                             else:
                                 assert info["backend"] == system + "_native"
                                 assert info["jdt_failure"]["error_code"] == "LOMBOK_AGENT_UNAVAILABLE"
+                                archive = json.loads(Path(info["fallback_file"]).read_text(encoding="utf-8"))
+                                assert archive["error_code"] == "LOMBOK_AGENT_UNAVAILABLE"
+                                assert archive["outcome"] == "recovered"
+                        # Only the two real Lombok builds own archives, not the optional warmup or recovery.
+                        assert len(list((tmp_path / "cache").rglob("summary.json"))) == 2
                     finally:
                         await session.call_tool("java_application", {"action": "stop"})
     anyio.run(scenario)

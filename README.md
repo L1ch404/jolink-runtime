@@ -233,6 +233,23 @@ Read the local file at the path above when diagnosing joLink itself. A diagnosti
 failure never prevents the MCP server from starting. The file is limited to
 4 MiB with three rotated backups; stdout remains untouched.
 
+On failure, start with the returned `diagnostic` or the operation summary in
+`java_status(action=status)`. If `outcome=unknown`, the operation may already
+have taken effect. Verify behavior before repeating an evaluation or HotSwap.
+When present, `diagnostic_file` points to a local `summary.json`, not a public report.
+
+Use the bundled `jolink-diagnostics` command to draft a GitHub issue. From the
+repository root, run this against the current checkout:
+
+```sh
+uvx --from . jolink-diagnostics "/path/to/summary.json" --output issue.md
+```
+
+The command reads selected fields from the index only. It does not include raw
+logs, source, expressions or local paths, and never uploads anything. Omit
+`--output` to preview. Review the draft and add reproduction steps and expected
+behavior before sharing.
+
 `java_status(action=status)` is a compact overview: readiness, process/debug state,
 active operation and recent restart/Test summaries. Read `java_status(action=status, details=true)`
 for current launch errors, full `last_reload`, compiler/cache settings and timings.

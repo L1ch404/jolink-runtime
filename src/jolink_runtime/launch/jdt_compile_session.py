@@ -387,7 +387,7 @@ class JdtCandidate:
             raise
         except Exception as error:
             details = error_details(error)
-            logger.exception("jdt.install.failed artifact=%s details=%s", artifact_name, details)
+            logger.error("jdt.install.failed artifact=%s details=%s", artifact_name, details)
             raise JdtCompileError(
                 "JDT_CANDIDATE_INSTALL_FAILED",
                 "The locked JDT Candidate could not be installed.",
@@ -432,21 +432,27 @@ class JdtCandidate:
             ) from error
 
     def verify_worker_java(self, java_home: Path) -> WorkerJavaRuntime:
-        home = java_home.expanduser().resolve(strict=True)
+        home = java_home.expanduser().resolve(strict=False)
+
+        def mismatch(message, major=None):
+            override = self.lock.get("worker_runtime") == "temurin-21" and os.environ.get("JOLINK_WORKER_JAVA_HOME")
+            worker = {"major": major, "required_minimum": self.worker_java_minimum,
+                      "source": "JOLINK_WORKER_JAVA_HOME" if override else "candidate"}
+            hint = ("Unset JOLINK_WORKER_JAVA_HOME to use the managed runtime, or set it to "
+                    if override else "Use ")
+            hint += (f"a 64-bit Java {self.worker_java_minimum}+ runtime and restart joLink MCP. "
+                     "java_home and build_java_home do not select the Worker.")
+            return JdtCompileError("JDT_WORKER_JDK_IDENTITY_MISMATCH", message,
+                                   context={"worker_java": worker, "suggested_next_step": hint})
+
         executable = home / "bin" / (
             "java.exe" if os.name == "nt" else "java"
         )
         if not executable.is_file():
-            raise JdtCompileError(
-                "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                "The JDT Worker Java executable is unavailable.",
-            )
+            raise mismatch("The JDT Worker Java executable is unavailable.")
         if self.worker_java_sha256 is not None:
             if _sha256_file(executable) != self.worker_java_sha256:
-                raise JdtCompileError(
-                    "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                    "The JDT Worker JDK does not match the locked candidate.",
-                )
+                raise mismatch("The JDT Worker JDK does not match the locked candidate.")
         try:
             observed = subprocess.run(
                 [str(executable), "-XshowSettings:properties", "-version"],
@@ -458,37 +464,26 @@ class JdtCandidate:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise JdtCompileError(
-                "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                "The JDT Worker JDK version could not be verified.",
-            ) from error
+            raise mismatch("The JDT Worker JDK version could not be verified.") from error
         output = (observed.stderr or observed.stdout)
         match = re.search(
             r'version\s+"(?P<first>\d+)(?:\.(?P<second>\d+))?',
             output,
         )
         if match is None:
-            raise JdtCompileError(
-                "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                "The JDT Worker JDK version output is unrecognized.",
-            )
+            raise mismatch("The JDT Worker JDK version output is unrecognized.")
         major = int(match.group("first"))
         if major == 1 and match.group("second") is not None:
             major = int(match.group("second"))
         if major < self.worker_java_minimum:
-            raise JdtCompileError(
-                "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                "The JDT Worker JDK is older than the locked minimum.",
-            )
+            raise mismatch(f"JDT Worker Java {major} is below the required minimum of "
+                           f"Java {self.worker_java_minimum}.", major)
         data_model_match = re.search(
             r"(?m)^\s*sun\.arch\.data\.model\s*=\s*(32|64)\s*$",
             output,
         )
         if data_model_match is None:
-            raise JdtCompileError(
-                "JDT_WORKER_JDK_IDENTITY_MISMATCH",
-                "The JDT Worker JDK data model could not be verified.",
-            )
+            raise mismatch("The JDT Worker JDK data model could not be verified.", major)
         return WorkerJavaRuntime(
             home=home,
             executable=executable,
