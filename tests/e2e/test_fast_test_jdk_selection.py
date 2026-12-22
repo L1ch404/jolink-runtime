@@ -281,11 +281,13 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
                             "build_java_home": homes[8],
                             key: str(tmp_path / "missing JDK"),
                         }
-                        bad = await run(session, root, ["example.ReadyTest"], **args)
+                        bad = await call_workflow(session, "java_fast_test", {
+                            "project_path": str(root), "tests": ["example.ReadyTest"], **args,
+                        })
                         evidence.append(bad)
-                        assert bad.get("ok") is False and bad.get("passed") is False, (
-                            bad
-                        )
+                        assert not bad["ok"] and bad["error_code"] == "JAVA_TOOLCHAIN_NOT_FOUND", bad
+                        assert bad["argument"] == key and args[key] in bad["error"]
+                        assert bad["diagnostic"]["category"] == "environment" and "test_run_id" not in bad
                         await verify(session, 8, 8, value=43)
                     # Both omitted: no sticky values from previous calls.
                     await verify(session, 17, value=43, legacy=True)

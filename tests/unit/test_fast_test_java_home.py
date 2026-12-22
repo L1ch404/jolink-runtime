@@ -28,6 +28,12 @@ def test_public_jdk_arguments_reach_attempt(tmp_path, monkeypatch, explicit_acti
     dispatcher = Dispatcher()
     manager = dispatcher.sessions.get_runtime()._fast_tests
     attempts = []
+    for home in ("build", "test"):
+        java = java_executable_path(tmp_path / home)
+        java.parent.mkdir(parents=True)
+        java.touch()
+        if home == "build":
+            java.with_name("javac" + java.suffix).touch()
 
     def run(attempt):
         attempts.append(attempt)
@@ -76,6 +82,30 @@ def test_invalid_build_home_does_not_start_runtime(value, tmp_path):
         assert result.isError
         assert result.structuredContent["argument"] == "build_java_home"
         assert dispatcher.sessions.session_keys == ()
+
+    anyio.run(scenario)
+
+
+def test_java_home_requires_a_compiler_only_when_used_for_builds(tmp_path):
+    java = java_executable_path(tmp_path / "运行时")
+    java.parent.mkdir(parents=True)
+    java.touch()
+    home = str(java.parent.parent)
+    dispatcher = Dispatcher()
+    boundary = RuntimeMCPBoundary(dispatcher)
+
+    async def scenario():
+        for tool, arguments, key in (
+            ("java_application", {"action": "launch", "project_path": "."}, "build_java_home"),
+            ("java_fast_test", {"project_path": ".", "tests": ["T"]}, "java_home"),
+            ("java_fast_test", {"project_path": ".", "tests": ["T"]}, "build_java_home"),
+        ):
+            result = await boundary.call_tool(tool, {**arguments, key: home, "unused": []})
+            data = result.structuredContent
+            assert result.isError and data["error_code"] == "JAVA_TOOLCHAIN_NOT_FOUND"
+            assert data["argument"] == key and "javac" in data["error"] and home in data["error"]
+            assert data["ignored_arguments"] == ["unused"] and data["diagnostic"]["category"] == "environment"
+            assert "diagnostic_file" not in data["diagnostic"] and dispatcher.sessions.session_keys == ()
 
     anyio.run(scenario)
 

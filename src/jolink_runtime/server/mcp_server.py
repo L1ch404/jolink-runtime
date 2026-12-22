@@ -22,7 +22,7 @@ from .. import __version__
 from ..core.dispatcher import Dispatcher, runtime_operation
 from ..core.json_values import json_values
 from ..core.wait_state import WaitControl
-from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload
+from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload, explicit_jdk_failure
 from ..launch.application_wait import WAIT_NEXT_STEP
 from .http_trigger import (
     HTTPTriggerControl,
@@ -37,6 +37,7 @@ from .tool_schema import (
     JAVA_RUNTIME_INPUT_SCHEMA,
     JAVA_STATUS_INPUT_SCHEMA,
     get_mcp_tools,
+    ignored_arguments,
 )
 
 
@@ -539,16 +540,13 @@ class RuntimeMCPBoundary:
         schema = _TOOL_INPUT_SCHEMAS.get(name)
         if schema is None:
             raise ValueError(f"Unknown tool: {name}")
-        accepted = schema["properties"].keys()
-        if name == "java_fast_test" and args.get("action") in ("result", "cancel"):
-            accepted = {"action", "test_run_id"}
-        ignored = sorted(set(args) - accepted)
+        ignored = ignored_arguments(name, args, schema)
         for key in ignored:
             args.pop(key)
         try:
             result = await self._call_tool(name, args, request_id=request_id)
         except Exception as error:
-            return _call_tool_result(_execution_error_payload(error, name))
+            result = _call_tool_result(_execution_error_payload(error, name))
         debug_failure = result.isError and (name == "java_debugger" or (
             name == "java_application" and args.get("action") in ("attach", "detach")))
         if not ignored and not debug_failure:
@@ -591,6 +589,10 @@ class RuntimeMCPBoundary:
         wait_for_application = (
             name in {"java_application", "java_fast_test"} and operation in {"run", "restart", "test"}
         )
+        if wait_for_application and ("java_home" in args or "build_java_home" in args):
+            failure = await anyio.to_thread.run_sync(explicit_jdk_failure, name, args)
+            if failure:
+                return _call_tool_result(failure)
 
         if (
             _is_debugger_tool(name)

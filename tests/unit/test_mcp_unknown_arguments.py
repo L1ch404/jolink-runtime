@@ -1,4 +1,4 @@
-"""MCP argument tolerance is per tool, shallow, and local to one response."""
+"""MCP argument tolerance is per action, shallow, and local to one response."""
 
 import json
 from copy import deepcopy
@@ -77,6 +77,58 @@ def test_allowlist_is_specific_to_the_tool():
     assert ignored.structuredContent["ignored_arguments"] == ["tail"]
     kept = call(boundary, "java_status", {"action": "logs", "tail": 50})
     assert "ignored_arguments" not in kept.structuredContent
+
+
+@pytest.mark.parametrize("tool,request_args,unused", [
+    ("java_application", {"action": "launch", "main_class": "App", "jdwp_port": 5011}, "host pid hotswap"),
+    ("java_application", {"action": "restart", "project_path": ".", "hotswap": False, "ready_port": 8080},
+     "host pid launch_name build_system build_java_home maven_home maven_settings"),
+    ("java_application", {"action": "attach", "pid": 123, "host": "localhost", "main_class": "App"},
+     "java_home app_args project_path timeout ready_port"),
+    ("java_application", {"action": "stop"}, "project_path main_class java_home ready_port jdwp_port pid"),
+    ("java_application", {"action": "detach"}, "pid host jdwp_port main_class project_path"),
+    ("java_fast_test", {"project_path": ".", "tests": ["T"]}, "test_run_id"),
+    ("java_fast_test", {"action": "run", "project_path": ".", "tests": ["T"], "test_task": ":test"}, "test_run_id"),
+    ("java_fast_test", {"action": "result", "test_run_id": "test_a"}, "project_path tests test_task timeout"),
+    ("java_fast_test", {"action": "cancel", "test_run_id": "test_b"}, "tests build_java_home source_files"),
+    ("java_status", {"action": "status", "details": True}, "filter full source tail"),
+    ("java_status", {"action": "processes", "filter": "App", "full": True}, "details source tail"),
+    ("java_status", {"action": "logs", "source": "build", "tail": 1}, "details filter full"),
+    ("java_debugger", {"action": "breakpoint", "class_pattern": "A", "line": 1, "include_proxy": True},
+     "exception_class request_id expression breakpoint_id"),
+    ("java_debugger", {"action": "breakpoint", "bp_action": "remove", "breakpoint_id": "bp_1"},
+     "include_proxy include_generated"),
+    ("java_debugger", {"action": "breakpoint", "bp_action": "list"}, "class_pattern line breakpoint_id"),
+    ("java_debugger", {"action": "exception", "exception_class": "java.lang.Exception", "caught": False},
+     "request_id line include_proxy"),
+    ("java_debugger", {"action": "exception", "exception_action": "remove", "request_id": 1},
+     "caught uncaught allow_broad_caught"),
+    ("java_debugger", {"action": "exception", "exception_action": "list"}, "exception_class request_id caught"),
+    ("java_debugger", {"action": "wait_event", "timeout": 2, "wait_mode": "arm"}, "line thread_name expression"),
+    ("java_debugger", {"action": "threads", "suspension_id": "hit"}, "thread_name timeout expression"),
+    ("java_debugger", {"action": "stack", "thread_name": "main", "max_frames": 10}, "frame_index include_this"),
+    ("java_debugger", {"action": "variables", "frame_index": 2, "item_limit": 0, "include_this": True},
+     "expression max_frames timeout"),
+    ("java_debugger", {"action": "evaluate", "expression": "x", "timeout": 2, "map_entry_limit": 5},
+     "include_this max_frames"),
+    ("java_debugger", {"action": "resume", "suspension_id": "hit"}, "timeout frame_index thread_name"),
+    ("java_debugger", {"action": "cleanup_debug_state"}, "suspension_id wait_mode expression"),
+])
+def test_unused_sibling_fields_never_reach_validation_or_dispatch(tool, request_args, unused, monkeypatch):
+    dispatcher = Dispatcher()
+    boundary = RuntimeMCPBoundary(dispatcher)
+
+    async def route(name, args, **kwargs):
+        return _call_tool_result(dispatcher.dispatch(name, args, **kwargs))
+
+    monkeypatch.setattr(boundary, "_route_wait_event", route)
+    extras = {k: {"secret": "unused-value"} for k in unused.split()}
+    result = call(boundary, tool, {**request_args, **extras})
+    assert not result.isError and result.structuredContent["ignored_arguments"] == sorted(extras)
+    assert "unused-value" not in result.content[0].text
+    assert len(dispatcher.calls) == 1
+    actual = dispatcher.calls[0][1]
+    assert {k: v for k, v in actual.items() if not k.startswith("_")} == request_args
 
 
 @pytest.mark.parametrize(
@@ -196,12 +248,13 @@ def test_early_returns_include_ignored_fields(closing):
             "http_trigger": {"method": "GET", "url": "http://127.0.0.1:8080/"},
         },
     )
-    assert result.isError
-    assert result.structuredContent["error_code"] == (
-        "SERVER_SHUTTING_DOWN" if closing else "INVALID_WAIT_ARGUMENTS"
-    )
-    assert result.structuredContent["ignored_arguments"] == ["extra"]
-    assert not dispatcher.calls
+    assert result.isError is closing
+    if closing:
+        assert result.structuredContent["error_code"] == "SERVER_SHUTTING_DOWN"
+        assert not dispatcher.calls
+    else:
+        assert dispatcher.calls[0][1] == {"action": "threads"}
+    assert result.structuredContent["ignored_arguments"] == ["extra", "http_trigger"]
 
 
 def test_unknown_tool_name_is_not_guessed():

@@ -430,35 +430,82 @@ JAVA_PROCESSES_INPUT_SCHEMA = {
     },
 }
 
-PUBLIC_APPLICATION_ACTIONS = (
-    "launch",
-    "attach",
-    "restart",
-    "stop",
-    "detach",
-)
-PUBLIC_FAST_TEST_ACTIONS = ("run", "cancel", "result")
-PUBLIC_STATUS_ACTIONS = ("processes", "status", "logs")
-PUBLIC_DEBUGGER_ACTIONS = (
-    "breakpoint",
-    "exception",
-    "wait_event",
-    "threads",
-    "stack",
-    "variables",
-    "evaluate",
-    "resume",
-    "cleanup_debug_state",
-)
+_LAUNCH = ("classpath", "main_class", "jar_path", "project_path", "java_home",
+           "app_args", "jdwp_port", "vm_args", "ready_port", "timeout")
+_BUILD = ("build_system", "build_java_home", "maven_home", "maven_settings")
+_FRAME = ("suspension_id", "thread_name", "frame_index", "max_value_depth",
+          "semantic_collections", "item_limit", "map_entry_limit")
+_BREAKPOINT = {
+    "set": ("class_pattern", "line", "include_proxy", "include_generated"),
+    # A mistaken exception request_id must not turn into an unqualified remove-all.
+    "remove": ("breakpoint_id", "class_pattern", "line", "request_id"),
+    "list": (),
+}
+_EXCEPTION = {
+    "set": ("exception_class", "caught", "uncaught", "allow_broad_caught"),
+    "remove": ("request_id", "exception_class"),
+    "list": (),
+}
+
+# The same action definitions drive tools/list and filtering before type validation.
+_ACTION_ARGUMENTS = {
+    "java_application": {
+        "launch": (*_LAUNCH, "launch_name", *_BUILD),
+        "attach": ("pid", "host", "jdwp_port", "main_class"),
+        "restart": (*_LAUNCH, "hotswap"),
+        "stop": (),
+        "detach": (),
+    },
+    "java_fast_test": {
+        "run": ("project_path", "tests", "source_files", "java_home", "timeout", "test_task", *_BUILD),
+        "cancel": ("test_run_id",),
+        "result": ("test_run_id",),
+    },
+    "java_status": {
+        "processes": ("filter", "full"),
+        "status": ("details",),
+        "logs": ("tail", "source"),
+    },
+    "java_debugger": {
+        "breakpoint": ("bp_action", *_BREAKPOINT["set"], *_BREAKPOINT["remove"]),
+        "exception": ("exception_action", *_EXCEPTION["set"], *_EXCEPTION["remove"]),
+        "wait_event": ("wait_mode", "wait_handle", "http_trigger", "timeout"),
+        "threads": ("suspension_id",),
+        "stack": ("suspension_id", "thread_name", "max_frames"),
+        "variables": (*_FRAME, "include_this"),
+        "evaluate": (*_FRAME, "expression", "timeout"),
+        "resume": ("suspension_id",),
+        "cleanup_debug_state": (),
+    },
+}
+PUBLIC_APPLICATION_ACTIONS = tuple(_ACTION_ARGUMENTS["java_application"])
+PUBLIC_FAST_TEST_ACTIONS = tuple(_ACTION_ARGUMENTS["java_fast_test"])
+PUBLIC_STATUS_ACTIONS = tuple(_ACTION_ARGUMENTS["java_status"])
+PUBLIC_DEBUGGER_ACTIONS = tuple(_ACTION_ARGUMENTS["java_debugger"])
 
 
-def _schema_for_actions(
-    actions: tuple[str, ...],
-    properties: tuple[str, ...],
-) -> dict:
+def ignored_arguments(name, arguments, schema):
+    """Only prune top-level fields. Leave invalid actions and legacy tools to their schemas."""
+    properties = schema["properties"]
+    action = arguments.get("action", properties.get("action", {}).get("default"))
+    fields = _ACTION_ARGUMENTS.get(name, {}).get(action) if isinstance(action, str) else None
+    if fields is None:
+        return sorted(arguments.keys() - properties.keys())
+    if action in ("breakpoint", "exception"):
+        selector, modes = ("bp_action", _BREAKPOINT) if action == "breakpoint" else ("exception_action", _EXCEPTION)
+        mode = arguments.get(selector, "set")
+        if isinstance(mode, str) and mode in modes:
+            fields = (selector, *modes[mode])
+    return sorted(arguments.keys() - ("action", *fields))
+
+
+def _schema_for_actions(tool: str) -> dict:
+    actions = _ACTION_ARGUMENTS[tool]
+    properties = {"action"}.union(*actions.values())
     selected = {
-        name: deepcopy(JAVA_RUNTIME_INPUT_SCHEMA["properties"][name])
-        for name in ("action", *properties)
+        name: deepcopy(field)
+        for name, field in JAVA_RUNTIME_INPUT_SCHEMA["properties"].items()
+        if name in properties
     }
     selected["action"]["enum"] = list(actions)
     return {
@@ -474,26 +521,7 @@ _MAVEN_ENVIRONMENT_PROPERTIES = {
     "maven_settings": {"type": "string", "description": "Optional Maven user settings.xml path, including repository mirrors and credentials. The file is not modified."},
 }
 
-JAVA_APPLICATION_INPUT_SCHEMA = _schema_for_actions(
-    PUBLIC_APPLICATION_ACTIONS,
-    (
-        "classpath",
-        "main_class",
-        "jar_path",
-        "project_path",
-        "launch_name",
-        "java_home",
-        "app_args",
-        "jdwp_port",
-        "vm_args",
-        "pid",
-        "host",
-        "ready_port",
-        "hotswap",
-        "build_system",
-        "timeout",
-    ),
-)
+JAVA_APPLICATION_INPUT_SCHEMA = _schema_for_actions("java_application")
 JAVA_APPLICATION_INPUT_SCHEMA["properties"].update(deepcopy(_MAVEN_ENVIRONMENT_PROPERTIES))
 JAVA_APPLICATION_INPUT_SCHEMA["properties"]["build_java_home"] = {
     "type": "string",
@@ -527,10 +555,7 @@ JAVA_APPLICATION_INPUT_SCHEMA["properties"]["timeout"] = {
         "continues in the background."
     ),
 }
-JAVA_FAST_TEST_INPUT_SCHEMA = _schema_for_actions(
-    PUBLIC_FAST_TEST_ACTIONS,
-    ("project_path", "tests", "source_files", "build_system", "java_home", "timeout", "test_run_id"),
-)
+JAVA_FAST_TEST_INPUT_SCHEMA = _schema_for_actions("java_fast_test")
 JAVA_FAST_TEST_INPUT_SCHEMA["properties"].update({
     "test_task": {"type": "string", "minLength": 1, "description": "Optional Gradle Test task name or path, such as :app:integrationTest. Omit for automatic selection; specify a returned candidate if multiple tasks match."},
     "java_home": {"type": "string", "description": "JDK home for running tests; overrides the project's test JVM. Omit to follow project settings. Also used for project preparation when build_java_home is omitted."},
@@ -597,33 +622,7 @@ JAVA_STATUS_INPUT_SCHEMA = {
 JAVA_STATUS_INPUT_SCHEMA["properties"]["tail"]["description"] = (
     "Lines from the selected application/build log tail. Returns truncation and scan metadata."
 )
-JAVA_DEBUGGER_INPUT_SCHEMA = _schema_for_actions(
-    PUBLIC_DEBUGGER_ACTIONS,
-    tuple(
-        name
-        for name in JAVA_RUNTIME_INPUT_SCHEMA["properties"]
-        if name
-        not in {
-            "action",
-            "classpath",
-            "main_class",
-            "jar_path",
-            "project_path",
-            "launch_name",
-            "java_home",
-            "app_args",
-            "vm_args",
-            "pid",
-            "ready_port",
-            "tail",
-            "source_files",
-            "hotswap",
-            "build_system",
-            "tests",
-            "test_run_id",
-        }
-    ),
-)
+JAVA_DEBUGGER_INPUT_SCHEMA = _schema_for_actions("java_debugger")
 JAVA_DEBUGGER_INPUT_SCHEMA["allOf"] = deepcopy(JAVA_RUNTIME_INPUT_SCHEMA["allOf"])
 
 JAVA_APPLICATION_DESCRIPTION = (

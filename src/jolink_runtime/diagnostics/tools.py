@@ -2,8 +2,36 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+from ..launch import JavaToolchainCandidate, LaunchErrorCode
 from .report import event
+
+
+def explicit_jdk_failure(tool, arguments):
+    """Check only caller-supplied homes, before starting a task or stopping a JVM."""
+    build_key = "build_java_home"
+    if tool == "java_fast_test" and build_key not in arguments:
+        build_key = "java_home"
+    for key in ("build_java_home", "java_home"):
+        if key not in arguments:
+            continue
+        value = arguments[key]
+        required = "java and javac" if key == build_key else "java"
+        try:
+            jdk = JavaToolchainCandidate.from_home(Path(value).expanduser(), key)
+            if value.strip() and jdk.has_runtime and (key != build_key or jdk.has_compiler):
+                continue
+        except (OSError, RuntimeError, ValueError):
+            pass  # Unresolvable home, e.g. ~unknown or a symlink loop.
+        code = LaunchErrorCode.JAVA_TOOLCHAIN_NOT_FOUND
+        summary = f"{key} must point to a Java home containing {required} in bin."
+        return {
+            "ok": False, "error_code": code, "argument": key, "error": f"{summary} Got: {value}",
+            "retryable": True, "suggested_next_step": f"Correct {key} or omit it to use the default selection.",
+            "diagnostic": event(tool, "toolchain", code, summary, category="environment", archive=False),
+        }
+    return None
 
 
 def dispatch_failure(error, operation="mcp"):
