@@ -51,7 +51,7 @@ import org.codehaus.plexus.util.xml.Xpp3Dom;
 )
 public final class ExportBuildWorldMojo extends AbstractMojo {
     private static final String SCHEMA = "jolink.maven-build-world-probe.v2";
-    private static final String PROBE_VERSION = "0.1.0-fasttest69";
+    private static final String PROBE_VERSION = "0.1.0-fasttest105";
     private static final String IMPLEMENTATION_ID_RESOURCE =
         "/META-INF/jolink/probe-implementation-id.txt";
     private static final String PROCESSOR_SERVICE =
@@ -249,6 +249,8 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         out.append('{');
         field(out, "schema", SCHEMA, false);
         field(out, "probeVersion", PROBE_VERSION, true);
+        field(out, "mavenJavaHome", System.getProperty("java.home"), true);
+        field(out, "mavenJavaVersion", System.getProperty("java.version"), true);
         field(out, "defaultSourceEncoding", java.nio.charset.Charset.defaultCharset().name(), true);
         field(out, "probeImplementationId", implementationId(), true);
         out.append(",\"project\":{");
@@ -268,6 +270,8 @@ public final class ExportBuildWorldMojo extends AbstractMojo {
         field(out, "testCompilerConfiguration", compilerExecutions.test.configuration.toString(), true);
         field(out, "compilerExecutable", compilerExecutions.main.executable, true);
         field(out, "testCompilerExecutable", compilerExecutions.test.executable, true);
+        field(out, "compilerJdkSource", compilerExecutions.main.jdkSource, true);
+        field(out, "testCompilerJdkSource", compilerExecutions.test.jdkSource, true);
         field(out, "generatedSourceOutputDirectory", compilerExecutions.main.generatedSourceDirectory == null
             ? null : canonical(compilerExecutions.main.generatedSourceDirectory), true);
         field(out, "generatedTestSourceOutputDirectory", compilerExecutions.test.generatedSourceDirectory == null

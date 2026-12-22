@@ -446,6 +446,26 @@ JDT Worker、Probe模型及编译缓存；工具改名不改变缓存身份。�
 去重；初始化之后的无改动扫描或显式文件提示不会把已有计数覆盖成 0。
 `source_file_count` 仍表示调用者传入的 `source_files` 数量，不代表自动检测到的变化数量。
 
+### 查看本次编译用了哪套 Java
+
+Fast Test 用 `java_fast_test(action="result", test_run_id=...)` 查看 `compile_details`；
+应用启动及 restart 用 `java_status(action="status", details=true)`。启动编译失败时看
+`launch_error.compile_details`。常规轮询不展开这些信息。
+
+- `environment.build_jdk` 是 joLink 选择的构建 JDK，`source` 表示显式参数、IDEA、`JAVA_HOME` 或 `PATH`。
+  `build_jvm` 是生成当前模型时 Maven Probe 或 Gradle daemon 实际报告的 JVM；复用模型不等于再次运行 Probe。
+- `main` / `test` 分列编译器、系统库所在的 JDK 和 `source` / `target` / `release`。
+  多模块见 `modules`。例如 `target=8`、`target_jdk=17`、`release=null` 表示生成 Java 8 字节码，
+  但使用 JDK 17 的系统库。指定 `release` 时还要结合它判断可见的 API。
+- `worker_java` 只用于运行 JDT；测试 Runner 通过握手报告 `test_jvm`，应用进程使用
+  `application_jvm`。编译失败、没进测试时 `test_jvm.started=false`；应用是否就绪仍看 `startup_state`。
+- `cache_reason` 为 `memory` 或 `disk` 时模型来自缓存；`build_jdk_changed` 可对照
+  `previous_build_java_home`。工作区另看 `workspace_reused` 与 `workspace_reason`。
+  同一 JDK 换来源不会单独触发重建，构建文件明确引用的环境变量仍按配置输入跟踪。
+- `timing_ms` 只记录本次进入的步骤：`workspace_cleanup`、`source_prepare`、`worker_start`、
+  `jdt_compile`、`native_compile` 和 `native_fallback`。每项为本次累计的墙钟毫秒数，
+  失败也计时。回退包含其中的原生编译，不要与 `native_compile` 或 `bootstrap_ms` 相加。
+
 Maven 资源缓存按 Probe 导出的目录、includes/excludes 跟踪匹配文件。源码目录只声明
 `**/*.xml` 为资源时，Java 或无关临时文件变化不会使资源准备失效；匹配资源的增删改
 仍会刷新准备结果。旧版缓存会重新导出一次模型以取得筛选条件，不主动清除 JDT 输出。

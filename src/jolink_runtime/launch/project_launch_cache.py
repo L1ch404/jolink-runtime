@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import compile_observation as observation
 from .contracts import JvmLaunchPlan, LaunchIntent
 from .jdt_compilation import launch_compilation_configuration
 from .jdt_compile_session import (
@@ -25,7 +26,7 @@ from .idea_environment import build_preferences_key
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v40" if build_system == "maven" else "jolink.project-launch-cache.v35"
+    return "jolink.project-launch-cache.v41" if build_system == "maven" else "jolink.project-launch-cache.v36"
 
 
 def _path(value: Any) -> Path:
@@ -89,16 +90,13 @@ def stabilize_jdt_plan(
         for path in plan.configuration_inputs
         if not path.resolve(strict=False).is_relative_to(attempt)
     )
-    environment_names = tuple(
-        sorted(set((*plan.configuration_environment_names, "JAVA_HOME")))
-    )
     compilation = launch_compilation_configuration(plan)
     fingerprint = hashlib.sha256(json.dumps(compilation, sort_keys=True).encode()).hexdigest()
     return replace(
         plan,
         fingerprint=fingerprint,
         configuration_inputs=configuration,
-        configuration_environment_names=environment_names,
+        environment_stamps=environment_input_stamps(plan.configuration_environment_names),
         compilation_configuration=compilation,
     )
 
@@ -158,6 +156,7 @@ class ProjectLaunchCache:
             if build_preferences_key(raw.get("build_preferences"), build_system) != build_preferences_key(
                 build_preferences, build_system
             ):
+                observation.cache_check(raw.get("build_preferences"), build_preferences)
                 return None
             # A different entry/module may need a different dependency graph.
             # JDK and argument changes only refresh the JVM plan in the caller.
@@ -194,6 +193,7 @@ class ProjectLaunchCache:
             resource_roots = _paths(plan_raw.get("resource_roots"))
             jdt_plan = JdtBuildWorldPlan(
                 configuration_stamps=dict(configuration),
+                environment_stamps=environment,
                 preparation_baseline=raw.get("preparation_stamps", {}),
                 project_root=_path(plan_raw["project_root"]).resolve(strict=False),
                 module_root=_path(plan_raw["module_root"]).resolve(strict=False),
@@ -225,6 +225,7 @@ class ProjectLaunchCache:
                 release_level=int(plan_raw["release_level"]) if plan_raw.get("release_level") is not None else None,
                 fingerprint=str(plan_raw["fingerprint"]),
                 compilation_configuration=dict(plan_raw["compilation_configuration"]),
+                compile_environment=dict(plan_raw.get("compile_environment", {})),
                 backend_selection=plan_raw.get("backend_selection"),
                 configuration_inputs=inputs,
                 configuration_environment_names=tuple(
@@ -311,7 +312,8 @@ class ProjectLaunchCache:
                                    else jdt_plan.preparation_baseline),
             "configuration_stamps": jdt_plan.configuration_stamps if jdt_plan.configuration_stamps is not None
                 else build_configuration_stamps(project_root, build_system, jdt_plan.configuration_inputs),
-            "environment_inputs": environment_input_stamps(jdt_plan.configuration_environment_names),
+            "environment_inputs": (jdt_plan.environment_stamps if jdt_plan.environment_stamps is not None
+                                   else environment_input_stamps(jdt_plan.configuration_environment_names)),
             "intent": _intent_payload(intent),
             "build_system": build_system,
             "build_offline": build_offline,
@@ -363,6 +365,7 @@ class ProjectLaunchCache:
                 "release_level": jdt_plan.release_level,
                 "fingerprint": jdt_plan.fingerprint,
                 "compilation_configuration": jdt_plan.compilation_configuration,
+                "compile_environment": jdt_plan.compile_environment,
                 "backend_selection": jdt_plan.backend_selection,
                 "configuration_inputs": [
                     str(path) for path in jdt_plan.configuration_inputs

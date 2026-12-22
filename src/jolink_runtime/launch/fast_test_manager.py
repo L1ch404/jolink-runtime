@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
 
+from . import compile_observation as observation
 from .contracts import BuildOperationSpec
 from .compiler_profile import (
     compiler_check_warnings,
@@ -123,6 +124,7 @@ class _FastTestProject:
     merged_test_module: MergedTestModule | None = None
     configuration_snapshot: dict[str, Any] = field(default_factory=dict)
     compile_details: dict = field(default_factory=dict)
+    compile_environment: dict = field(default_factory=dict)
     skipped_compiler_checks: tuple[str, ...] = ()
     skipped_build_steps: tuple[str, ...] = ()
     test_executions: tuple[dict[str, Any], ...] = ()
@@ -441,12 +443,18 @@ class FastTestManager:
 
     def _run_attempt(self, attempt: TestAttempt) -> None:
         try:
-            with self._operation_lock:
+            with self._operation_lock, observation.observe(attempt.compile_details):
+                observation.record(probe_cache_reused=False, cache_reason="miss")
+                observation.environment(test_jvm={"started": False})
                 attempt.require_not_cancelled()
                 ensure_started = time.monotonic()
                 previous_project = self._project
-                project = self._ensure_project(attempt)
-                attempt.compile_details = getattr(project, "compile_details", {})
+                try:
+                    project = self._ensure_project(attempt)
+                except Exception:
+                    attempt.bootstrap_ms = round((time.monotonic() - ensure_started) * 1000, 1)
+                    raise
+                attempt.compile_details.update(getattr(project, "compile_details", {}))
                 attempt.compile_backend = getattr(project.compiler, "strategy", None)
                 ensure_ms = round(
                     (time.monotonic() - ensure_started) * 1000, 1
@@ -694,6 +702,10 @@ class FastTestManager:
                 build_preferences=preferences,
             )
         ):
+            observation.record(probe_cache_reused=True, cache_reason="memory")
+            observation.workspace_claimed(True, "live_session")
+            observation.environment(**project.compile_environment)
+            observation.build_selected(project.build_jdk, preferences)
             return project
         # Refresh Probe while the old compiler is still available. Only the
         # resulting compiler configuration decides whether it must be closed.
@@ -705,6 +717,8 @@ class FastTestManager:
         if cached is not None:
             world, build_jdk = cached
             if self._test_task_matches(world, attempt) and self._test_selection_in_module(world, attempt.tests):
+                observation.record(probe_cache_reused=True, cache_reason="disk")
+                observation.build_selected(build_jdk, preferences)
                 project = self._start_build_world(
                     attempt=attempt, world=world, build_jdk=build_jdk
                 )
@@ -1382,7 +1396,8 @@ class FastTestManager:
         fresh_model = not world.compilation_configuration
         if fresh_model:
             world = replace(world, compilation_configuration=test_compilation_configuration(world))
-        attempt.compile_details = compile_details(world.compilation_configuration, world.backend_selection)
+        observation.environment(**world.compile_environment)
+        attempt.compile_details.update(compile_details(world.compilation_configuration, world.backend_selection))
         configuration_snapshot = self._cache.model_snapshot(world)
         from .runtime_preparation import prepared_runtime
 
@@ -1394,6 +1409,7 @@ class FastTestManager:
                 (build_jdk.home, world.target_java_home),
                 check_request=attempt.require_not_cancelled,
             )
+            observation.worker_selected(worker_java)
         from .jdt_compilation import reuse_compile_session
 
         previous = self._project
@@ -1402,10 +1418,12 @@ class FastTestManager:
             candidate=candidate, worker_java=worker_java, resource_modules=world.modules,
             build_java_home=build_jdk.home,
         ):
+            observation.workspace_claimed(True, "live_session")
             self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
             project = self._project_from_world(world=world, build_jdk=build_jdk,
                 compiler=previous.compiler, workspace=previous.workspace_lease,
-                configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend)
+                configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend,
+                worker_java=worker_java)
             project.test_attempts = previous.test_attempts
             return project
         self._drop_project()
@@ -1427,6 +1445,7 @@ class FastTestManager:
                 build_jdk=build_jdk,
                 workspace=workspace,
                 configuration_snapshot=configuration_snapshot,
+                worker_java=worker_java,
             ),
             reuse_workspace=workspace.reusable,
             **({"probe_refreshed": True} if fresh_model and attempt.compile_backend in {"gradle_native", "maven_native"} else {}),
@@ -1480,6 +1499,7 @@ class FastTestManager:
         build_jdk: JavaToolchainCandidate,
         workspace: Any,
         configuration_snapshot: dict[str, Any],
+        worker_java=None,
     ) -> _FastTestProject:
         attempt.require_not_cancelled()
         post = MavenTestPost.create(world, compiler, configuration_snapshot)
@@ -1502,11 +1522,11 @@ class FastTestManager:
         attempt.require_not_cancelled()
         return self._project_from_world(world=world, build_jdk=build_jdk, compiler=compiler,
             workspace=workspace, configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend,
-            test_post=post)
+            test_post=post, worker_java=worker_java)
 
     @staticmethod
     def _project_from_world(*, world, build_jdk, compiler, workspace, configuration_snapshot, compile_backend,
-                            test_post=None):
+                            test_post=None, worker_java=None):
         post = test_post or MavenTestPost.create(world, compiler, configuration_snapshot)
         classpath = (
             *(compiler.runtime_classpath(world.resource_roots) if compile_backend in {"gradle_native", "maven_native"}
@@ -1534,6 +1554,7 @@ class FastTestManager:
             compiler=compiler,
             test_post=post,
             compile_details=compile_details(world.compilation_configuration, world.backend_selection),
+            compile_environment={**world.compile_environment, **observation.worker_environment(worker_java)},
             runtime_classpath=post.classpath(classpath) if post else classpath,
             upstream_source_roots=world.upstream_source_roots,
             runner_support_provenance=dict(
@@ -1621,11 +1642,10 @@ class FastTestManager:
                 and java_major >= 8
                 and compiler_major >= 8
             ):
-                return replace(
-                    candidate,
-                    detected_major_version=java_major,
-                    detected_compiler_major_version=compiler_major,
-                )
+                selected = replace(candidate, detected_major_version=java_major,
+                                   detected_compiler_major_version=compiler_major)
+                observation.build_selected(selected)
+                return selected
         raise FastTestManagerError(
             "FAST_TEST_BUILD_JDK_UNAVAILABLE",
             "Fast Test requires a usable project build JDK.",
@@ -1634,7 +1654,7 @@ class FastTestManager:
     def _preferences(self, attempt, project):
         return apply_build_preferences(
             self._idea.import_preferences(project),
-            build_java_home=attempt.build_java_home or attempt.java_home, maven_home=attempt.maven_home,
+            build_java_home=attempt.build_java_home, fallback_java_home=attempt.java_home, maven_home=attempt.maven_home,
             maven_settings=attempt.maven_settings,
         )
 

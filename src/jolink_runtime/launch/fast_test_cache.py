@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import uuid
 
+from . import compile_observation as observation
 from .jdt_workspace_store import JdtWorkspaceStore, jolink_cache_root
 from .test_build_world import JavaTestBuildWorld
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
@@ -24,7 +25,7 @@ from .probe_configuration import recorded_probe_inputs
 from .lombok_agent import cached_agent_ready
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v48" if build_system == "maven" else "jolink.fast-test-world.v41"
+    return "jolink.fast-test-world.v49" if build_system == "maven" else "jolink.fast-test-world.v42"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -101,6 +102,7 @@ class FastTestCache:
             return (
                 JavaTestBuildWorld(
                     compilation_configuration=dict(world["compilation_configuration"]),
+                    compile_environment=dict(world.get("compile_environment", {})),
                     backend_selection=world.get("backend_selection"),
                     configuration_stamps=dict(raw["inputs"]),
                     preparation_baseline=raw["preparation_stamps"],
@@ -184,6 +186,7 @@ class FastTestCache:
             },
             "world": {
                 "compilation_configuration": world.compilation_configuration,
+                "compile_environment": world.compile_environment,
                 "backend_selection": world.backend_selection,
                 "project_root": str(world.project_root), "module_root": str(world.module_root),
                 "main_source_roots": values(world.main_source_roots),
@@ -275,6 +278,7 @@ class FastTestCache:
             if build_preferences_key(snapshot.get("build_preferences"), build_system) != build_preferences_key(
                 build_preferences, build_system
             ):
+                observation.cache_check(snapshot.get("build_preferences"), build_preferences)
                 return False
             prepared = preparation_stamps(
                 snapshot.get("preparation_inputs", ()),

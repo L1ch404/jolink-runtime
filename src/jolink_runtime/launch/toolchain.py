@@ -7,6 +7,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import Iterable
 
 from .contracts import BuildOperationSpec
@@ -35,7 +36,8 @@ class JavaToolchainCandidate:
     @classmethod
     def from_home(cls, home: Path, source: str):
         home = home.resolve(strict=False)
-        return cls(home, java_executable_path(home), home / "bin" / ("javac.exe" if _IS_WINDOWS else "javac"), source)
+        return cls(home, home / "bin" / ("java.exe" if _IS_WINDOWS else "java"),
+                   home / "bin" / ("javac.exe" if _IS_WINDOWS else "javac"), source)
 
     @property
     def has_runtime(self) -> bool:
@@ -150,6 +152,24 @@ class MavenToolCandidate:
 class JavaToolchainResolver:
     """Return ordered candidates; validation remains supervised."""
 
+    def build_choice(self, preferences: IdeaBuildPreferences) -> dict | None:
+        """Cheap cache key using the same priority as cold selection, without running Java."""
+        for candidate in self._ordered(preferences, None, True):
+            try:
+                java = candidate.java_executable.stat()
+                javac = candidate.javac_executable.stat()
+                if not S_ISREG(java.st_mode) or not S_ISREG(javac.st_mode):
+                    continue
+            except OSError:
+                continue
+            try:
+                release = (candidate.home / "release").stat().st_mtime_ns
+            except OSError:
+                release = None
+            return {"home": os.path.normcase(str(candidate.home)), "source": candidate.source,
+                    "java": java.st_mtime_ns, "javac": javac.st_mtime_ns, "release": release}
+        return None
+
     def candidates(
         self,
         *,
@@ -157,95 +177,40 @@ class JavaToolchainResolver:
         explicit_reference: str | None,
         for_build: bool,
     ) -> tuple[JavaToolchainCandidate, ...]:
-        references: list[tuple[Path, str]] = []
-        preferred_name = (
-            preferences.maven_runner_jdk_name if for_build else explicit_reference
-        )
-        if preferred_name in {"#USE_PROJECT_JDK", "Project JDK"}:
-            preferred_name = preferences.project_jdk_name
-        if preferred_name == "#JAVA_HOME":
-            java_home = os.environ.get("JAVA_HOME")
-            if java_home:
-                references.append(
-                    (Path(java_home).expanduser(), "JAVA_HOME")
-                )
-            return self._to_candidates(references)
+        return tuple(self._ordered(preferences, explicit_reference, for_build))
 
-        authoritative_reference = bool(preferred_name)
-        if preferred_name and self._looks_like_path(preferred_name):
-            references.append(
-                (Path(preferred_name).expanduser(), "idea_explicit_jdk")
-            )
-        elif preferred_name:
-            references.extend(
-                (home, "idea_named_jdk")
-                for home in preferences.jdk_homes_by_name.get(
-                    preferred_name,
-                    (),
-                )
-            )
+    def _ordered(self, preferences, explicit_reference, for_build):
+        """Stop at authoritative IDEA/caller references. Defer PATH lookup until needed."""
+        name = preferences.maven_runner_jdk_name if for_build else explicit_reference
+        source = getattr(preferences, "build_jdk_source", None) or "idea_maven_runner"
+        project = name in {"#USE_PROJECT_JDK", "Project JDK"} or not name
+        if project:
+            name = preferences.project_jdk_name
+            source = "idea_project_jdk"
+        if name == "#JAVA_HOME":
+            if home := os.environ.get("JAVA_HOME"):
+                yield JavaToolchainCandidate.from_home(Path(home).expanduser(), "JAVA_HOME")
+            return
 
-        if (
-            for_build
-            and not authoritative_reference
-            and preferences.project_jdk_name
-            and preferences.project_jdk_name != preferred_name
-        ):
-            authoritative_reference = True
-            references.extend(
-                (home, "idea_project_jdk")
-                for home in preferences.jdk_homes_by_name.get(
-                    preferences.project_jdk_name,
-                    (),
-                )
-            )
-        elif (
-            not for_build
-            and not explicit_reference
-            and preferences.project_jdk_name
-        ):
-            authoritative_reference = True
-            references.extend(
-                (home, "idea_project_jdk")
-                for home in preferences.jdk_homes_by_name.get(
-                    preferences.project_jdk_name,
-                    (),
-                )
-            )
+        def references():
+            if name:
+                if self._looks_like_path(name):
+                    yield Path(name).expanduser(), source if project or for_build else "idea_explicit_jdk"
+                else:
+                    for home in preferences.jdk_homes_by_name.get(name, ()):
+                        yield home, source if project or for_build else "idea_named_jdk"
+                return
+            if home := os.environ.get("JAVA_HOME"):
+                yield Path(home).expanduser(), "JAVA_HOME"
+            if java := shutil.which("java.exe" if _IS_WINDOWS else "java"):
+                yield Path(java).resolve().parent.parent, "PATH"
 
-        # IDEA's explicit alternative JRE, Maven runner JRE, and project JDK
-        # are authoritative launch intent. Falling back to another installed
-        # Java can silently change bytecode compatibility and runtime behavior.
-        if authoritative_reference:
-            return self._to_candidates(references)
-
-        java_home = os.environ.get("JAVA_HOME")
-        if java_home:
-            references.append(
-                (Path(java_home).expanduser(), "JAVA_HOME")
-            )
-        java_on_path = shutil.which("java.exe" if _IS_WINDOWS else "java")
-        if java_on_path:
-            references.append(
-                (Path(java_on_path).resolve().parent.parent, "PATH")
-            )
-
-        return self._to_candidates(references)
-
-    @staticmethod
-    def _to_candidates(
-        references: list[tuple[Path, str]],
-    ) -> tuple[JavaToolchainCandidate, ...]:
-        candidates: list[JavaToolchainCandidate] = []
-        seen: set[str] = set()
-        for home, source in references:
-            normalized = home.resolve(strict=False)
-            key = os.path.normcase(str(normalized))
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(JavaToolchainCandidate.from_home(normalized, source))
-        return tuple(candidates)
+        seen = set()
+        for home, origin in references():
+            candidate = JavaToolchainCandidate.from_home(home, origin)
+            if candidate.home not in seen:
+                seen.add(candidate.home)
+                yield candidate
 
     @staticmethod
     def probe_spec(
@@ -294,7 +259,7 @@ class JavaToolchainResolver:
         }
         # PATH may point at the macOS /usr/bin launcher rather than a true
         # JAVA_HOME. Preserve Maven's own discovery in that fallback case.
-        if candidate.source != "PATH":
+        if candidate.source != "PATH" or (candidate.home / "release").is_file():
             environment["JAVA_HOME"] = str(candidate.home)
         return environment
 

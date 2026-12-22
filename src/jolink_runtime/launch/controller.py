@@ -119,6 +119,10 @@ class LaunchContext:
             plan,
         )
 
+    def set_compile_details(self, details: dict) -> None:
+        # The compiler session may already be closed when JVM startup fails.
+        self._controller._set_current_field(self._record, "compile_details", details)
+
     def set_jvm_launch_plan(self, plan: JvmLaunchPlan) -> None:
         self._controller._set_current_field(
             self._record,
@@ -182,6 +186,7 @@ class PreparationContext(LaunchContext):
     set_intent = transition
     set_build_plan = transition
     set_jvm_launch_plan = transition
+    set_compile_details = transition
 
 
 class LaunchController:

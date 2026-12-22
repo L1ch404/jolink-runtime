@@ -231,6 +231,8 @@ def test_native_paths_remain_with_the_model_for_later_cache_checks(configuration
     class Model:
         configuration_inputs: tuple
         configuration_stamps: dict | None = None
+        modules: tuple = ()
+        compile_environment: dict | None = None
     original = Model((path,))
     native = {"configurationStamps": {str(external): hashlib.sha256(external.read_bytes()).hexdigest()}}
     result = ProbeConfiguration.capture(root, system, (path,)).bind(original, native=(native,))

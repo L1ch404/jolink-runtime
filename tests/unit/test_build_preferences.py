@@ -1,6 +1,8 @@
 """Build selection participates in cache identity; runtime-only choices do not."""
 
 import copy
+import os
+import shutil
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -18,6 +20,9 @@ from jolink_runtime.launch.idea_environment import (
     build_preferences_key,
 )
 from jolink_runtime.launch.jdt_launch_service import JdtLaunchService
+from jolink_runtime.launch.build_environment import apply_build_preferences
+from jolink_runtime.launch.compile_observation import observe
+from jolink_runtime.launch.configuration_inputs import build_configuration_stamps, environment_input_stamps
 
 model = shared_model
 cached_launch = shared_cached_launch
@@ -103,8 +108,74 @@ def test_project_sdk_changes_matter_when_it_is_also_the_build_jdk(runner, system
 
 
 def test_defaults_and_noisy_summary_fields_do_not_force_launch_cache_migration(model):
-    save(model, "launch", {})
-    assert load(model, "launch", IdeaBuildPreferences().cache_values()) is not None
+    current = IdeaBuildPreferences().cache_values()
+    save(model, "launch", {**current, "warnings": ["old warning"]})
+    assert load(model, "launch", current) is not None
+
+
+@pytest.mark.parametrize("kind", ["test", "launch"])
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+def test_cache_follows_effective_build_java_not_environment_strings(model, monkeypatch, kind, system):
+    first = model.toolchain.home
+    second = first.with_name("another-jdk")
+    shutil.copytree(first, second)
+    for jdk in (first, second):
+        for binary in (jdk / "bin").iterdir():
+            binary.chmod(0o755)
+    prefs = IdeaBuildPreferences()
+    def hit():
+        return load(model, kind, prefs.cache_values(), system) is not None
+
+    monkeypatch.delenv("JAVA_HOME", raising=False)
+    monkeypatch.setenv("PATH", str(first / "bin"))
+    before = prefs.cache_values()
+    assert before["build_jdk"]["source"] == "PATH"
+    save(model, kind, before, system)
+    assert hit()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first / "unrelated"), str(first / "bin")]))
+    assert hit()
+    monkeypatch.setenv("JAVA_HOME", str(first))
+    monkeypatch.setenv("PATH", str(second / "bin"))
+    assert hit()
+    monkeypatch.setenv("JAVA_HOME", str(second))
+    details = {}
+    with observe(details):
+        assert not hit()
+    assert details["cache_reason"] == "build_jdk_changed"
+    assert details["previous_build_java_home"] == os.path.normcase(str(first))
+    monkeypatch.delenv("JAVA_HOME")
+    assert not hit()
+    monkeypatch.setenv("JAVA_HOME", str(first / "missing"))
+    assert not hit()
+    monkeypatch.setenv("PATH", str(first / "bin"))
+    assert hit()
+    release = first / "release"
+    os.utime(release, ns=(1, release.stat().st_mtime_ns + 2_000_000_000))
+    assert not hit()
+    save(model, kind, prefs.cache_values(), system)
+    model.toolchain.javac_executable.unlink()
+    assert not hit()
+
+
+def test_build_jdk_sources_preserve_precedence_and_share_a_physical_jdk(model, monkeypatch):
+    home = model.toolchain.home
+    monkeypatch.setenv("JAVA_HOME", str(home))
+    sdk = IdeaBuildPreferences(project_jdk_name="sdk", jdk_homes_by_name={"sdk": (home,)})
+    runner = replace(sdk, maven_runner_jdk_name="sdk")
+    sources = [
+        (IdeaBuildPreferences(), "JAVA_HOME"),
+        (sdk, "idea_project_jdk"),
+        (runner, "idea_maven_runner"),
+        (replace(runner, maven_runner_jdk_name="#USE_PROJECT_JDK"), "idea_project_jdk"),
+        (replace(runner, maven_runner_jdk_name="#JAVA_HOME"), "JAVA_HOME"),
+        (apply_build_preferences(runner, build_java_home=home), "build_java_home"),
+        (apply_build_preferences(runner, fallback_java_home=home), "java_home"),
+    ]
+    for preference, source in sources:
+        values = preference.cache_values()
+        assert values["build_jdk"]["source"] == source
+        assert build_preferences_key(values, "maven") == build_preferences_key(sdk.cache_values(), "maven")
+    assert replace(runner, maven_runner_jdk_name="missing").cache_values()["build_jdk"] is None
 
 
 def test_live_test_model_cannot_borrow_new_disk_preferences(model, monkeypatch):
@@ -171,3 +242,28 @@ def test_running_model_uses_its_own_build_preferences_snapshot(model, monkeypatc
     save(model, "launch", new.cache_values())
     monkeypatch.setattr(IdeaEnvironmentImporter, "import_preferences", lambda self, root: new)
     assert JdtLaunchService.configuration_rejection(prepared).data["error_code"] == "BUILD_CONFIGURATION_CHANGED"
+
+
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+def test_live_launch_uses_effective_build_java_and_preserves_config_references(model, monkeypatch, system):
+    prefs = IdeaBuildPreferences()
+    monkeypatch.setattr(IdeaEnvironmentImporter, "import_preferences", lambda self, root: prefs)
+    home = model.toolchain.home
+    other = home.with_name("other")
+    shutil.copytree(home, other)
+    monkeypatch.setenv("JAVA_HOME", str(home))
+    plan = replace(model.plan, configuration_stamps=build_configuration_stamps(
+        model.root, system, model.plan.configuration_inputs))
+    active = SimpleNamespace(jdt_build_world_plan=plan, build_system=system,
+                             build_preferences_identity=prefs.cache_values())
+    assert JdtLaunchService.configuration_rejection(active) is None
+    monkeypatch.setenv("JAVA_HOME", str(other))
+    assert JdtLaunchService.configuration_rejection(active)
+    fixed = apply_build_preferences(prefs, build_java_home=home)
+    active.request = SimpleNamespace(build_java_home=home)
+    active.build_preferences_identity = fixed.cache_values()
+    assert JdtLaunchService.configuration_rejection(active) is None
+    # The model still depends on explicitly referenced environment inputs.
+    active.jdt_build_world_plan = replace(plan, environment_stamps=environment_input_stamps(["JAVA_HOME"]))
+    monkeypatch.setenv("JAVA_HOME", str(home))
+    assert JdtLaunchService.configuration_rejection(active)

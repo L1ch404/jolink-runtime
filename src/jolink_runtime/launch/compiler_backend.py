@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 
+from . import compile_observation as observation
 from .lombok_agent import POLICY, UNAVAILABLE
 
 
@@ -48,9 +49,11 @@ def backend_selection(model, target):
 def compile_details(configuration, choice):
     if failure := (choice or {}).get("jdt_failure"):
         return {"backend": choice["backend"], "jdt_failure": failure}
+    backend = next((name for name in ("gradle_native", "maven_native") if configuration.get(name)), "jdt")
+    details = {"backend": backend}
     if lombok := configuration.get("lombok"):
-        return {"backend": "jdt", "lombok": lombok}
-    return {}
+        details["lombok"] = lombok
+    return details
 
 
 def temporary_fallback(choice):
@@ -83,7 +86,8 @@ def verify_backend(model, start, check_cancelled):
             failure = {"error_code": code, "message": str(first),
                        **{k: context[k] for k in ("error_count", "diagnostics", "diagnostics_truncated", "lombok")
                           if k in context}}
-            return start(dict(model, verifiedBackend=system + "_native", jdt_failure=failure))
+            with observation.measure("native_fallback"):
+                return start(dict(model, verifiedBackend=system + "_native", jdt_failure=failure))
         except RuntimeError as second:
             if getattr(second, "error_code", "") != system.upper() + "_NATIVE_COMPILE_FAILED":
                 raise

@@ -44,7 +44,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules36";
+    private static final String VERSION = "0.1.0-modules37";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -578,6 +578,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         File generated = JavaTaskCompatibility.generated(task);
         result.put("generatedSourceOutputDirectory", generated == null ? null : canonical(generated));
         File fallbackHome = task.getOptions().getForkOptions().getJavaHome();
+        result.put("compilerJdkSource", fallbackHome == null ? "gradle_daemon" : "gradle_fork");
         if (fallbackHome == null) fallbackHome = currentJavaHome();
         JavaTaskCompatibility.compiler(task, fallbackHome, result);
         return result;

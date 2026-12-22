@@ -319,6 +319,7 @@ class LaunchAttempt:
     retryable: bool | None = None
     suggested_next_step: str | None = None
     error_context: dict[str, Any] = field(default_factory=dict, repr=False)
+    compile_details: dict[str, Any] = field(default_factory=dict, repr=False)
     completion: dict[str, Any] = field(default_factory=dict, repr=False)
     created_at: datetime = field(default_factory=_utc_now)
     updated_at: datetime = field(default_factory=_utc_now)
@@ -394,6 +395,8 @@ class LaunchAttempt:
                 "retryable": bool(self.retryable),
                 "suggested_next_step": self.suggested_next_step or "",
             }
+            if self.compile_details:
+                snapshot["launch_error"]["compile_details"] = self.compile_details
             snapshot["launch_error"].update(
                 {
                     key: value

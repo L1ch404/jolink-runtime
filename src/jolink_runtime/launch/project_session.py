@@ -732,6 +732,8 @@ class JavaProjectSession:
     def record_successful_startup(self, duration_ms: float) -> None:
         with self._lock:
             self._last_successful_startup_ms = max(0.0, float(duration_ms))
+            if app := self.compile_details.get("environment", {}).get("application_jvm"):
+                app["started"] = True
 
     def record_generation_preparation(
         self,

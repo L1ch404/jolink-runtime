@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
+from . import compile_observation as observation
 from .contracts import BuildOperationSpec
 from .process_supervisor import AttemptToken, ProcessSupervisor
 from .test_output import TestOutputLog
@@ -517,6 +518,8 @@ class FastTestRunner:
         if listener.is_alive():
             server.close()
             listener.join(1.0)
+        if frames and frames[0].get("event") == "runner_ready":
+            observation.runner_started(frames[0])
         if operation.timed_out:
             raise FastTestError(
                 "TEST_TIMEOUT",

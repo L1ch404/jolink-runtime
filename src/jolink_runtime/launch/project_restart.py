@@ -17,7 +17,8 @@ from .controller import LaunchCancelled, LaunchContext, LaunchControlError, Laun
 from .jdt_compile_session import JdtCompileError
 from .project_session import JavaProjectSession, ProjectSessionError
 from .startup_timing import StartupTimings
-from .toolchain import java_executable_path
+from . import compile_observation as observation
+from .toolchain import JavaToolchainCandidate, java_executable_path
 
 
 def restart_request(request, action):
@@ -90,6 +91,7 @@ def await_project_restart(runtime, initial, attempt, *, reason, timing, started)
     attempt.startup_ms = round((time.monotonic() - started) * 1000, 1)
     payload.pop("active_operation", None)
     payload.pop("last_reload", None)
+    payload.pop("compile_details", None)  # Already on the session, not a second copy in last_reload.
     error = str(payload.pop("error", ""))
     ok = bool(payload.pop("ok", False))
     return RuntimeResult(ok=ok, error=error, data={
@@ -152,6 +154,14 @@ def _launch_compiled(
     session.retain_directory(attempt_directory)
     try:
         context.transition(LaunchPhase.RESOLVING_BUILD)
+        environment = session.compile_details.get("environment", {})
+        if app := environment.get("application_jvm"):
+            if request.java_home and (str(request.java_home) != app["home"] or app["source"] != "java_home"):
+                jdk = JavaToolchainCandidate.from_home(request.java_home, "java_home")
+                environment["application_jvm"] = observation.java_info(jdk.home, jdk.source, jdk.major_version)
+            else:
+                environment["application_jvm"] = {k: v for k, v in app.items() if k != "started"}
+        context.set_compile_details(session.compile_details)
         context.transition(LaunchPhase.RESOLVING_RUNTIME)
         current = session.generations.current
         if current is None:

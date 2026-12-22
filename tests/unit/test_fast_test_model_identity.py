@@ -89,6 +89,7 @@ def test_live_old_model_does_not_reuse_new_disk_baseline(model, monkeypatch, cha
     world = replace(
         model.world,
         configuration_inputs=(model.pom, settings),
+        build_preferences=IdeaBuildPreferences().cache_values(),
         test_jvm_arguments=("-Dmodel=A",),
     )
     manager = FastTestManager()
@@ -101,7 +102,7 @@ def test_live_old_model_does_not_reuse_new_disk_baseline(model, monkeypatch, cha
         else "<settings><!-- B --></settings>"
     )
     model.fast.save(replace(world, test_jvm_arguments=("-Dmodel=B",)), model.toolchain)
-    assert model.fast.is_current(model.root, "maven") is True
+    assert model.fast.is_current(model.root, "maven", build_preferences=world.build_preferences) is True
     replacement = object()
     observed = []
 
@@ -119,7 +120,8 @@ def test_live_old_model_does_not_reuse_new_disk_baseline(model, monkeypatch, cha
 def test_current_live_model_does_not_require_a_disk_cache(model, monkeypatch):
     manager = FastTestManager()
     manager._cache = model.fast
-    live, attempt, closed = active_project(model, manager, monkeypatch, model.world)
+    world = replace(model.world, build_preferences=IdeaBuildPreferences().cache_values())
+    live, attempt, closed = active_project(model, manager, monkeypatch, world)
     (model.fast._directory(model.root, "maven") / "build-world.json").unlink()
     monkeypatch.setattr(
         model.fast, "load", lambda *args: pytest.fail("live reuse must not reload disk")

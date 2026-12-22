@@ -14,7 +14,7 @@ from jolink_runtime.launch.idea_environment import IdeaBuildPreferences, IdeaEnv
 from jolink_runtime.launch.jdt_compile_session import JdtBuildWorldPlan
 from jolink_runtime.launch.project_launch_cache import ProjectLaunchCache
 from jolink_runtime.launch.project_launcher import ProjectLaunchPipeline, ProjectLaunchRequest
-from jolink_runtime.launch.toolchain import JavaToolchainResolver
+from jolink_runtime.launch.toolchain import JavaToolchainCandidate, JavaToolchainResolver
 
 
 class Context:
@@ -42,7 +42,7 @@ def fake_jdk(home, major):
     (home / "lib").mkdir()
     (home / "lib/rt.jar").write_bytes(b"fake Java 8 platform")
     (home / "lib/jrt-fs.jar").write_bytes(b"fake modular platform")
-    return JavaToolchainResolver._to_candidates([(home, "JAVA_HOME")])[0]
+    return JavaToolchainCandidate.from_home(home, "JAVA_HOME")
 
 
 def idea_launch(project, jre=None, args="", vm_args="", main="example.App"):

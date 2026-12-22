@@ -95,18 +95,27 @@ def test_headless_launch_jdk_changes_cache_and_restart(tmp_path, system, multi):
 
                     try:
                         first = await launch()
+                        env_info = first["compile_details"]["environment"]
+                        assert env_info["application_jvm"]["started"]
+                        assert env_info["build_jdk"]["major"] == env_info["build_jvm"]["major"] == 17
+                        assert env_info["main"]["target"] == 8
                         if not reopened:
                             assert not first["probe_cache_reused"]
-                            assert response() == "A|1.8|first|first|v1"
+                            # source/target=8 doesn't select a Java 8 platform or runtime.
+                            assert env_info["main"]["target_jdk"] == 17
+                            assert env_info["application_jvm"]["source"] == "project_target_jdk"
+                            assert response() == "A|17|first|first|v1"
                             assert not (root / ".idea").exists()
                         else:
                             # Previous MCP saved JDK17; new IDEA settings must select JDK8.
                             assert first["probe_cache_reused"]
+                            assert env_info["application_jvm"]["major"] == 8
                             assert first["jdt_bootstrap_build_kind"] is None
                             assert response() == "A|1.8|idea-new|idea-new|v1"
                         await call("java_application", action="stop")
                         second = await launch(java_home=jdk17, app_args=["override"], vm_args=["-Ddemo.flag=override"])
                         assert second["probe_cache_reused"]
+                        assert second["compile_details"]["environment"]["application_jvm"]["source"] == "java_home"
                         assert second["jdt_bootstrap_build_kind"] is None
                         assert response() == "A|17|override|override|v1"
                         if reopened:

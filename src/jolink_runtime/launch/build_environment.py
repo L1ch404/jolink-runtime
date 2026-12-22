@@ -9,13 +9,15 @@ from pathlib import Path
 from .maven_probe import MavenProbeError
 
 
-def apply_build_preferences(preferences, *, build_java_home=None, maven_home=None, maven_settings=None):
+def apply_build_preferences(preferences, *, build_java_home=None, maven_home=None, maven_settings=None,
+                            fallback_java_home=None):
     changes = {}
     for value, field in ((maven_home, "custom_maven_home"), (maven_settings, "user_settings_file")):
         if value:
             changes[field] = Path(value).expanduser().resolve(strict=True)
-    if build_java_home:
-        changes["maven_runner_jdk_name"] = str(Path(build_java_home).expanduser().resolve(strict=True))
+    if build_java_home or fallback_java_home:
+        changes["build_jdk_source"] = "build_java_home" if build_java_home else "java_home"
+        changes["maven_runner_jdk_name"] = str(Path(build_java_home or fallback_java_home).expanduser().resolve(strict=True))
     return replace(preferences, **changes)
 
 

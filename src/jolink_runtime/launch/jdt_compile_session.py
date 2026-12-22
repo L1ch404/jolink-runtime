@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from ..core.diagnostic_logging import log_diagnostic
+from . import compile_observation as observation
 from .build_world_identity import build_world_fingerprint
 from .java_source_layout import source_relative_path
 from .lombok_configuration import LombokConfigurationInputs
@@ -762,8 +763,10 @@ class JdtBuildWorldPlan:
     preparation_roots: tuple[Path, ...] = ()
     preparation_resource_sets: tuple[dict[str, Any], ...] = ()
     configuration_stamps: dict[str, str] | None = None
+    environment_stamps: dict[str, str] | None = None
     preparation_baseline: dict[str, Any] | None = None
     compilation_configuration: dict[str, Any] = field(default_factory=dict)
+    compile_environment: dict[str, Any] = field(default_factory=dict)
     backend_selection: dict[str, str] | None = None
     generated_source_directory: Path | None = None
     processor_source_roots: tuple[Path, ...] | None = None
@@ -1277,13 +1280,17 @@ class PersistentJdtCompileSession:
                             "The saved JDT workspace is unavailable.",
                         )
                     if build_on_reuse:
-                        self._synchronize_persisted_sources()
+                        with observation.measure("source_prepare"):
+                            self._synchronize_persisted_sources()
                     else:
-                        self._restore_persisted_source_map()
+                        with observation.measure("source_prepare"):
+                            self._restore_persisted_source_map()
                 else:
                     self.root.mkdir(parents=True, exist_ok=False, mode=0o700)
-                    self._materialize_sources()
-                client = self._start_worker(reuse_workspace=reuse_workspace)
+                    with observation.measure("source_prepare"):
+                        self._materialize_sources()
+                with observation.measure("worker_start"):
+                    client = self._start_worker(reuse_workspace=reuse_workspace)
                 with self._state_lock:
                     self._client = client
                 self._lombok.generated_roots = self._generated_source_origins()
@@ -2180,7 +2187,8 @@ class PersistentJdtCompileSession:
             len(touched_sources), lambda: json.dumps(self._saved_build_states(), ensure_ascii=True),
         )
         try:
-            frame = self._build_frame(client, kind, touched_sources)
+            with observation.measure("jdt_compile"):
+                frame = self._build_frame(client, kind, touched_sources)
         except JdtCompileError as error:
             log_diagnostic(logger, logging.ERROR, "jdt.build.failed build_id=%s error_code=%s", build_id, error.error_code)
             self._poison(error.error_code)

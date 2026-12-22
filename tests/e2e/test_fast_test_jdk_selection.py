@@ -7,8 +7,8 @@ from pathlib import Path
 
 import anyio
 import pytest
-from java_support import open_mcp_session, temporary_stderr
-from test_application_java_home import setup
+from java_support import call_workflow, open_mcp_session, reserve_local_port, temporary_stderr
+from test_application_java_home import SOURCE, http_response, setup
 from test_build_configuration_mcp import project_fixture
 from test_test_execution_config import run
 
@@ -101,6 +101,80 @@ public class ReadyTest {
 
 
 @pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+def test_jvm_failure_keeps_current_build_and_runtime_choices(tmp_path, system):
+    homes, env = setup(tmp_path)
+    root, source, _ = fixture(tmp_path, system, False, "")
+    source.write_text("package example; public class App {public static void main(String[] args){System.exit(22);}}")
+
+    async def scenario():
+        with temporary_stderr() as log:
+            async with open_mcp_session(log, environment=env) as session:
+                try:
+                    await call_workflow(session, "java_application", dict(action="launch",
+                        project_path=str(root), main_class="example.App", ready_port=reserve_local_port(),
+                        jdwp_port=reserve_local_port(), java_home=homes[8], build_java_home=homes[17]))
+                    status = await call_workflow(session, "java_status", dict(action="status", details=True))
+                    error = status["launch_error"]
+                    assert error["exit_code"] == 22, error
+                    info = error["compile_details"]["environment"]
+                    assert info["build_jdk"]["major"] == info["build_jvm"]["major"] == 17
+                    assert info["application_jvm"]["major"] == 8
+                finally:
+                    await session.call_tool("java_application", {"action": "stop"})
+
+    anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
+@pytest.mark.parametrize("system", ["maven", "gradle"])
+@pytest.mark.parametrize("origin", ["JAVA_HOME", "PATH"])
+def test_default_build_jdk_changes_across_mcp_processes(tmp_path, system, origin):
+    homes, env = setup(tmp_path)
+    root, source, oracle = fixture(tmp_path, system, False, "")
+    source.write_text("package example;\n" + SOURCE.replace(
+        "public class RuntimeJdkApp {", "public class App { public static int value(){return 42;}"))
+    port = reserve_local_port()
+
+    async def scenario():
+        with temporary_stderr() as log:
+            for major, reason in ((17, "miss"), (8, "build_jdk_changed"), (8, "disk")):
+                current = dict(env)
+                if origin == "JAVA_HOME":
+                    current["JAVA_HOME"] = homes[major]
+                else:
+                    current.pop("JAVA_HOME", None)
+                    current["PATH"] = homes[major] + "/bin" + os.pathsep + env["PATH"]
+                oracle.write_text(f"{homes[major]}\n{homes[major]}\n42\n", encoding="utf-8")
+                version = "1.8" if major == 8 else "17"
+                async with open_mcp_session(log, environment=current) as session:
+                    result = await run(session, root, ["example.ReadyTest"])
+                    assert result["passed"] and f"test-jdk={version}" in result["output"], result
+                    assert (result["compiled_source_count"] == 0) == (reason == "disk")
+                    try:
+                        launch = await call_workflow(session, "java_application", dict(
+                            action="launch", project_path=str(root), main_class="example.App",
+                            app_args=[str(port), "check"], ready_port=port, jdwp_port=reserve_local_port()))
+                        assert launch["startup_state"] == "ready" and http_response(port)[0] == version, launch
+                        status = await call_workflow(session, "java_status", dict(action="status", details=True))
+                        for details in (result["compile_details"], status["compile_details"]):
+                            assert details["cache_reason"] == reason
+                            assert details["probe_cache_reused"] == (reason == "disk")
+                            info = details["environment"]
+                            assert info["build_jdk"]["source"] == origin
+                            assert info["build_jdk"]["major"] == info["build_jvm"]["major"] == major
+                            assert info["main"]["target_jdk"] == major
+                            assert info["main"]["target"] == 8
+                        restart = await call_workflow(session, "java_application", dict(
+                            action="restart", hotswap=False, timeout=30))
+                        assert restart["applied"] and http_response(port)[0] == version, restart
+                    finally:
+                        await session.call_tool("java_application", {"action": "stop"})
+
+    anyio.run(scenario)
+
+
+@pytest.mark.mcp_java_e2e
 @pytest.mark.parametrize(
     "system,multi",
     [("maven", False), ("maven", True), ("gradle", False), ("gradle", True)],
@@ -140,6 +214,23 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
         assert "ignored_arguments" not in result
         expected_version = "1.8" if expected_test == 8 else str(expected_test)
         assert "test-jdk=" + expected_version in result["output"], result
+        env_info = result["compile_details"]["environment"]
+        assert env_info["build_jdk"]["source"] == (
+            ("java_home" if test else "JAVA_HOME") if legacy else "build_java_home"
+        )
+        assert env_info["build_jdk"]["major"] == env_info["build_jvm"]["major"] == build
+        assert env_info["test_jvm"]["started"] and env_info["test_jvm"]["major"] == expected_test
+        assert env_info["main"]["compiler_jdk"] == env_info["test"]["compiler_jdk"] == build
+        assert env_info["worker_java"]["major"] == 21
+        if multi:
+            assert len(env_info["modules"]) >= 2
+        if "freshness_ms" in result:
+            assert result["compile_details"]["cache_reason"] == "memory"
+            assert "worker_start" not in result["compile_details"].get("timing_ms", {})
+        if test:
+            assert env_info["test_jvm"]["source"] == "java_home"
+        elif explicit_project_jvm:
+            assert env_info["test_jvm"]["source"] == ("maven_jvm" if system == "maven" else "gradle_test_launcher")
         assert (
             Path(json.loads(world().read_text())["build_jdk"]["home"]).resolve()
             == Path(homes[build]).resolve()

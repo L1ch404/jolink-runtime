@@ -72,6 +72,7 @@ final class JavaTaskCompatibility {
         static void compiler(JavaCompile task, Map<String,Object> result) throws Exception {
             org.gradle.jvm.toolchain.JavaCompiler c = task.getJavaCompiler().getOrNull();
             if (c == null) return;
+            result.put("compilerJdkSource", "gradle_java_compiler");
             result.put("compilerJavaHome", c.getMetadata().getInstallationPath().getAsFile().getCanonicalPath());
             result.put("compilerJavaVersion", c.getMetadata().getLanguageVersion().asInt());
         }

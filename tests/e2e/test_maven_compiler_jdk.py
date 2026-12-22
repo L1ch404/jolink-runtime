@@ -86,6 +86,16 @@ def test_maven_compiler_jdk_is_shared_by_launch_and_test(tmp_path, selection):
                 try:
                     first = await check()
                     assert first.get("passed") and first.get("compiled_source_count") == 2, first
+                    result = await call_workflow(session, "java_fast_test",
+                        dict(action="result", test_run_id=first["test_run_id"]), tmp_path / "calls.jsonl")
+                    facts = result["compile_details"]["environment"]
+                    assert facts["build_jdk"]["major"] == facts["build_jvm"]["major"] == 11
+                    assert facts["main"]["compiler_jdk"] == (11 if split else 17)
+                    assert facts["test"]["compiler_jdk"] == 17
+                    selected = "maven_fork" if selection in {"executable", "precedence"} else "maven_toolchain"
+                    assert facts["main"]["compiler_source"] == ("build_jdk" if split else selected)
+                    assert facts["test"]["compiler_source"] == selected
+                    assert (facts["main"]["release"], facts["test"]["release"]) == (main_release, test_release)
                     world = json.loads(next(cache.rglob("build-world.json")).read_text())["world"]
                     owner = world["modules"][0]
                     assert "native_compile" not in owner

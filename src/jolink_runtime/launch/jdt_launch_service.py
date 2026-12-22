@@ -10,7 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..core.models import RuntimeResult
-from .configuration_inputs import build_configuration_stamps, plan_preparation_stamps
+from . import compile_observation as observation
+from .configuration_inputs import build_configuration_stamps, environment_input_stamps, plan_preparation_stamps
 from .controller import LaunchCancelled, LaunchPipelineFailure
 from .jdt_compile_session import JdtCompileError
 from .jdt_compilation import open_compile_session, initialize_compile_session, accept_compile_session, reuse_compile_session
@@ -88,7 +89,9 @@ class JdtLaunchService:
             current = build_configuration_stamps(
                 plan.project_root, prepared.build_system, plan.configuration_inputs
             )
+            environment = getattr(plan, "environment_stamps", None)
             if (preferences_match and plan.configuration_stamps is not None and current == plan.configuration_stamps
+                    and (not environment or environment == environment_input_stamps(environment))
                     and (plan.preparation_baseline or {}) == plan_preparation_stamps(plan)
                     and not mixed_sources_present(dormant_language_roots(getattr(plan, "modules", ())))):
                 return None
@@ -129,6 +132,13 @@ class JdtLaunchService:
                 resource_modules=fresh.jdt_build_world_plan.modules, build_java_home=fresh.build_jdk.home):
             runtime._project_pipeline.forward_restart(prepared.request, fresh)
             return None, False
+        session.compile_details = fresh.compile_details
+        with observation.observe(session.compile_details):
+            observation.environment(**fresh.jdt_build_world_plan.compile_environment)
+            observation.worker_selected(selected)
+            observation.record(backend="jdt")
+            observation.workspace_claimed(True, "live_session")
+            session.compile_details.update(compile_details(configuration, fresh.jdt_build_world_plan.backend_selection))
         runtime._project_pipeline.save_cache(fresh, prepared.request)
         output = session.generations.current.output_directory
         session.maven_post = MavenTestPost.for_launch(fresh, compiler)
@@ -145,6 +155,17 @@ class JdtLaunchService:
         return refreshed, jvm_plan != prepared.jvm_plan
 
     def prepare(self, runtime, context, request, prepared):
+        details = getattr(prepared, "compile_details", {})
+        context.set_compile_details(details)
+        with observation.observe(details):
+            try:
+                return self._verify(runtime, context, request, prepared)
+            except LaunchPipelineFailure as error:
+                if app := details.get("environment", {}).get("application_jvm"):
+                    app["started"] = False
+                raise
+
+    def _verify(self, runtime, context, request, prepared):
         model = getattr(prepared, "backend_model", None)
         if model is None:
             return self._prepare(runtime, context, request, prepared)
@@ -168,7 +189,9 @@ class JdtLaunchService:
             build_world_fingerprint=plan.fingerprint,
         )
         session.retain_directory(prepared.attempt_directory)
-        session.compile_details = compile_details(plan.compilation_configuration, plan.backend_selection)
+        session.compile_details = getattr(prepared, "compile_details", {})
+        observation.environment(**plan.compile_environment)
+        session.compile_details.update(compile_details(plan.compilation_configuration, plan.backend_selection))
         with runtime._project_state_lock:
             runtime._project_sessions[context.attempt_id] = session
         started = time.monotonic()
@@ -180,6 +203,7 @@ class JdtLaunchService:
                 candidate, selected = prepared_runtime(
                     (prepared.build_jdk.home,), check_request=context.check_cancelled
                 )
+                observation.worker_selected(selected)
                 plan = replace(plan, worker_java_home=selected.home, worker_java_major=selected.major)
                 prepared = replace(prepared, jdt_build_world_plan=plan)
                 session.record_jdt_worker_runtime(java_major=selected.major, data_model=64)

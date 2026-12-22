@@ -86,6 +86,11 @@ def test_cold_compiler_choice_is_shared_not_retried_after_a_warm_edit(tmp_path, 
                 try:
                     cold = await test()
                     assert cold.get("passed") and cold.get("compile_backend") == backend, cold
+                    report = await call("java_fast_test", action="result", test_run_id=cold["test_run_id"])
+                    details = report["compile_details"]
+                    assert details["backend"] == backend
+                    assert details["environment"]["test_jvm"]["started"]
+                    assert ("native_fallback" in details.get("timing_ms", {})) == (not reopen)
                     if reopen:
                         assert cold["compiled_source_count"] == 0
                     assert (await test())["compiled_source_count"] == 0
@@ -158,10 +163,23 @@ def test_two_failed_compilers_never_pin_a_backend(tmp_path, system):
                     assert failed.get("error_code") == "JDT_TEST_FULL_COMPILE_FAILED", failed
                     assert failed["diagnostics"] and "missing" in str(failed["diagnostics"])
                     assert failed[system + "_error_code"] == system.upper() + "_NATIVE_COMPILE_FAILED"
+                    result = await call("java_fast_test", action="result", test_run_id=failed["test_run_id"])
+                    test_details = result["compile_details"]
+                    assert not test_details["environment"]["test_jvm"]["started"]
                     failed = await call("java_application", **launch)
                     error = failed.get("launch_error") or failed
                     assert error.get("error_code") == "JDT_STARTUP_COMPILE_FAILED", failed
                     assert error[system + "_error_code"] == system.upper() + "_NATIVE_COMPILE_FAILED"
+                    status = await call("java_status", action="status", details=True)
+                    assert not status["launch_error"]["compile_details"]["environment"]["application_jvm"]["started"]
+                    for info in (test_details, status["launch_error"]["compile_details"]):
+                        assert info["backend"] == system + "_native"
+                        assert info["environment"]["worker_java"]["major"] >= 21
+                        assert info["environment"]["main"]["compiler_jdk"]
+                        times = info["timing_ms"]
+                        assert times["workspace_cleanup"] >= 0
+                        assert times["worker_start"] > 0 and times["jdt_compile"] > 0
+                        assert times["native_fallback"] >= times["native_compile"] > 0
                     assert not list(cache.rglob("build-world.json"))
                     source.write_text(valid)
                     assert (await call("java_fast_test", **test)).get("passed")

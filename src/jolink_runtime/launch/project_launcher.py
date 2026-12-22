@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from . import compile_observation as observation
 from .controller import (
     LaunchContext,
     LaunchPipelineFailure,
@@ -131,6 +132,7 @@ class PreparedProjectLaunch:
     launch_intent: LaunchIntent | None = None
     build_preferences_identity: dict[str, Any] | None = None
     backend_model: dict | None = field(default=None, repr=False, compare=False)
+    compile_details: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 class ProjectLaunchPipeline:
@@ -229,8 +231,20 @@ class ProjectLaunchPipeline:
         *,
         attempt_directory: Path,
     ) -> PreparedProjectLaunch:
+        details = {"probe_cache_reused": False, "cache_reason": "miss"}
         try:
-            return self._prepare(context, request, attempt_directory=attempt_directory)
+            with observation.observe(details):
+                prepared = self._prepare(context, request, attempt_directory=attempt_directory)
+                if prepared.compile_details:
+                    return prepared  # Already prepared by restart.
+                observation.build_selected(prepared.build_jdk, prepared.build_preferences_identity)
+                runtime = prepared.runtime_jdk
+                observation.environment(application_jvm=observation.java_info(
+                    runtime.home, "java_home" if request.java_home else runtime.source, runtime.major_version))
+                return replace(prepared, compile_details=details)
+        except LaunchPipelineFailure as error:
+            error.context["compile_details"] = details
+            raise
         except ProbeConfigurationChanged as error:
             raise LaunchPipelineFailure(error.error_code, str(error), retryable=True,
                 suggested_next_step=error.suggested_next_step, context=error.context) from error
@@ -290,6 +304,7 @@ class ProjectLaunchPipeline:
             build_preferences=preferences_identity,
         )
         if cached is not None:
+            observation.record(probe_cache_reused=True, cache_reason="disk")
             runtime_jdk = self._select_runtime_java(
                 context, imported.intent, preferences, cached.jdt_plan,
                 cached.runtime_jdk, attempt_directory / "build.log",
@@ -504,7 +519,7 @@ class ProjectLaunchPipeline:
             backend_selection=backend_selection(model, target),
             modules=modules if len(modules) > 1 or any(target.get(key) for key in
                 ("source_patterns", "processor_output_roots", "native_compile", "maven_post", "enable_preview", "add_modules")) else ())
-        plan = configuration.bind(plan, native=(snapshot,))
+        plan = configuration.bind(plan, native=(snapshot,), modules=modules)
         runtime_jdk = self._select_runtime_java(
             context, intent, preferences, plan, build_jdk, log,
         )
@@ -834,7 +849,8 @@ class ProjectLaunchPipeline:
         world = create_gradle_runtime_build_world(model=facts, project_root=plan.project_root,
             configuration_inputs=plan.configuration_inputs,
             configuration_environment_names=plan.configuration_environment_names)
-        native = replace(world.jdt_plan, configuration_stamps=plan.configuration_stamps)
+        native = replace(world.jdt_plan, configuration_stamps=plan.configuration_stamps,
+                         compile_environment=plan.compile_environment)
         jvm = replace(prepared.jvm_plan, classpath=world.runtime_classpath, module_path=world.runtime_module_path)
         old = compiler_check_warnings(plan.skipped_compiler_checks)
         return ProjectLaunchPipeline._stabilize(replace(
@@ -1007,11 +1023,11 @@ class ProjectLaunchPipeline:
                         )
                         or candidate.compiler_major_version
                     )
-                return replace(
-                    candidate,
-                    detected_major_version=detected_major,
-                    detected_compiler_major_version=(detected_compiler_major),
-                )
+                selected = replace(candidate, detected_major_version=detected_major,
+                                   detected_compiler_major_version=detected_compiler_major)
+                if for_build:
+                    observation.build_selected(selected)
+                return selected
         role = "build" if for_build else "runtime"
         raise LaunchPipelineFailure(
             LaunchErrorCode.JAVA_TOOLCHAIN_NOT_FOUND,

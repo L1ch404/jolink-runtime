@@ -28,6 +28,7 @@ class IdeaBuildPreferences:
         default_factory=dict,
         repr=False,
     )
+    build_jdk_source: str | None = None
 
     def redacted_summary(self) -> dict[str, object]:
         return {
@@ -54,7 +55,10 @@ class IdeaBuildPreferences:
         }
 
     def cache_values(self) -> dict[str, object]:
+        from .toolchain import JavaToolchainResolver
+
         values = self.redacted_summary()
+        values["build_jdk"] = JavaToolchainResolver().build_choice(self)
         values.pop("warnings", None)
         # An annotation processor that failed to load in one Worker may run in another.
         values["worker_java_home"] = os.environ.get("JOLINK_WORKER_JAVA_HOME") or None
@@ -73,13 +77,17 @@ def build_preferences_key(values: Mapping[str, Any] | None, build_system: str) -
         for name in ("custom_maven_home", "user_settings_file", "local_repository"):
             key[name] = values.get(name)
         key["active_profiles"] = list(values.get("active_profiles") or ())
+    key["worker_java_home"] = values.get("worker_java_home")
+    if choice := values.get("build_jdk"):
+        # The same installation can move between JAVA_HOME, PATH and an explicit choice.
+        key["build_jdk"] = {k: v for k, v in choice.items() if k != "source"}
+        return key
     # Mirrors JavaToolchainResolver: project SDK is a build choice only when
     # the build runner uses it, explicitly or as the default reference.
     reference = values.get("maven_runner_jdk_name")
     if not reference or reference in {"#USE_PROJECT_JDK", "Project JDK"}:
         reference = values.get("project_jdk_name")
     key["build_jdk_reference"] = reference
-    key["worker_java_home"] = values.get("worker_java_home")
     key["build_jdk_homes"] = values.get("jdk_homes_by_name", {}).get(reference, [])
     return key
 

@@ -864,6 +864,8 @@ public final class TestRunner {
     private static String hello(String token, String runId) {
         return "{\"event\":\"runner_ready\",\"token\":" + json(token)
                 + ",\"test_run_id\":" + json(runId)
+                + ",\"java_home\":" + json(System.getProperty("java.home"))
+                + ",\"java_version\":" + json(System.getProperty("java.version"))
                 + ",\"output_encoding\":" + json(outputEncoding()) + "}";
     }
 

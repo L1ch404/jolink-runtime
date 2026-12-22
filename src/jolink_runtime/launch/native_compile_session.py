@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
+from . import compile_observation as observation
 from .contracts import BuildOperationSpec
 from .build_log import redacted_build_log_tail
 from .gradle_module_world import LANGUAGE_SUFFIXES
@@ -223,7 +224,8 @@ class NativeCompileSession:
                 return run_operation(operation)
             return self.supervisor.run(operation, owner=AttemptToken(uuid.uuid4().hex, 1))
 
-        result = self.progress.run(spec, execute) if self.progress else execute(spec)
+        with observation.measure("native_compile"):
+            result = self.progress.run(spec, execute) if self.progress else execute(spec)
         if not result.succeeded:
             self.failed_inputs = before
             self.working_compile_state = "failed"

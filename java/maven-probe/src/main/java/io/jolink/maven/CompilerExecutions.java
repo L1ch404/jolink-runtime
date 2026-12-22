@@ -26,6 +26,7 @@ final class CompilerExecutions {
         boolean ambiguous;
         File generatedSourceDirectory;
         String executable;
+        String jdkSource;
         MojoExecution execution;
         String moduleName;
         boolean strictComparison;
@@ -145,14 +146,21 @@ final class CompilerExecutions {
                         selection.add(filter + ":" + pattern.getValue());
                 }
                 scope.selections.add(selection);
-                String executable = compilerExecutable(session, toolchains, execution, evaluator, snapshot);
-                if (scope.ids.isEmpty()) scope.executable = executable;
-                else if (!Objects.equals(scope.executable, executable)) scope.ambiguous = true;
+                String explicit = setting(execution, evaluator, "executable", "").trim();
+                String fork = setting(execution, evaluator, "fork", "false");
+                String executable = explicit.isEmpty()
+                        ? toolchainCompiler(session, toolchains, execution, evaluator, snapshot)
+                        : Boolean.parseBoolean(fork) ? explicit : null;
+                if (scope.ids.isEmpty()) {
+                    scope.executable = executable;
+                    scope.jdkSource = executable != null && explicit.isEmpty() ? "maven_toolchain"
+                            : Boolean.parseBoolean(fork) ? "maven_fork" : "build_jdk";
+                } else if (!Objects.equals(scope.executable, executable)) scope.ambiguous = true;
                 // Option arity/validity below comes from the Maven JVM's javac.
                 // A fork/toolchain can use a different JDK (even with compilerId=javac).
                 scope.add(execution.getExecutionId(), selected, generated,
                         executable != null
-                        || !"false".equalsIgnoreCase(setting(execution, evaluator, "fork", "false"))
+                        || !"false".equalsIgnoreCase(fork)
                         || !"javac".equals(setting(execution, evaluator, "compilerId", "javac")));
                 if (scope.execution == null) scope.execution = execution;
             }
@@ -166,13 +174,9 @@ final class CompilerExecutions {
 
     // Same precedence as AbstractCompilerMojo: an explicit executable suppresses
     // toolchains, but is launched only in forked mode. A toolchain enables fork.
-    private static String compilerExecutable(MavenSession session, ToolchainManager manager,
+    private static String toolchainCompiler(MavenSession session, ToolchainManager manager,
             MojoExecution execution, PluginParameterExpressionEvaluator evaluator,
             ConfigurationSnapshot snapshot) throws Exception {
-        String executable = setting(execution, evaluator, "executable", "").trim();
-        if (!executable.isEmpty()) {
-            return Boolean.parseBoolean(setting(execution, evaluator, "fork", "false")) ? executable : null;
-        }
         Xpp3Dom config = execution.getConfiguration().getChild("jdkToolchain");
         Toolchain selected = config == null ? null : requestedJdk(session, manager, config, evaluator, snapshot);
         if (selected == null) selected = manager.getToolchainFromBuildContext("jdk", session);

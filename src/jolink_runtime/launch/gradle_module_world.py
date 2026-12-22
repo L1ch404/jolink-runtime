@@ -175,6 +175,9 @@ def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None)
     args = task["compilerArgsPrivate"]
     source_level, target_level, release_level = _compiler_levels(task)
     compiler_home = Path(task["compilerJavaHome"])
+    compiler = dict(compiler_java_home=str(compiler_home), compiler_jdk_source=task.get("compilerJdkSource"),
+                    compiler_jdk_major=task.get("compilerJavaVersion"), compiler_fork=task.get("fork"),
+                    declared_release=release_level)
     if native:
         # Gradle evaluates the actual toolchains, compiler plugins and APT; do
         # not translate them into ECJ options or claim checks were skipped.
@@ -183,7 +186,7 @@ def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None)
                     source_encoding=task["encoding"], source_level=source_level,
                     target_level=target_level, release_level=release_level,
                     method_parameters="-parameters" in args,
-                    target_java_home=str(compiler_home),
+                    target_java_home=str(compiler_home), **compiler,
                     processor_entries=[], lombok_entries=[])
     profile = classify_compiler_arguments(args)
     if profile.unresolved_arguments or task.get("compilerArgumentProvidersUnmodeled"):
@@ -212,6 +215,7 @@ def _compiler_settings(task: dict, *, native=False, resources=(), upstream=None)
         "skipped_compiler_checks": list(profile.skipped_checks),
         "source_level": source_level,
         "target_level": target_level,
+        **compiler,
         "release_level": effective_release,
         "generated_source_directory": task.get("generatedSourceOutputDirectory"),
         "processor_source_roots": task.get("sourcePath"),

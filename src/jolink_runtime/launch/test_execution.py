@@ -10,6 +10,7 @@ from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 
+from . import compile_observation as observation
 from .fast_test import FastTestError
 from .maven_test_parameters import DEVELOPMENT, DIRECT, RESOLVED
 from .source_selection import ant_pattern
@@ -175,9 +176,22 @@ def execution_groups(executions, selectors):
     return [(execution, tuple(tests)) for execution, tests in groups.values()]
 
 
+def _default_runner_source(project):
+    if getattr(project, "build_system", None) == "gradle":
+        return "gradle_test_launcher"
+    if getattr(project, "build_jdk", None) and project.test_java_executable != project.build_jdk.java_executable:
+        return "compiler_jdk"
+    return "build_jdk"
+
+
 def runtime_options(execution, project, *, java_home=None):
     if execution is None:
-        return ({"java_executable": java_executable_path(java_home)} if java_home else {}), []
+        if java_home:
+            executable = java_executable_path(java_home)
+            observation.runner_planned(executable, "java_home", None)
+            return {"java_executable": executable}, []
+        observation.runner_planned(project.test_java_executable, _default_runner_source(project), None)
+        return {}, []
     if execution.get("configurationError"):
         raise FastTestError(
             "TEST_EXECUTION_CONFIGURATION_INVALID",
@@ -262,11 +276,11 @@ def runtime_options(execution, project, *, java_home=None):
     additional += tuple(map(Path, execution.get("additionalTestClasspath", ())))
     java = _text(config, "jvm")
     if java_home:
-        executable = java_executable_path(java_home)
+        executable, source = java_executable_path(java_home), "java_home"
     elif java:
-        executable = (project.module_root / java).resolve()
+        executable, source = (project.module_root / java).resolve(), "maven_jvm"
     elif execution.get("testJavaExecutable"):
-        executable = Path(execution["testJavaExecutable"])
+        executable, source = Path(execution["testJavaExecutable"]), "maven_test_toolchain"
     elif "jdkToolchain" in configured or "testJavaExecutable" in execution:
         raise FastTestError(
             "TEST_JDK_TOOLCHAIN_UNAVAILABLE",
@@ -274,7 +288,8 @@ def runtime_options(execution, project, *, java_home=None):
             context={"test_execution_id": execution["id"]},
         )
     else:
-        executable = project.test_java_executable
+        executable, source = project.test_java_executable, _default_runner_source(project)
+    observation.runner_planned(executable, source, execution)
     return {
         "java_executable": executable,
         "use_manifest_only_jar": _text(config, "useManifestOnlyJar", "true").lower() != "false",
