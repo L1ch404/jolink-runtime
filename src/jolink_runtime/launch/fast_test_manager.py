@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
 
+from ..diagnostics import report
 from . import compile_observation as observation
 from .contracts import BuildOperationSpec
 from .compiler_profile import (
@@ -244,6 +245,8 @@ class TestAttempt:
                     "lombok_artifacts",
                 }
             })
+            if diagnostic := self.result.get("diagnostic"):
+                payload["diagnostic"] = report.brief(diagnostic)
             if payload.get("passed") is not True:
                 payload["next_action"] = {
                     "tool": "java_fast_test",
@@ -255,8 +258,16 @@ class TestAttempt:
         """Return compiler diagnostics directly to the caller who ran the test."""
         if (self.result is not None and self.result.get("ok") is False
                 and ("diagnostics" in self.result or "source_rewrite" in self.result)):
-            return self.snapshot()
+            payload = self.snapshot()
+            # Keep located errors inline; the complete build model remains on result.
+            payload.pop("compile_details", None)
+            if "diagnostic" in payload:
+                payload.pop("native_failure", None)
+                payload.pop("bootstrap_log_tail", None)
+            return payload
         payload = self.summary()
+        if self.result and "diagnostic" in self.result:
+            payload["diagnostic"] = self.result["diagnostic"]
         if checks := payload.get("skipped_compiler_checks"):
             payload["warnings"] = list(compiler_check_warnings(checks))
         return payload
@@ -442,6 +453,11 @@ class FastTestManager:
         }
 
     def _run_attempt(self, attempt: TestAttempt) -> None:
+        with report.operation("fast_test", attempt.test_run_id) as evidence:
+            self._execute_attempt(attempt, evidence)
+
+    def _execute_attempt(self, attempt, evidence):
+        failure = None
         try:
             with self._operation_lock, observation.observe(attempt.compile_details):
                 observation.record(probe_cache_reused=False, cache_reason="miss")
@@ -626,12 +642,7 @@ class FastTestManager:
                                                    "MAVEN_NATIVE_SOURCE_REMOVAL_REQUIRES_CLEAN"}:
                 attempt.compile_backend = error.context["compile_backend"]
                 attempt.compiled_source_count = None
-            attempt.state = (
-                "cancelled"
-                if attempt.cancel_requested
-                else "failed"
-            )
-            attempt.result = {
+            failure = {
                 "ok": False,
                 "passed": False,
                 "error_code": getattr(
@@ -645,10 +656,8 @@ class FastTestManager:
             }
             if self._project is not None and not self._project.compiler.ready:
                 self._drop_project()
-            self._cleanup_pending_roots()
         except Exception as error:
-            attempt.state = "failed"
-            attempt.result = {
+            failure = {
                 "ok": False,
                 "passed": False,
                 "error_code": "FAST_TEST_FAILED",
@@ -659,24 +668,31 @@ class FastTestManager:
                 ),
             }
             self._drop_project()
-            self._cleanup_pending_roots()
         finally:
-            if attempt.cancel_requested:
-                attempt.state = "cancelled"
-                attempt.result = {
-                    "ok": False,
-                    "passed": False,
-                    "error_code": "TEST_CANCELLED",
-                    "error": "Fast Test was cancelled by the caller.",
-                    "suggested_next_step": "Start another explicit test when ready.",
-                }
+            if failure and not attempt.cancel_requested:
+                evidence.attach(failure, attempt.compile_details,
+                                runner_log=attempt.output_logs[-1] if attempt.output_logs else None)
+            if failure or attempt.cancel_requested:
+                self._cleanup_pending_roots()
             attempt.finished_at = time.time()
             attempt.total_ms = round(
                 (time.monotonic() - attempt.started_monotonic) * 1000, 1
             )
-            attempt.done.set()
             self._supervisor.release_owner(attempt.owner)
             with self._lock:
+                if attempt.cancel_requested:
+                    attempt.state = "cancelled"
+                    attempt.result = {
+                        "ok": False,
+                        "passed": False,
+                        "error_code": "TEST_CANCELLED",
+                        "error": "Fast Test was cancelled by the caller.",
+                        "suggested_next_step": "Start another explicit test when ready.",
+                    }
+                elif failure:
+                    attempt.result = failure
+                    attempt.state = "failed"
+                attempt.done.set()
                 if self._active is attempt:
                     self._last = attempt
                     self._active = None

@@ -715,6 +715,16 @@ class RuntimeMCPBoundary:
         payload = _normalize_mcp_payload(name, args, payload)
         if name == "java_application":
             payload.pop("compile_details", None)  # Available on java_status(details=true).
+            if failure := payload.get("launch_error"):
+                failure = dict(failure)
+                failure.pop("compile_details", None)
+                if diagnostic := failure.get("diagnostic"):
+                    failure.pop("native_failure", None)
+                    failure.pop("bootstrap_log_tail", None)
+                    failure = {"diagnostic": diagnostic, **failure}
+                # A synchronous response can be clipped by the client. Keep failure evidence first.
+                prefix = {k: payload[k] for k in ("ok", "error_code", "attempt_id", "reload_id") if k in payload}
+                payload = {**prefix, "launch_error": failure, **{k: v for k, v in payload.items() if k != "launch_error"}}
         request_needs_runtime = (
             wait_for_application and bool(args.get("project_path"))
         )

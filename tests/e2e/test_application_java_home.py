@@ -427,6 +427,10 @@ def test_incompatible_class_version_fails_on_the_selected_jdk(tmp_path):
                         result.get("ok") is False
                         and result.get("error_code") == "JVM_START_FAILED"
                     ), result
+                    diagnostic = result["diagnostic"]
+                    assert diagnostic["stage"] == "app_launch"
+                    assert "UnsupportedClassVersionError" in str(diagnostic)
+                    assert Path(diagnostic["diagnostic_file"]).is_file()
                     output = await call(session, "java_status", action="logs")
                     assert "UnsupportedClassVersionError" in "".join(output["lines"]), (
                         output

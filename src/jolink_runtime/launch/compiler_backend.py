@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path
 
+from ..diagnostics import report
 from . import compile_observation as observation
 from .lombok_agent import POLICY, UNAVAILABLE
 
@@ -87,7 +88,9 @@ def verify_backend(model, start, check_cancelled):
                        **{k: context[k] for k in ("error_count", "diagnostics", "diagnostics_truncated", "lombok")
                           if k in context}}
             with observation.measure("native_fallback"):
-                return start(dict(model, verifiedBackend=system + "_native", jdt_failure=failure))
+                result = start(dict(model, verifiedBackend=system + "_native", jdt_failure=failure))
+            report.recovered(observation.current(), failure)
+            return result
         except RuntimeError as second:
             if getattr(second, "error_code", "") != system.upper() + "_NATIVE_COMPILE_FAILED":
                 raise
@@ -96,6 +99,9 @@ def verify_backend(model, start, check_cancelled):
                 raise
             # Preserve the located JDT diagnostics if javac rejects the source too.
             first.context[system + "_error_code"] = second.error_code
+            first.context["native_failure"] = {"error_code": second.error_code,
+                **{k: second.context[k] for k in ("return_code", "gradle_stage", "gradle_reason", "gradle_task")
+                   if k in second.context}}
             if log := second.context.get("compile_log"):
                 first.context["compile_log"] = log
             raise first from second

@@ -9,6 +9,8 @@ import os
 import tempfile
 import time
 
+from ...diagnostics.report import application_log
+
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +224,7 @@ class LogManager:
             "java_runtime.console_log.created main_class=%s path=%s",
             main_class or "-", self._current_file,
         )
+        application_log(self._current_file)
         return self._current_file
 
     @property

@@ -19,6 +19,7 @@ from typing import Optional
 
 import psutil
 
+from ...diagnostics.report import direct_exit
 from ...launch.process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from ...launch.startup_timing import StartupTimings
 from ...launch.application_completion import ApplicationCompleted
@@ -110,6 +111,8 @@ class ProcessInfo:
         self._failed_at: float | None = None
         self._failed_monotonic: float | None = None
         self._failure_type = ""
+        self.direct_log_file = None
+        self._exit_details = {}
         self._startup_wait_timed_out = False
         self.retained_files = tuple(retained_files)
         self.process_tree = process_tree
@@ -166,6 +169,8 @@ class ProcessInfo:
             if self._failed_at is None:
                 self._failed_at = now
                 self._failed_monotonic = monotonic_now
+                if self.direct_log_file:
+                    self._exit_details = direct_exit(self.direct_log_file, failure_type, self.exit_code)
 
     def readiness_snapshot(self) -> dict:
         """Return a consistent, protocol-free application readiness snapshot."""
@@ -181,6 +186,7 @@ class ProcessInfo:
             )
             result: dict = {
                 "startup_state": state,
+                **self._exit_details,
                 "readiness_configured": self.ready_port > 0,
                 "readiness_config_source": self.readiness_config_source,
             }
@@ -465,6 +471,8 @@ class ProcessManager:
                     self._publish(process)
                 if on_published is not None:
                     on_published(process)
+                else:
+                    process.direct_log_file = log_file
                 if should_stop is not None and should_stop():
                     raise ProcessStartCancelledError(
                         "Java process startup was cancelled during spawn"

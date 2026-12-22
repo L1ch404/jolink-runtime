@@ -7,6 +7,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from ..diagnostics import report
 from ..core.models import RuntimeResult
 
 
@@ -24,6 +25,15 @@ class BackgroundReloadCoordinator:
         operation: Callable[[], RuntimeResult],
     ) -> threading.Thread:
         def run() -> None:
+            with report.operation(getattr(reload_attempt, "operation", "reload"), reload_attempt.attempt_id) as evidence:
+                execute(evidence)
+
+        def diagnose(evidence, data, error=None):
+            if data.get("launch_error") or data.get("applied") is None:
+                return  # A replacement launch owns its report; an unknown outcome isn't failure.
+            evidence.attach(data, getattr(project_session, "compile_details", None), message=error)
+
+        def execute(evidence):
             result: RuntimeResult | None = None
             try:
                 with update_lock:
@@ -43,6 +53,8 @@ class BackgroundReloadCoordinator:
                         )
                         return
                     result = operation()
+                    if not result.ok:
+                        diagnose(evidence, result.data, result.error)
                     project_session.record_reload_result(
                         reload_attempt,
                         {
@@ -83,6 +95,8 @@ class BackgroundReloadCoordinator:
                         ],
                         "post_apply_error_type": type(error).__name__,
                     }
+                if not applied:
+                    diagnose(evidence, payload)
                 project_session.record_reload_result(reload_attempt, payload)
                 if project_session.active_reload is reload_attempt:
                     project_session.finish_reload(

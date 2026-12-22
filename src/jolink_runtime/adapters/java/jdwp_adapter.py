@@ -72,33 +72,10 @@ from .process_manager import (
     RuntimeAlreadyRunningError,
 )
 from ...launch.application_completion import ApplicationCompleted, direct_completion
+from ...diagnostics.logs import redact_line
+from ...diagnostics.report import direct_exit
 
 logger = logging.getLogger(__name__)
-_ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-_BUILD_SECRET_NAME = (
-    r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|credential|cookie|authorization)"
-)
-_BUILD_SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])"
-    r"((?:-D)?[\"']?[A-Za-z0-9_.-]*"
-    + _BUILD_SECRET_NAME
-    + r"[A-Za-z0-9_.-]*[\"']?)"
-    r"(\s*[:=]\s*)"
-    r"[^\r\n]*"
-)
-_BUILD_SECRET_FLAG = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])"
-    r"(--[A-Za-z0-9_.-]*"
-    + _BUILD_SECRET_NAME
-    + r"[A-Za-z0-9_.-]*)"
-    r"(\s+)"
-    r"[^\r\n]*"
-)
-_BUILD_SECRET_HEADER = re.compile(
-    r"(?i)^((?:.*?)\b(?:authorization|cookie)\s*:\s*).*$"
-)
-_URL_USERINFO = re.compile(r"(://)([^/@\s]+)@")
 _MAX_UPDATE_PACKAGE_CLASS_FILES = 4096
 _MAX_UPDATE_CLASSES = 256
 _MAX_UPDATE_CLASS_BYTES = 32 * 1024 * 1024
@@ -1101,15 +1078,7 @@ class JavaRuntime(Runtime):
                     runtime_active = True
                     return
                 if startup_state == "failed" or process_state == "exited":
-                    raise LaunchPipelineFailure(
-                        LaunchErrorCode.JVM_START_FAILED,
-                        "The application exited before readiness was observed.",
-                        retryable=True,
-                        suggested_next_step=(
-                            "Inspect Runtime logs, correct the startup failure, "
-                            "and retry run."
-                        ),
-                    )
+                    raise LaunchPipelineFailure.jvm_start(exit_code=process.exit_code)
                 if (
                     not timeout_marked
                     and time.monotonic() >= observation_deadline
@@ -1120,24 +1089,7 @@ class JavaRuntime(Runtime):
         except ProcessStartCancelledError as error:
             raise LaunchCancelled(str(error)) from error
         except ProcessStartupError as error:
-            raise LaunchPipelineFailure(
-                LaunchErrorCode.JVM_START_FAILED,
-                str(error),
-                retryable=True,
-                suggested_next_step=(
-                    "Inspect Runtime logs, correct the JVM startup failure, "
-                    "then retry run. If cleanup is unsettled, call stop first."
-                ),
-                context={
-                    "failure_type": error.failure_type,
-                    "cleanup_settled": error.cleanup_settled,
-                    **(
-                        {"exit_code": error.exit_code}
-                        if error.exit_code is not None
-                        else {}
-                    ),
-                },
-            ) from error
+            raise LaunchPipelineFailure.jvm_start(error) from error
         except ReadyPortAlreadyInUseError as error:
             raise LaunchPipelineFailure(
                 "READY_PORT_ALREADY_IN_USE",
@@ -1175,15 +1127,8 @@ class JavaRuntime(Runtime):
                     and stop_result.get("status")
                     in {"stopped", "not_running"}
                 )
-                if process_settled and not context.cancel_event.is_set():
-                    try:
-                        context.set_process_observation(
-                            process_state=RuntimeProcessState.ABSENT,
-                            startup_state=None,
-                        )
-                    except LaunchCancelled:
-                        pass
                 if process_settled:
+                    context.process_stopped()
                     with self._project_state_lock:
                         if (
                             self._project_processes.get(context.attempt_id)
@@ -1631,11 +1576,7 @@ class JavaRuntime(Runtime):
                         "error_code": "JVM_START_FAILED",
                         "failure_type": e.failure_type,
                         "cleanup_settled": e.cleanup_settled,
-                        **(
-                            {"exit_code": e.exit_code}
-                            if e.exit_code is not None
-                            else {}
-                        ),
+                        **direct_exit(log_file, str(e), e.exit_code),
                         "retryable": True,
                         "suggested_next_step": (
                             "Inspect Runtime logs, correct the JVM startup "
@@ -1909,16 +1850,7 @@ class JavaRuntime(Runtime):
 
     # ── Observation ────────────────────────────────────
 
-    @staticmethod
-    def _redact_build_log_line(line: str) -> str:
-        clean = _ANSI_ESCAPE.sub("", line)
-        clean = _BUILD_SECRET_HEADER.sub(r"\1<redacted>", clean)
-        clean = _BUILD_SECRET_ASSIGNMENT.sub(
-            r"\1\2<redacted>",
-            clean,
-        )
-        clean = _BUILD_SECRET_FLAG.sub(r"\1\2<redacted>", clean)
-        return _URL_USERINFO.sub(r"\1<redacted>@", clean)
+    _redact_build_log_line = staticmethod(redact_line)
 
     def _project_launch_snapshot(self, *, include_build_log: bool = True) -> dict[str, Any] | None:
         snapshot = self._reconcile_project_process_exit()

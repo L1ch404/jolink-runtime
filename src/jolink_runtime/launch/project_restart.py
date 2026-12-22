@@ -264,12 +264,7 @@ def _launch_compiled(
                         (time.monotonic() - started) * 1000,
                     )
                 if startup_state == "failed" or process_state == "exited":
-                    raise LaunchPipelineFailure(
-                        LaunchErrorCode.JVM_START_FAILED,
-                        "The selected generation failed during restart.",
-                        retryable=True,
-                        suggested_next_step="Inspect Runtime logs.",
-                    )
+                    raise LaunchPipelineFailure.jvm_start(exit_code=selected_process.exit_code)
                 if not timeout_marked and time.monotonic() >= deadline:
                     selected_process.mark_startup_wait_timed_out()
                     timeout_marked = True
@@ -299,16 +294,7 @@ def _launch_compiled(
     except ProcessStartCancelledError as error:
         raise LaunchCancelled(str(error)) from error
     except ProcessStartupError as error:
-        raise LaunchPipelineFailure(
-            LaunchErrorCode.JVM_START_FAILED,
-            str(error),
-            retryable=True,
-            suggested_next_step="Inspect logs before retrying restart.",
-            context={
-                "failure_type": error.failure_type,
-                "cleanup_settled": error.cleanup_settled,
-            },
-        ) from error
+        raise LaunchPipelineFailure.jvm_start(error) from error
     finally:
         if process is None:
             with runtime._project_state_lock:
@@ -322,6 +308,7 @@ def _launch_compiled(
                     and stop_result.get("status")
                     in {"stopped", "not_running"}
                 ):
+                    context.process_stopped()
                     with runtime._project_state_lock:
                         runtime._project_processes.pop(
                             context.attempt_id, None

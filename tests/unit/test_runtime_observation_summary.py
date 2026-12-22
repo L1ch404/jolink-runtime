@@ -44,7 +44,7 @@ def test_status_and_details_do_not_read_build_log_or_return_mcp_log(product, mon
     boundary, _, state, _ = product
     def unexpected(*args, **kwargs):
         raise AssertionError("status/details must not read build.log")
-    monkeypatch.setattr(observation, "read_log_tail_snapshot", unexpected)
+    monkeypatch.setattr("jolink_runtime.adapters.java.log_manager.read_log_tail_snapshot", unexpected)
 
     async def scenario():
         for _ in range(2):

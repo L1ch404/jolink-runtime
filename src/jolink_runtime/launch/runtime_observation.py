@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..adapters.java.log_manager import read_log_tail_snapshot
+from ..diagnostics import report
 from ..core.models import RuntimeAction, RuntimeResult
 
 
@@ -34,6 +34,8 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "verification_state", "restart_required", "warnings", "next_action",
         "suggested_next_step",
     ))
+    if diagnostic := payload.get("diagnostic"):
+        result["diagnostic"] = report.brief(diagnostic)
     if isinstance(payload.get("readiness"), dict):
         result["readiness"] = _select(payload["readiness"], (
             "type", "host", "port", "verified", "last_result",
@@ -46,10 +48,11 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
         result["fast_update"] = _select(payload["fast_update"], ("available", "status", "reason"))
     if isinstance(payload.get("launch_error"), dict):
         result["launch_error"] = _select(payload["launch_error"], ("error_code", "message", "retryable"))
+        if diagnostic := payload["launch_error"].get("diagnostic"):
+            result["launch_error"]["diagnostic"] = report.brief(diagnostic)
         result["launch_error"]["next_action"] = _details_action()
         result["suggested_next_step"] = (
-            "Read java_status(action='status', details=true) for the launch error, or "
-            "java_status(action='logs', source='build') for the build log."
+            "Read java_status(action='status', details=true) for the launch error and available evidence."
         )
     last = payload.get("last_reload")
     if isinstance(last, dict):
@@ -59,6 +62,8 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
             "compiled_source_count", "source_changes_pending", "post_apply_state",
             "deferred_class_count",
         ))
+        if diagnostic := last.get("diagnostic") or last.get("launch_error", {}).get("diagnostic"):
+            result["last_reload"]["diagnostic"] = report.brief(diagnostic)
         result["last_reload"]["next_action"] = _details_action()
     elif "last_reload" in payload:
         result["last_reload"] = None
@@ -67,6 +72,8 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
 
 def read_build_log(path: Path, lines: int, redact: Callable[[str], str]) -> dict[str, Any]:
     """Share the existing bounded build-log reader and redaction policy."""
+    from ..adapters.java.log_manager import read_log_tail_snapshot
+
     get_encoding = getattr(locale, "getencoding", None)
     encoding = str(get_encoding()) if callable(get_encoding) else locale.getpreferredencoding(False)
     tail = read_log_tail_snapshot(
@@ -90,7 +97,13 @@ def runtime_logs(runtime: Any, action: RuntimeAction) -> RuntimeResult:
                 raise FileNotFoundError("No project build log is available")
             data = read_build_log(directory / "build.log", action.tail, runtime._redact_build_log_line)
         except OSError as error:
-            return RuntimeResult(ok=False, error=str(error), data={"error_code": "BUILD_LOG_UNAVAILABLE"})
+            # A reused launch has no new build.log. Never substitute a different task's log.
+            data = {"error_code": "BUILD_LOG_UNAVAILABLE", "suggested_next_step": (
+                "No build.log for this application launch. Check launch details, or for Fast Test "
+                "use java_fast_test(action='result', test_run_id=...).")}
+            if diagnostic := (current.get("launch_error") or {}).get("diagnostic"):
+                data.update(attempt_id=current["attempt_id"], diagnostic=report.brief(diagnostic))
+            return RuntimeResult(ok=False, error=str(error), data=data)
         data["source"] = "build"
     else:
         data = runtime._log.tail(action.tail)

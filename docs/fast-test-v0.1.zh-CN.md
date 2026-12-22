@@ -470,6 +470,24 @@ Maven 资源缓存按 Probe 导出的目录、includes/excludes 跟踪匹配文�
 `**/*.xml` 为资源时，Java 或无关临时文件变化不会使资源准备失效；匹配资源的增删改
 仍会刷新准备结果。旧版缓存会重新导出一次模型以取得筛选条件，不主动清除 JDT 输出。
 
+### 失败诊断与本地证据
+
+Probe、Worker、原生编译、Runner 或应用启动失败时，先看返回中的 `diagnostic`（项目启动在
+`launch_error` 下）。后台任务在 `java_status(action="status")` 的 `fast_test`、`launch_error`
+或 `last_reload` 中保留简短摘要，结合原有操作 ID 判断属于哪次请求。重复读取不会消费诊断。
+继续调查用上面的 result 或详细状态查询；`logs(source="build")` 只对应当前应用启动的
+`build.log`，并非 Fast Test 或原生回退的日志。
+
+- JDT 和原生编译都失败时，原有 `diagnostics` 保留 JDT 源码定位，
+  `diagnostic.native_failure` 提供原生退出码和日志摘录。仅有 `last_output` 时，
+  它是最后的控制台输出，不一定是根因。归档不可写时，仍返回内存中的诊断。
+- `diagnostic_file` 指向编译工作区之外的本地 `summary.json`。本轮实际回退并成功时，
+  归档标记为 `recovered`，详版的 `compile_details.fallback_file` 给出位置。
+  命中历史后端选择、普通源码错误、测试断言失败、主动取消不会因此新建归档。
+- 归档目录为 joLink 缓存下的 `diagnostics/`，按最近 50 份、总计 100 MiB 轮换；
+  每份日志副本最多 1 MiB，截断时标记 `truncated`。本地证据会过滤常见凭据，
+  但可能仍含业务信息或本机路径。不会自动上传，公开分享前请检查内容。
+
 ## 已验证
 
 - Maven JUnit4/5、TestNG、Lombok和Spring Configuration Processor；

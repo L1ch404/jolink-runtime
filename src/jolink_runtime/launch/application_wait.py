@@ -59,8 +59,11 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 current = controller._current is record
                 snapshot = record.attempt.public_snapshot()
             if current:
-                status = runtime.status(RuntimeAction(action="status"))
+                query = RuntimeAction(action="status")
+                query._product_status = True  # Don't read/duplicate build.log in a synchronous reply.
+                status = runtime.status(query)
                 snapshot = {**snapshot, **(status.data or {})}
+                snapshot.pop("fast_test", None)
             phase = snapshot.get("launch_phase")
             # Discard submission-time waiting guidance, then use the current
             # observation, including any unverified-readiness instructions.

@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..diagnostics import report
 from .contracts import (
     TERMINAL_LAUNCH_PHASES,
     BuildPlan,
@@ -46,6 +47,20 @@ class LaunchPipelineFailure(RuntimeError):
         self.suggested_next_step = suggested_next_step
         self.context = context or {}
 
+    @classmethod
+    def jvm_start(cls, error=None, *, exit_code=None):
+        details = {}
+        if error is not None:
+            details.update(failure_type=error.failure_type, cleanup_settled=error.cleanup_settled)
+            exit_code = error.exit_code
+        if exit_code is not None:
+            details["exit_code"] = exit_code
+        return cls(LaunchErrorCode.JVM_START_FAILED,
+                   str(error) if error else "The application exited before readiness was observed.",
+                   retryable=True, context=details, suggested_next_step=(
+                       "Inspect the application error and correct the startup failure before retrying. "
+                       "If cleanup is unsettled, call stop first."))
+
 
 class LaunchControlError(RuntimeError):
     """Synchronous control-plane rejection."""
@@ -62,6 +77,7 @@ class _WorkerRecord:
     cancel_event: threading.Event
     done_event: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
+    evidence: report.Evidence | None = None
 
 
 RuntimeReleaser = Callable[[LaunchAttempt, float, bool], bool]
@@ -142,6 +158,12 @@ class LaunchContext:
             startup_state=startup_state,
         )
 
+    def process_stopped(self):
+        try:
+            self.set_process_observation(process_state=RuntimeProcessState.ABSENT, startup_state=None)
+        except LaunchCancelled:
+            pass
+
     def run_operation(self, spec: BuildOperationSpec) -> OperationResult:
         self.check_cancelled()
         result = self._controller.supervisor.run(
@@ -205,7 +227,7 @@ class LaunchController:
         self._closing = False
         self._lock = threading.Lock()
 
-    def start(self, worker: LaunchWorker) -> dict[str, object]:
+    def start(self, worker: LaunchWorker, *, operation="launch") -> dict[str, object]:
         """Create one background generation and return its current snapshot."""
         with self._lock:
             if self._closing:
@@ -283,7 +305,7 @@ class LaunchController:
             )
             thread = threading.Thread(
                 target=self._run_worker,
-                args=(record, worker),
+                args=(record, worker, operation),
                 name=f"jolink-launch-{attempt.generation}",
                 daemon=True,
             )
@@ -321,7 +343,7 @@ class LaunchController:
                     },
                 )
             )
-        return self.start(worker)
+        return self.start(worker, operation="restart")
 
     def cancel_current(self, *, deadline: float) -> dict[str, object]:
         with self._lock:
@@ -573,13 +595,17 @@ class LaunchController:
             )
             if exit_code is not None:
                 attempt.error_context = {"exit_code": exit_code}
+            if record.evidence:
+                record.evidence.attach(attempt.error_context, attempt.compile_details,
+                                       code=attempt.error_code, message=attempt.error_message)
             return True
 
-    def _run_worker(
-        self,
-        record: _WorkerRecord,
-        worker: LaunchWorker,
-    ) -> None:
+    def _run_worker(self, record, worker, operation):
+        with report.operation(operation, record.attempt.attempt_id) as evidence:
+            record.evidence = evidence
+            self._execute_worker(record, worker)
+
+    def _execute_worker(self, record: _WorkerRecord, worker: LaunchWorker) -> None:
         context = LaunchContext(self, record)
         try:
             worker(context)
@@ -621,27 +647,27 @@ class LaunchController:
                 if self._current is record:
                     self._finish_cancelled_locked(record)
         except LaunchPipelineFailure as error:
-            with self._lock:
-                if self._current is record:
-                    self._fail_locked(record, error)
+            self._publish_failure(record, error)
         except Exception as error:
-            with self._lock:
-                if self._current is record:
-                    self._fail_locked(
-                        record,
-                        LaunchPipelineFailure(
-                            getattr(error, "error_code", LaunchErrorCode.LAUNCH_WORKER_FAILED),
-                            str(error) if hasattr(error, "error_code") else "The project-launch worker failed unexpectedly.",
-                            retryable=getattr(error, "retryable", True),
-                            context=getattr(error, "context", {}),
-                            suggested_next_step=getattr(error, "suggested_next_step", (
-                                "Inspect the bounded build log and retry run."
-                            )),
-                        ),
-                    )
+            self._publish_failure(record, LaunchPipelineFailure(
+                getattr(error, "error_code", LaunchErrorCode.LAUNCH_WORKER_FAILED),
+                str(error) if hasattr(error, "error_code") else "The project-launch worker failed unexpectedly.",
+                retryable=getattr(error, "retryable", True),
+                context=getattr(error, "context", {}),
+                suggested_next_step=getattr(error, "suggested_next_step",
+                                            "Inspect the bounded build log and retry run."),
+            ))
         finally:
             self.supervisor.release_owner(record.token)
             record.done_event.set()
+
+    def _publish_failure(self, record, error):
+        if not record.cancel_event.is_set():
+            record.evidence.attach(error.context, record.attempt.compile_details,
+                                   code=error.error_code, message=str(error))
+        with self._lock:
+            if self._current is record:
+                self._fail_locked(record, error)
 
     def _transition_current(
         self,

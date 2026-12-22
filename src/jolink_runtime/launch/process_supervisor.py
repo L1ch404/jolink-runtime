@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..diagnostics import report
 from .contracts import BuildOperationSpec
 from .process_tree import (
     ProcessTreeHandle,
@@ -105,6 +106,7 @@ class ProcessSupervisor:
             if spec.output_capture is not None:
                 spec.output_capture.parent.mkdir(parents=True, exist_ok=True)
                 output_file = spec.output_capture.open("ab")
+                offset = output_file.tell()
             environment = os.environ.copy()
             for key, value in spec.environment.items():
                 if value is None:
@@ -194,7 +196,7 @@ class ProcessSupervisor:
                     deadline=time.monotonic() + 5.0,
                     force=False,
                 )
-            return OperationResult(
+            result = OperationResult(
                 operation_name=spec.operation_name,
                 return_code=process.poll(),
                 cancelled=cancelled,
@@ -205,6 +207,9 @@ class ProcessSupervisor:
                 termination=termination,
                 output_limit_exceeded=output_limit_exceeded,
             )
+            if output_file is not None:
+                report.process_output(result, offset)
+            return result
         finally:
             if (
                 handle is not None

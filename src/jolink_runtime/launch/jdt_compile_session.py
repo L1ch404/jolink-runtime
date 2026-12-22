@@ -26,6 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from ..diagnostics import report
 from ..core.diagnostic_logging import log_diagnostic
 from . import compile_observation as observation
 from .build_world_identity import build_world_fingerprint
@@ -612,6 +613,7 @@ class JdtWorkerClient:
             raise JdtCompileError(
                 "JDT_WORKER_EXITED",
                 "The JDT Worker exited before returning a response.",
+                context={"return_code": self.process.poll()},
             )
         try:
             frame = json.loads(line)
@@ -1341,6 +1343,7 @@ class PersistentJdtCompileSession:
                 if client is not None:
                     client.force_close()
                 self._source_map.clear()
+                report.worker_failed(self.root / "worker.stderr.log")
                 shutil.rmtree(self.root, ignore_errors=True)
                 raise
 
@@ -2190,6 +2193,7 @@ class PersistentJdtCompileSession:
             with observation.measure("jdt_compile"):
                 frame = self._build_frame(client, kind, touched_sources)
         except JdtCompileError as error:
+            report.worker_failed(self.root / "worker.stderr.log")
             log_diagnostic(logger, logging.ERROR, "jdt.build.failed build_id=%s error_code=%s", build_id, error.error_code)
             self._poison(error.error_code)
             raise

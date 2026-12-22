@@ -275,7 +275,11 @@ def test_background_failure_is_status_evidence_not_tool_failure() -> None:
     controller.start(failed)
     snapshot = _wait_for_phase(controller, LaunchPhase.FAILED)
 
-    assert snapshot["launch_error"] == {
+    error = dict(snapshot["launch_error"])
+    diagnostic = error.pop("diagnostic")
+    assert snapshot["attempt_id"] in diagnostic["diagnostic_file"]
+    assert diagnostic["stage"] == "probe"
+    assert error == {
         "error_code": "BUILD_FAILED",
         "message": "The supervised Maven build failed.",
         "retryable": True,

@@ -36,6 +36,10 @@ def measure(stage):
         times[stage] = round(times.get(stage, 0) + elapsed, 2)
 
 
+def current():
+    return _current.get()
+
+
 def record(**facts):
     details = _current.get()
     if details is not None:
