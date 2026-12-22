@@ -40,10 +40,10 @@ Publishing；Registry 使用工作流的 GitHub OIDC 身份认证，无需额外
 发布任务使用同一份构建产物里的 `server.json`。只有 Windows 验证和 PyPI 发布均成功，
 才会运行 Registry 发布。工作流最后回读准确的 Registry 名称、版本、包和启动方式。
 
-本轮版本为 `0.1.0a13`，发布后检查：
+本轮版本为 `0.1.0a14`，发布后检查：
 
-- [PyPI 0.1.0a13](https://pypi.org/project/jolink-runtime/0.1.0a13/)
-- [官方 MCP Registry 0.1.0a13 条目](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.L1ch404%2Fjolink-runtime/versions/0.1.0a13)
+- [PyPI 0.1.0a14](https://pypi.org/project/jolink-runtime/0.1.0a14/)
+- [官方 MCP Registry 0.1.0a14 条目](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.L1ch404%2Fjolink-runtime/versions/0.1.0a14)
 
 ## 某一步失败时
 
