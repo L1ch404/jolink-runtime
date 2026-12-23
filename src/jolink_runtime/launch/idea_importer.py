@@ -349,10 +349,6 @@ class IdeaLaunchImporter:
                 retryable=False,
                 context={
                     "unsupported_before_launch_tasks": unsupported_tasks,
-                    "suggested_next_step": (
-                        "Disable the extra IDEA before-launch task or use "
-                        "explicit direct launch parameters."
-                    ),
                 },
             )
 
@@ -876,22 +872,13 @@ class IdeaLaunchImporter:
                 candidate.redacted_summary()
                 for candidate in candidates
             ],
-            "suggested_next_step": (
-                (
-                    "Rename or remove the conflicting same-name IDEA "
-                    "configurations, or make their runtime settings "
-                    "equivalent, then retry run."
-                )
-                if exact_name_conflict
-                else (
-                    "Retry run with the exact launch_name of one candidate."
-                )
-            ),
         }
         if exact_name_conflict:
             context["conflicting_fields"] = (
                 IdeaLaunchImporter._conflicting_runtime_fields(candidates)
             )
+        else:
+            context["suggested_next_step"] = "Specify the exact launch_name of one candidate."
         raise IdeaLaunchImportError(
             LaunchErrorCode.AMBIGUOUS_LAUNCH_CONFIGURATION,
             (

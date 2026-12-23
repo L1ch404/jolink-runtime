@@ -64,7 +64,7 @@ class MavenResolutionError(RuntimeError):
         message: str,
         *,
         retryable: bool,
-        suggested_next_step: str,
+        suggested_next_step: str | None = None,
         context: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
@@ -133,19 +133,12 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.INVALID_PROJECT_PATH,
                 "project_path does not identify a readable directory.",
                 retryable=True,
-                suggested_next_step=(
-                    "Provide the canonical Maven project directory and "
-                    "retry run."
-                ),
             ) from error
         if not root.is_dir():
             raise MavenResolutionError(
                 LaunchErrorCode.INVALID_PROJECT_PATH,
                 "project_path does not identify a directory.",
                 retryable=True,
-                suggested_next_step=(
-                    "Provide the Maven project directory and retry run."
-                ),
             )
         root_pom = root / "pom.xml"
         if not root_pom.is_file():
@@ -265,10 +258,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "The configured Maven local repository is not a directory.",
                 retryable=True,
-                suggested_next_step=(
-                    "Correct the IDEA Maven local repository setting and "
-                    "retry run."
-                ),
             )
 
         build_plan = BuildPlan(
@@ -393,18 +382,12 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven model could not be read.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             ) from error
         if metadata.st_size > _MAX_EFFECTIVE_POM_BYTES or b"\x00" in raw:
             raise MavenResolutionError(
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven model exceeds safety limits.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             )
         try:
             text = raw.decode("utf-8-sig")
@@ -413,9 +396,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven model is not UTF-8 XML.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             ) from error
         lowered = text.casefold()
         if "<!doctype" in lowered or "<!entity" in lowered:
@@ -423,9 +403,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven model contains unsupported declarations.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             )
         try:
             root = ET.fromstring(text)
@@ -434,9 +411,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven model is invalid XML.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             ) from error
         node_count = 0
         stack = [root]
@@ -448,9 +422,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                     "The effective Maven model exceeds structural limits.",
                     retryable=False,
-                    suggested_next_step=(
-                        "Use the formal Maven build and restart the application."
-                    ),
                 )
             stack.extend(node)
         return root
@@ -476,9 +447,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The selected module has no unique effective Maven model.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
                 context={"matching_model_count": len(matches)},
             )
         return matches[0]
@@ -536,10 +504,6 @@ class MavenBuildSystemAdapter:
                         "A Reactor dependency uses an unsupported artifact "
                         "type or classifier.",
                         retryable=False,
-                        suggested_next_step=(
-                            "Use the formal Maven build and restart the "
-                            "application."
-                        ),
                     )
 
         artifacts: list[
@@ -557,10 +521,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                     "A Reactor module has ambiguous effective coordinates.",
                     retryable=False,
-                    suggested_next_step=(
-                        "Use the formal Maven build and restart the "
-                        "application."
-                    ),
                     context={
                         "matching_coordinate_count": len(coordinates),
                     },
@@ -681,9 +641,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven source level exceeds its target level.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             )
 
         build_major = build_jdk.compiler_major_version
@@ -693,20 +650,12 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_JDK_INCOMPATIBLE,
                 "The build and runtime JDK platform versions are unverified.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use JDK installations with readable JAVA_HOME/release "
-                    "metadata, or use the formal Maven build and restart."
-                ),
             )
         if target_level > build_major or target_level > runtime_major:
             raise MavenResolutionError(
                 LaunchErrorCode.FAST_COMPILE_JDK_INCOMPATIBLE,
                 "The compiler target is incompatible with the selected JDKs.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use compatible build/runtime JDKs or the formal Maven "
-                    "build and restart."
-                ),
             )
         legacy = source_level < 8 or target_level < 8
         if legacy:
@@ -927,7 +876,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The Maven compile classpath contains a missing entry.",
                 retryable=True,
-                suggested_next_step="Refresh Maven dependencies and retry launch.",
             ) from error
         if resolved.is_dir():
             service = resolved / _PROCESSOR_SERVICE
@@ -944,7 +892,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "A Maven compile classpath entry is unsupported.",
                 retryable=False,
-                suggested_next_step="Use the formal Maven build and restart.",
             )
         if not zipfile.is_zipfile(resolved):
             try:
@@ -954,7 +901,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                     "A non-binary Maven classpath entry is not recognized.",
                     retryable=False,
-                    suggested_next_step="Use the formal Maven build and restart.",
                 ) from error
             if root.tag.rsplit("}", 1)[-1] == "project":
                 return False, (), False
@@ -962,7 +908,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "A non-binary Maven classpath entry is not recognized.",
                 retryable=False,
-                suggested_next_step="Use the formal Maven build and restart.",
             )
         try:
             with zipfile.ZipFile(resolved) as archive:
@@ -981,7 +926,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "A Maven compile archive is invalid.",
                 retryable=True,
-                suggested_next_step="Refresh Maven dependencies and retry launch.",
             ) from error
         lombok = "lombok/launch/Agent.class" in names
         return True, providers, lombok
@@ -993,7 +937,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "An annotation Processor declaration is too large.",
                 retryable=False,
-                suggested_next_step="Use the formal Maven build and restart.",
             )
         try:
             text = data.decode("utf-8-sig")
@@ -1002,7 +945,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "An annotation Processor declaration is not UTF-8.",
                 retryable=False,
-                suggested_next_step="Use the formal Maven build and restart.",
             ) from error
         return tuple(
             dict.fromkeys(
@@ -1038,10 +980,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven Java level is unavailable.",
                 retryable=False,
-                suggested_next_step=(
-                    "Configure a static maven.compiler.release or matching "
-                    "maven.compiler.source/target, then restart the project."
-                ),
             )
         match = re.fullmatch(r"(?:1\.)?(\d+)", value)
         if match is None:
@@ -1049,9 +987,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven Java level is unsupported.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             )
         level = int(match.group(1))
         if level < 1:
@@ -1059,9 +994,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven Java level is invalid.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use the formal Maven build and restart the application."
-                ),
             )
         return level
 
@@ -1086,9 +1018,6 @@ class MavenBuildSystemAdapter:
             LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
             message,
             retryable=False,
-            suggested_next_step=(
-                "Use the formal Maven build and restart the application."
-            ),
         )
 
     def _base_maven_arguments(
@@ -1136,11 +1065,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.FAST_COMPILE_MODEL_UNVERIFIED,
                 "The effective Maven source encoding is not explicit.",
                 retryable=False,
-                suggested_next_step=(
-                    "Configure project.build.sourceEncoding or the compiler "
-                    "plugin encoding, then relaunch the project; otherwise "
-                    "use the formal Maven build and restart."
-                ),
             )
         if require_host_codec:
             try:
@@ -1150,9 +1074,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                     "The Maven source encoding is not supported by this host.",
                     retryable=False,
-                    suggested_next_step=(
-                        "Use the formal Maven build for this compiler setup."
-                    ),
                 ) from error
         return value
 
@@ -1170,10 +1091,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.RUNTIME_RESOLUTION_FAILED,
                 "Maven succeeded without producing the runtime classpath file.",
                 retryable=True,
-                suggested_next_step=(
-                    "Inspect build.log_tail and verify the Maven dependency "
-                    "plugin can run through the configured repository."
-                ),
             )
         classpath_text = self._read_classpath_file(
             execution.classpath_file
@@ -1211,10 +1128,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.RUNTIME_RESOLUTION_FAILED,
                 "The resolved Maven runtime classpath contains missing paths.",
                 retryable=True,
-                suggested_next_step=(
-                    "Rebuild the selected module and inspect build.log_tail "
-                    "for unresolved reactor or repository dependencies."
-                ),
                 context={"missing_path_count": len(missing)},
             )
 
@@ -1246,9 +1159,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven module POM is unreadable.",
                 retryable=True,
-                suggested_next_step=(
-                    "Restore the module POM and retry run."
-                ),
             ) from error
         try:
             resolved_pom.relative_to(project_root)
@@ -1268,9 +1178,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "The Maven reactor exceeds the P0 module limit.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use a smaller reactor root or a direct classpath launch."
-                ),
             )
         visited.add(resolved_pom)
         xml_root = self._read_pom(resolved_pom)
@@ -1294,7 +1201,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven module has no static safe groupId.",
                 retryable=False,
-                suggested_next_step="Correct the Maven POM and retry run.",
             )
         if (
             not artifact_id
@@ -1305,7 +1211,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven module is missing artifactId.",
                 retryable=False,
-                suggested_next_step="Correct the Maven POM and retry run.",
             )
         packaging = self._child_text(xml_root, "packaging") or "jar"
         if "${" in packaging:
@@ -1313,9 +1218,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven module uses a dynamic packaging value.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use a static packaging value or a direct classpath launch."
-                ),
             )
         name = self._child_text(xml_root, "name") or None
         output_directory = self._output_directory(xml_root, directory)
@@ -1343,9 +1245,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                     "Dynamic Maven module paths are not supported in P0.",
                     retryable=False,
-                    suggested_next_step=(
-                        "Use static module paths or a direct classpath launch."
-                    ),
                 )
             module_directory = (directory / raw_module).resolve(
                 strict=False
@@ -1367,10 +1266,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                     "A declared Maven module has no readable pom.xml.",
                     retryable=True,
-                    suggested_next_step=(
-                        "Restore the declared module POM or choose another "
-                        "project root."
-                    ),
                 )
             self._collect_modules(
                 project_root=project_root,
@@ -1389,25 +1284,18 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven POM could not be read.",
                 retryable=True,
-                suggested_next_step=(
-                    "Restore access to the Maven POM and retry run."
-                ),
             ) from error
         if metadata.st_size > _MAX_POM_BYTES:
             raise MavenResolutionError(
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven POM exceeds the P0 size limit.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use a smaller static POM or direct classpath launch."
-                ),
             )
         if b"\x00" in raw:
             raise MavenResolutionError(
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "Maven POM files must use UTF-8 XML.",
                 retryable=False,
-                suggested_next_step="Convert the POM to UTF-8 and retry run.",
             )
         try:
             text = raw.decode("utf-8-sig")
@@ -1416,7 +1304,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "Maven POM files must use UTF-8 XML.",
                 retryable=False,
-                suggested_next_step="Convert the POM to UTF-8 and retry run.",
             ) from error
         lowered = text.casefold()
         if "<!doctype" in lowered or "<!entity" in lowered:
@@ -1424,7 +1311,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "DTD and entity declarations are not accepted in Maven POMs.",
                 retryable=False,
-                suggested_next_step="Remove the declaration and retry run.",
             )
         try:
             root = ET.fromstring(text)
@@ -1433,7 +1319,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "A Maven POM is not valid XML.",
                 retryable=True,
-                suggested_next_step="Correct the Maven POM and retry run.",
             ) from error
         node_count = 0
         stack: list[tuple[ET.Element, int]] = [(root, 1)]
@@ -1445,9 +1330,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                     "A Maven POM exceeds structural safety limits.",
                     retryable=False,
-                    suggested_next_step=(
-                        "Use a smaller static POM or direct classpath launch."
-                    ),
                 )
             stack.extend((child, depth + 1) for child in node)
         return root
@@ -1490,9 +1372,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 "The Maven outputDirectory uses an unresolved expression.",
                 retryable=False,
-                suggested_next_step=(
-                    "Use a static outputDirectory or a direct classpath launch."
-                ),
             )
         path = Path(raw)
         if not path.is_absolute():
@@ -1513,9 +1392,6 @@ class MavenBuildSystemAdapter:
                     LaunchErrorCode.RUNTIME_RESOLUTION_FAILED,
                     "The Maven runtime classpath file is not decodable.",
                     retryable=True,
-                    suggested_next_step=(
-                        "Use UTF-8 Maven output and retry run."
-                    ),
                 ) from error
 
     @staticmethod
@@ -1525,9 +1401,6 @@ class MavenBuildSystemAdapter:
                 LaunchErrorCode.UNSUPPORTED_BUILD_MODEL,
                 f"The configured {name} does not exist.",
                 retryable=True,
-                suggested_next_step=(
-                    f"Correct the configured {name} and retry run."
-                ),
             )
 
     @staticmethod

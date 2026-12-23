@@ -182,7 +182,7 @@ class JdtLaunchService:
         if plan is None:
             raise LaunchPipelineFailure(
                 "JDT_BUILD_WORLD_UNAVAILABLE", "No JDT Build World is available.",
-                retryable=True, suggested_next_step="Inspect the Probe result.",
+                retryable=True,
             )
         session = JavaProjectSession(
             root=Path(tempfile.mkdtemp(prefix=f"jolink-project-{context.attempt_id}-")),
@@ -263,12 +263,7 @@ class JdtLaunchService:
             details = dict(getattr(error, "context", {}) or {})
             if "lombok" in session.compile_details:
                 details["lombok"] = session.compile_details["lombok"]
-            advice = details.get("suggested_next_step", "Inspect the JDT startup error.")
-            if details.get("compile_backend") == "gradle_native":
-                from .gradle_diagnostics import gradle_next_step
-                advice = gradle_next_step(details) or "Inspect the Gradle compilation diagnostics and compile_log."
             raise LaunchPipelineFailure(
                 getattr(error, "error_code", "JDT_STARTUP_FAILED"), str(error),
-                retryable=True, suggested_next_step=advice,
-                context=details,
+                retryable=True, context=details,
             ) from error

@@ -68,6 +68,29 @@ def test_status_and_details_do_not_read_build_log_or_return_mcp_log(product, mon
     anyio.run(scenario)
 
 
+@pytest.mark.parametrize("settled", [True, False])
+def test_failed_launch_keeps_cleanup_requirement_and_raw_error(settled):
+    from jolink_runtime.launch.controller import LaunchPipelineFailure
+
+    class Failure(RuntimeError):
+        failure_type = "exit"
+        cleanup_settled = settled
+        exit_code = 43
+
+    error = LaunchPipelineFailure.jvm_start(Failure("retry or fix: output from the application"))
+    failure = {**error.context, "message": str(error), "error_code": error.error_code}
+    if error.suggested_next_step:
+        failure["suggested_next_step"] = error.suggested_next_step
+    result = observation.status_summary({"launch_error": failure})
+    assert result["launch_error"]["message"] == "retry or fix: output from the application"
+    assert result["launch_error"]["exit_code"] == 43
+    assert result["launch_error"]["next_action"]["arguments"]["details"]
+    if settled:
+        assert "suggested_next_step" not in result
+    else:
+        assert "stop" in result["suggested_next_step"]
+
+
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_build_logs_are_explicit_bounded_and_redacted(product, newline):
     boundary, runtime, _, directory = product

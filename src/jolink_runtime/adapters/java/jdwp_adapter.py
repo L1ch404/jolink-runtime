@@ -1096,10 +1096,6 @@ class JavaRuntime(Runtime):
                 "READY_PORT_ALREADY_IN_USE",
                 "The configured application readiness port is already in use.",
                 retryable=True,
-                suggested_next_step=(
-                    "Stop the process already using ready_port or choose the "
-                    "correct application port, then retry run."
-                ),
                 context={"ready_port": request.ready_port},
             ) from error
         except RuntimeAlreadyRunningError as error:
@@ -1507,11 +1503,6 @@ class JavaRuntime(Runtime):
                     "exit_code": info.exit_code,
                     "retryable": True,
                     "next_action": "logs",
-                    "suggested_next_step": (
-                        "The application process exited before TCP readiness "
-                        "was observed. Inspect logs, correct the startup "
-                        "failure, then run it again."
-                    ),
                 })
                 return RuntimeResult(
                     ok=False,
@@ -1579,11 +1570,8 @@ class JavaRuntime(Runtime):
                         "cleanup_settled": e.cleanup_settled,
                         **direct_exit(log_file, str(e), e.exit_code),
                         "retryable": True,
-                        "suggested_next_step": (
-                            "Inspect Runtime logs, correct the JVM startup "
-                            "failure, then retry run. If cleanup_settled is "
-                            "false, call stop first."
-                        ),
+                        **({"suggested_next_step": "Cleanup is unsettled. Call stop before launching again."}
+                           if e.cleanup_settled is False else {}),
                     },
                 )
             if isinstance(e, ReadyPortAlreadyInUseError):
@@ -1594,10 +1582,6 @@ class JavaRuntime(Runtime):
                         "error_code": "READY_PORT_ALREADY_IN_USE",
                         "ready_port": action.ready_port,
                         "retryable": True,
-                        "suggested_next_step": (
-                            "Inspect or stop the process already using this "
-                            "local application port, then retry run."
-                        ),
                     },
                 )
             if isinstance(e, RuntimeAlreadyRunningError):
@@ -2032,12 +2016,6 @@ class JavaRuntime(Runtime):
                     info["process_state"] = "absent"
                     info["running"] = False
                     info.pop("startup_state", None)
-                info["suggested_next_step"] = (
-                    project.get("launch_error", {}).get(
-                        "suggested_next_step",
-                        "Inspect build.log_tail and retry run.",
-                    )
-                )
             return RuntimeResult(ok=True, data=info)
 
         proc = self._proc.current
@@ -2914,17 +2892,6 @@ class JavaRuntime(Runtime):
                             "exception_class": normalized_class,
                             "signature": normalized_class,
                             "retryable": True,
-                            "next_action": "trigger_code_path_then_retry_exception_set",
-                            "suggestions": [
-                                (
-                                    "Trigger the code path once so the JVM loads this "
-                                    "exception class, then set the exception event again."
-                                ),
-                                (
-                                    "For framework conversion exceptions, send the "
-                                    "request that causes the conversion once, then retry."
-                                ),
-                            ],
                         },
                     )
                 request_id = self._next_exception_request_id()
@@ -3650,7 +3617,7 @@ class JavaRuntime(Runtime):
                     ok=False,
                     error=(
                         f"VariableTable failed (err {jdwp_label(err)})"
-                        + ("; compile the class with debug variable information (-g)" if err == 101 else "")
+                        + ("; local variable debug information is unavailable" if err == 101 else "")
                     ),
                     data={"frame": self._public_frame(frame), **jdwp_fields(err)},
                 )
@@ -3833,10 +3800,6 @@ class JavaRuntime(Runtime):
                     "runtime_tracked_breakpoint_request_count": 0,
                     "runtime_tracked_exception_request_count": 0,
                 },
-                "suggested_next_step": (
-                    "Debug state is clean. Start or attach to an application "
-                    "before configuring another observation."
-                ),
             })
 
         warnings: list[str] = []
@@ -3989,24 +3952,13 @@ class JavaRuntime(Runtime):
                 "warnings": warnings,
                 "verification_state": verification_state,
                 "verification": verification,
-                "suggested_next_step": (
-                    "Debug state is clean. Configure another breakpoint or "
-                    "exception observation when needed."
-                    if verification_state == "complete"
-                    else
-                    "Debug state was released with warnings. Review the returned "
-                    "warnings before starting another observation; attach again "
-                    "first if debug_state is detached."
-                ),
+                **({"suggested_next_step": "The debugger is detached. Attach before another observation."}
+                   if verification_state != "complete" and self._jdwp is None else {}),
             })
         except (JDWPError, OSError) as e:
             logger.warning("java_runtime.cleanup_debug_state.failed error=%s", e)
             return RuntimeResult(ok=False, error=str(e), data={
                 "error_code": "cleanup_debug_state_failed",
-                "suggested_next_step": (
-                    "If the target process is still running, detach/attach or restart it; "
-                    "otherwise call stop and run again."
-                ),
             })
 
     # ── Internal ───────────────────────────────────────
@@ -4162,10 +4114,6 @@ class JavaRuntime(Runtime):
             "throw_location": location_description,
             "location": location_description,
             "catch_location": catch_description,
-            "hint": (
-                "throw_location may be inside JDK or framework code. Inspect the stack "
-                "and the first application frame to find the business root cause."
-            ),
             "suggested_next_step": (
                 "Inspect stack or variables with this suspension_id and omit "
                 "thread_name to use the event-hit thread. Call resume with the "
@@ -4187,10 +4135,6 @@ class JavaRuntime(Runtime):
             "timeout_seconds": timeout,
             "process_state": "running",
             "debug_state": "attached",
-            "suggested_next_step": (
-                "Confirm the logical breakpoint or exception definition with list, "
-                "then start a new observation. " + _TWO_PHASE_WAIT_NEXT_STEP
-            ),
         })
 
     def _drain_pending_debug_events(
@@ -4948,10 +4892,6 @@ class JavaRuntime(Runtime):
                     "ignored_proxy_candidates": ignored_proxy_candidates[:10],
                     "ignored_generated_candidates": ignored_generated_candidates[:10],
                     "retryable": True,
-                    "suggested_next_step": (
-                        "Check class_pattern, trigger the code path so the class loads, "
-                        "or rebuild/restart the target if source and bytecode diverge."
-                    ),
                 },
             ), ignored_proxy_candidates
 
@@ -5007,7 +4947,6 @@ class JavaRuntime(Runtime):
                     "matched_class": candidate.name,
                     "line": 0,
                     "retryable": True,
-                    "suggested_next_step": "Retry, or restart/attach to refresh JDWP state.",
                 },
             )
 
@@ -5087,14 +5026,7 @@ class JavaRuntime(Runtime):
                     "source_file": candidate.source_file,
                     "line": line,
                     "nearby_locations": nearby,
-                    "possible_causes": [
-                        "line is not executable",
-                        "source does not match running bytecode",
-                    ],
                     "retryable": False,
-                    "suggested_next_step": (
-                        "Set the breakpoint on a nearby executable line or rebuild/restart the target."
-                    ),
                 },
             )
         return locations, nearby, None

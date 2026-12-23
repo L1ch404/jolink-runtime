@@ -46,14 +46,16 @@ def status_summary(payload: dict[str, Any]) -> dict[str, Any]:
         ))
     if isinstance(payload.get("fast_update"), dict):
         result["fast_update"] = _select(payload["fast_update"], ("available", "status", "reason"))
-    if isinstance(payload.get("launch_error"), dict):
-        result["launch_error"] = _select(payload["launch_error"], ("error_code", "message", "retryable"))
-        if diagnostic := payload["launch_error"].get("diagnostic"):
+    failure = payload.get("launch_error")
+    if isinstance(failure, dict):
+        result["launch_error"] = _select(failure, (
+            "error_code", "message", "retryable", "ready_port", "exit_code", "cleanup_settled",
+        ))
+        if diagnostic := failure.get("diagnostic"):
             result["launch_error"]["diagnostic"] = report.brief(diagnostic)
         result["launch_error"]["next_action"] = _details_action()
-        result["suggested_next_step"] = (
-            "Read java_status(action='status', details=true) for the launch error and available evidence."
-        )
+        if failure.get("cleanup_settled") is False and (step := failure.get("suggested_next_step")):
+            result["suggested_next_step"] = step
     last = payload.get("last_reload")
     if isinstance(last, dict):
         result["last_reload"] = _select(last, (

@@ -140,7 +140,7 @@ def launch_rejection(
     error_code: LaunchErrorCode | str,
     error: str,
     retryable: bool,
-    suggested_next_step: str,
+    suggested_next_step: str | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the existing Runtime Tool-error envelope for a rejected action."""
@@ -149,8 +149,9 @@ def launch_rejection(
         "error": error,
         "error_code": str(error_code),
         "retryable": bool(retryable),
-        "suggested_next_step": suggested_next_step,
     }
+    if suggested_next_step:
+        payload["suggested_next_step"] = suggested_next_step
     if context:
         payload.update(
             {
@@ -393,8 +394,9 @@ class LaunchAttempt:
                 "error_code": self.error_code,
                 "message": self.error_message or "",
                 "retryable": bool(self.retryable),
-                "suggested_next_step": self.suggested_next_step or "",
             }
+            if self.suggested_next_step:
+                snapshot["launch_error"]["suggested_next_step"] = self.suggested_next_step
             if self.compile_details:
                 snapshot["launch_error"]["compile_details"] = self.compile_details
             snapshot["launch_error"].update(

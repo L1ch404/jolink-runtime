@@ -1113,6 +1113,8 @@ def test_runtime_terminal_result_cancels_unobservable_http_client_wait() -> None
             )
             payload = dict(terminal.structuredContent or {})
             assert payload["status"] == "timeout"
+            assert payload["http_trigger"]["server_execution_state"] == "unknown"
+            assert "do not resend" in payload["suggested_next_step"]
             assert payload["http_trigger"][
                 "client_wait_cancel_requested"
             ] is True

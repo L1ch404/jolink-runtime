@@ -80,6 +80,7 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 edit("43")
                 pid, hot = await restarted("43", "hotswap", previous_pid=pid)
                 assert hot["compiled_source_count"] == 1, hot
+                assert "suggested_next_step" not in hot and not hot["framework_state_refreshed"]
 
                 source.write_text("package example; public class Reply { broken }")
                 failed = await finish(await call("restart"))
@@ -111,6 +112,7 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 source.write_text('package example; public class Reply {public static int extra; public static String value(){return Extra.value();}}')
                 pid, added = await restarted("47", "hotswap", previous_pid=pid)
                 assert added["deferred_classes"] == ["example.Extra"], added
+                assert "not loaded" in added["suggested_next_step"] and "request" not in added["suggested_next_step"]
                 assert "example.Reply" in added["redefined_classes"], added
                 assert "example.Extra" not in added["redefined_classes"], added
                 extra.unlink()

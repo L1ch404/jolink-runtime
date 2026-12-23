@@ -146,6 +146,7 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                         and failed["error_code"] == "JDT_TEST_COMPILE_FAILED"
                     ), failed
                     assert failed["diagnostics"] and failed["error_count"] > 0
+                    assert "suggested_next_step" not in failed
                     assert any(d["line"] > 0 and d["resource"] for d in failed["diagnostics"])
                     assert "next_action" not in failed
                     assert "compiled_source_units" not in failed
@@ -156,6 +157,7 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                     assert detail.isError and detail.structuredContent["diagnostics"] == failed["diagnostics"]
                     repeated_error, repeated = await run()
                     assert repeated_error.isError and repeated["diagnostics"], repeated
+                    assert "suggested_next_step" not in repeated
                     source.write_text(
                         'package example; public class ReadyTest { @ANNOTATION public void ready(){ASSERTIONS.fail("expected failure");} }'.replace(
                             "ANNOTATION", annotation
@@ -173,6 +175,7 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                     })
                     assert not detail.isError
                     assert detail.structuredContent["failed_tests"]
+                    assert "suggested_next_step" not in detail.structuredContent
                     source.write_text(original)
                     _, recovered = await run()
                     assert recovered["passed"], recovered

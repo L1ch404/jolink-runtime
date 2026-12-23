@@ -47,8 +47,7 @@ def skipped_preparation_steps(modules) -> tuple[str, ...]:
 def preparation_warnings(steps) -> tuple[str, ...]:
     if not steps:
         return ()
-    return ("Development preparation skipped build steps: " + ", ".join(steps)
-            + ". Run the native build for these steps.",)
+    return ("Development preparation skipped build steps: " + ", ".join(steps) + ".",)
 
 
 def _compile_platform(compiler_jdk, compiler, mixed_target=None):

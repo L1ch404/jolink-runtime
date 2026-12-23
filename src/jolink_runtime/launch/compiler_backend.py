@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..diagnostics import report
 from . import compile_observation as observation
-from .lombok_agent import POLICY, UNAVAILABLE
+from .lombok_agent import POLICY, UNAVAILABLE, lombok_details
 
 
 logger = logging.getLogger(__name__)
@@ -49,11 +49,13 @@ def backend_selection(model, target):
 
 def compile_details(configuration, choice):
     if failure := (choice or {}).get("jdt_failure"):
+        if lombok := failure.get("lombok"):
+            failure = {**failure, "lombok": lombok_details(lombok)}
         return {"backend": choice["backend"], "jdt_failure": failure}
     backend = next((name for name in ("gradle_native", "maven_native") if configuration.get(name)), "jdt")
     details = {"backend": backend}
     if lombok := configuration.get("lombok"):
-        details["lombok"] = lombok
+        details["lombok"] = lombok_details(lombok)
     return details
 
 
@@ -87,6 +89,8 @@ def verify_backend(model, start, check_cancelled):
             failure = {"error_code": code, "message": str(first),
                        **{k: context[k] for k in ("error_count", "diagnostics", "diagnostics_truncated", "lombok")
                           if k in context}}
+            if lombok := failure.get("lombok"):
+                failure["lombok"] = {k: v for k, v in lombok.items() if k != "warning"}
             with observation.measure("native_fallback"):
                 result = start(dict(model, verifiedBackend=system + "_native", jdt_failure=failure))
             report.recovered(observation.current(), failure)

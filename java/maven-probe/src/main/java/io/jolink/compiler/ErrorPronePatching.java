@@ -12,8 +12,7 @@ public final class ErrorPronePatching {
     private ErrorPronePatching() {}
 
     public static final String MESSAGE =
-            "Error Prone -XepPatchLocation:IN_PLACE would edit source files. "
-            + "Disable in-place patching for this build and retry.";
+            "Error Prone -XepPatchLocation:IN_PLACE would edit source files.";
 
     // javac accepts one -Xplugin argument containing a whitespace-separated option list.
     private static final Pattern IN_PLACE = Pattern.compile(

@@ -69,9 +69,11 @@ def test_diagnostic_lifecycle(tmp_path, system):
                     config.write_text(missing)
                     failed = await call("java_fast_test", **selection)
                     assert not failed.get("passed"), failed
+                    assert "suggested_next_step" not in await call("java_fast_test", action="result", test_run_id=failed["test_run_id"])
                     verify(failed["diagnostic"], "probe", failed["test_run_id"], "unavailable-test-lib")
                     app = await call("java_application", **launch)
                     assert not app["ok"], app
+                    assert "suggested_next_step" not in app and "suggested_next_step" not in app["launch_error"]
                     verify(app["launch_error"]["diagnostic"], "probe", app["attempt_id"], "unavailable-test-lib")
                     config.write_text(valid)
                     test.write_text(suite.replace("org.junit.Assert.assertEquals",
@@ -90,6 +92,14 @@ def test_diagnostic_lifecycle(tmp_path, system):
                     test.write_text(suite.replace("App.value()", '"wrong"'))
                     assertion = await call("java_fast_test", **selection)
                     assert assertion["failed_count"] == 1 and "diagnostic" not in assertion, assertion
+                    assert assertion["ok"] and not assertion["passed"]
+                    action = assertion["next_action"]
+                    assert action["arguments"] == {"action": "result", "test_run_id": assertion["test_run_id"]}
+                    detail = await call(action["tool"], **action["arguments"])
+                    assert detail["failed_tests"] and "suggested_next_step" not in detail
+                    failure = detail["failed_tests"][0]
+                    assert failure["exception"] == "org.junit.ComparisonFailure"
+                    assert "wrong" in failure["message"] and "ReadyTest.resource" in failure["trace"]
                     test.write_text(suite)
                     assert (await call("java_fast_test", **selection))["passed"]
                     assert "diagnostic" not in (await status())["fast_test"]
@@ -132,6 +142,9 @@ def test_diagnostic_lifecycle(tmp_path, system):
                                          class_pattern="example.App", line=9999)
                     assert invalid["error_code"] == "NO_EXECUTABLE_LOCATION_AT_LINE", invalid
                     assert invalid["diagnostic"]["category"] == "request"
+                    assert "possible_causes" not in invalid and "suggested_next_step" not in invalid
+                    assert invalid["nearby_locations"] == [] and invalid["line"] == 9999
+                    assert invalid["matched_class"] == "example.App" and invalid["source_file"] == "App.java"
                     assert "diagnostic_file" not in invalid["diagnostic"]
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
                         assert reply.read() == b"B"

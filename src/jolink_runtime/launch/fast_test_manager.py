@@ -61,7 +61,7 @@ from .jdt_compile_session import (
 from .maven import MavenBuildSystemAdapter, MavenModule, MavenResolutionError, MavenWorkspace
 from .maven_cli import maven_offline
 from .maven_probe import MavenProbeError, ProductMavenProbe
-from .gradle_diagnostics import gradle_next_step, run_gradle_probe
+from .gradle_diagnostics import run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
     gradle_arguments,
@@ -515,10 +515,6 @@ class FastTestManager:
                             "error_count": compiled.error_count,
                             "diagnostics": list(compiled.diagnostics),
                             "diagnostics_truncated": compiled.diagnostics_truncated,
-                            "suggested_next_step": (
-                                "Fix the reported main/test diagnostics, then "
-                                "retry test with every edited source_file."
-                            ),
                         }
                         return
                 elif attempt.compile_ms is None:
@@ -541,10 +537,6 @@ class FastTestManager:
                         "diagnostics_truncated": (
                             project.compiler.last_compile_error_count
                             > len(project.compiler.last_compile_diagnostics)
-                        ),
-                        "suggested_next_step": (
-                            "Fix the prior compile errors and retry test with "
-                            "every edited source_file before running tests."
                         ),
                     }
                     return
@@ -591,13 +583,6 @@ class FastTestManager:
                     "build_world_changes_pending": False,
                     **({"native_compile_log": str(project.compiler.compile_log)}
                        if attempt.compile_backend in {"gradle_native", "maven_native"} else {}),
-                    "suggested_next_step": (
-                        "Inspect failed_tests, edit the relevant source, and "
-                        "retry the same explicit test selection."
-                        if not result.passed
-                        else "The selected tests passed; reload the edited "
-                        "sources before Runtime verification if needed."
-                    ),
                 }
                 provenance = getattr(
                     project, "runner_support_provenance", {}
@@ -610,16 +595,13 @@ class FastTestManager:
                     attempt.result["test_execution_ids"] = execution_ids
                 if adjustments:
                     attempt.result["not_applied_test_settings"] = adjustments
-                    attempt.result["suggested_next_step"] += (
-                        " Fast Test used the development Runner instead of the listed Maven execution settings.")
                 checks = getattr(project, "skipped_compiler_checks", ())
                 if checks:
                     attempt.result["skipped_compiler_checks"] = list(checks)
-                    attempt.result["suggested_next_step"] += " " + compiler_check_warnings(checks)[0]
+                    attempt.result["warnings"] = list(compiler_check_warnings(checks))
                 steps = getattr(project, "skipped_build_steps", ())
                 if steps:
                     attempt.result["skipped_build_steps"] = list(steps)
-                    attempt.result["suggested_next_step"] += " Run the native build for the skipped build steps."
                 if provenance:
                     attempt.result["test_runtime_support"] = dict(
                         provenance
@@ -652,8 +634,9 @@ class FastTestManager:
                 ),
                 "error": str(error),
                 **dict(getattr(error, "context", {}) or {}),
-                "suggested_next_step": self._error_next_step(error),
             }
+            if step := self._error_next_step(error):
+                failure["suggested_next_step"] = step
             if self._project is not None and not self._project.compiler.ready:
                 self._drop_project()
         except Exception as error:
@@ -662,10 +645,6 @@ class FastTestManager:
                 "passed": False,
                 "error_code": "FAST_TEST_FAILED",
                 "error": f"{type(error).__name__}: {error}",
-                "suggested_next_step": (
-                    "Call java_status(status), correct the Fast Test setup, "
-                    "then retry one explicit test."
-                ),
             }
             self._drop_project()
         finally:
@@ -687,7 +666,6 @@ class FastTestManager:
                         "passed": False,
                         "error_code": "TEST_CANCELLED",
                         "error": "Fast Test was cancelled by the caller.",
-                        "suggested_next_step": "Start another explicit test when ready.",
                     }
                 elif failure:
                     attempt.result = failure
@@ -1527,7 +1505,7 @@ class FastTestManager:
                 "JDT compilation failed on reopen." if workspace.reusable else "The initial JDT main/test FULL build failed.",
                 context={
                     "error_count": full.error_count,
-                    **({"lombok": world.compilation_configuration["lombok"]} if world.compilation_configuration.get("lombok") else {}),
+                    **({"lombok": attempt.compile_details["lombok"]} if "lombok" in attempt.compile_details else {}),
                     "diagnostics": list(full.diagnostics),
                     "diagnostics_truncated": full.diagnostics_truncated,
                 },
@@ -2033,29 +2011,14 @@ class FastTestManager:
         project.test_attempts[:] = next_items
 
     @staticmethod
-    def _error_next_step(error: BaseException) -> str:
+    def _error_next_step(error: BaseException) -> str | None:
         code = str(getattr(error, "error_code", ""))
         if hint := getattr(error, "context", {}).get("suggested_next_step"):
             return hint
-        if getattr(error, "context", {}).get("source_rewrite"):
-            return "Disable in-place patching in the selected build configuration before retrying."
         if isinstance(error, ProbeConfigurationChanged):
             return error.suggested_next_step
-        if code == "UNDECLARED_SOURCE_CHANGES":
-            return "Retry test and include every edited main/test Java source_file."
         if code == "GRADLE_TEST_TASK_AMBIGUOUS":
-            return "Retry the same test selection with test_task set to one of test_task_candidates."
-        if advice := gradle_next_step(getattr(error, "context", {})):
-            return advice
-        if code == "LOMBOK_JDT_INCOMPATIBLE":
-            return "Use the project's formal build for this Lombok version. joLink has not changed the dependency or applied an update."
-        if code in {"TEST_TIMEOUT", "TEST_OUTPUT_LIMIT_EXCEEDED"}:
-            return "Narrow the explicit test selection or adjust the bounded timeout/output."
-        if code == "FAST_TEST_BOOTSTRAP_TIMEOUT":
-            return (
-                "Retry the Fast Test Bootstrap; dependency caches may now be "
-                "partially warmed. If it repeats, inspect bootstrap_log_tail."
-            )
+            return "Set test_task to one of test_task_candidates."
         if code in {
             "MAVEN_PROBE_INTEGRITY_MISMATCH",
             "JDT_CANDIDATE_INTEGRITY_MISMATCH",
@@ -2065,13 +2028,7 @@ class FastTestManager:
                 "Repair or reinstall the bundled joLink build assets, then "
                 "retry without changing the project or test input."
             )
-        if code == "TEST_FRAMEWORK_UNAVAILABLE":
-            return "Use the project's formal test command or add its matching JUnit runtime launcher."
-        if code.startswith("TEST_EXECUTION_CONFIGURATION"):
-            return "Inspect test_execution_id and the reported runtime settings for this selection; unrelated test executions remain usable."
-        if "UNSUPPORTED" in code or "UNAVAILABLE" in code:
-            return "Use the project's formal test workflow for this unsupported Build World."
-        return "Inspect the structured error, correct the project/test input, and retry."
+        return None
 
     @staticmethod
     def _bootstrap_timeout_error(

@@ -43,14 +43,10 @@ def _text_payload(result: types.CallToolResult) -> dict[str, Any]:
     return json.loads(content.text)
 
 
-def test_server_instructions_separate_observation_from_inference() -> None:
-    normalized = SERVER_INSTRUCTIONS.lower()
-
-    assert "directly observed" in normalized
-    assert "inferences" in normalized
-    assert "remains unverified" in normalized
-    assert "evidence shows" in normalized
-    assert "actually occurred in the current scenario" in normalized
+def test_server_instructions_cover_tools_and_suspension_cleanup() -> None:
+    for tool in ("java_application", "java_fast_test", "java_debugger", "java_status"):
+        assert tool in SERVER_INSTRUCTIONS
+    assert "resume" in SERVER_INSTRUCTIONS and "cleanup_debug_state" in SERVER_INSTRUCTIONS
 
 
 def test_success_returns_json_text_and_structured_content() -> None:

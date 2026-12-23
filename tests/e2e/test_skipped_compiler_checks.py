@@ -332,7 +332,9 @@ tasks.withType(JavaCompile).configureEach {{
                             if settings and system == "maven":
                                 selection["maven_settings"] = settings
                             attempt = await call_workflow(session, "java_fast_test", selection, transcript)
-                            assert "IN_PLACE" in attempt["error"] and "Disable" in attempt["suggested_next_step"], attempt
+                            assert "IN_PLACE" in attempt["error"] and "would edit source files" in attempt["error"], attempt
+                            assert "Disable" not in attempt["error"] and "suggested_next_step" not in attempt
+                            assert attempt["source_rewrite"] == "Error Prone IN_PLACE"
                             refused = await call("java_fast_test", action="result", test_run_id=attempt["test_run_id"])
                             assert refused.get("error_code") == (
                                 "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED" if system == "maven"
@@ -348,7 +350,8 @@ tasks.withType(JavaCompile).configureEach {{
                             blocked = await application("launch", **launch)
                             assert not blocked["ok"] and not blocked.get("pid"), blocked
                             assert "IN_PLACE" in str(blocked), blocked
-                            assert "Disable" in blocked["launch_error"]["suggested_next_step"], blocked
+                            assert "suggested_next_step" not in blocked["launch_error"], blocked
+                            assert blocked["launch_error"]["source_rewrite"] == "Error Prone IN_PLACE"
                             assert source.read_bytes() == original
                         finally:
                             config.write_text(clean)

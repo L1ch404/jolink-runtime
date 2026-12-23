@@ -127,9 +127,6 @@ class ProjectLaunchArgumentError(ValueError):
             "error_code": "INVALID_ARGUMENT",
             "argument": argument,
             "retryable": True,
-            "suggested_next_step": (
-                "Correct the arguments for this action and retry."
-            ),
         }
 
 

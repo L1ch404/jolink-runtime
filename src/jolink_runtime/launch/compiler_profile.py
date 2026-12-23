@@ -96,7 +96,7 @@ def compiler_check_warnings(checks: Sequence[str]) -> tuple[str, ...]:
     return (
         "JDT did not run compiler checks: "
         + ", ".join(checks)
-        + "." + warning_policy + " Run the project's native build/CI for these checks.",
+        + "." + warning_policy,
     )
 
 

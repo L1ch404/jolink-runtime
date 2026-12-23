@@ -38,14 +38,14 @@ class LaunchPipelineFailure(RuntimeError):
         message: str,
         *,
         retryable: bool,
-        suggested_next_step: str,
+        suggested_next_step: str | None = None,
         context: dict[str, object] | None = None,
     ) -> None:
         super().__init__(message)
         self.error_code = str(error_code)
         self.retryable = bool(retryable)
-        self.suggested_next_step = suggested_next_step
         self.context = context or {}
+        self.suggested_next_step = suggested_next_step or self.context.get("suggested_next_step")
 
     @classmethod
     def jvm_start(cls, error=None, *, exit_code=None):
@@ -57,9 +57,9 @@ class LaunchPipelineFailure(RuntimeError):
             details["exit_code"] = exit_code
         return cls(LaunchErrorCode.JVM_START_FAILED,
                    str(error) if error else "The application exited before readiness was observed.",
-                   retryable=True, context=details, suggested_next_step=(
-                       "Inspect the application error and correct the startup failure before retrying. "
-                       "If cleanup is unsettled, call stop first."))
+                   retryable=True, context=details,
+                   suggested_next_step="Cleanup is unsettled. Call stop before launching again."
+                   if details.get("cleanup_settled") is False else None)
 
 
 class LaunchControlError(RuntimeError):
@@ -589,10 +589,7 @@ class LaunchController:
                 else f"The managed project JVM exited with code {exit_code}."
             )
             attempt.retryable = True
-            attempt.suggested_next_step = (
-                "Inspect Runtime logs, correct the application failure, then "
-                "call run or restart."
-            )
+            attempt.suggested_next_step = None
             if exit_code is not None:
                 attempt.error_context = {"exit_code": exit_code}
             if record.evidence:
@@ -627,9 +624,6 @@ class LaunchController:
                                 "publishing a live Runtime."
                             ),
                             retryable=True,
-                            suggested_next_step=(
-                                "Inspect build progress and retry run."
-                            ),
                         ),
                     )
         except ApplicationCompleted as result:
@@ -654,8 +648,7 @@ class LaunchController:
                 str(error) if hasattr(error, "error_code") else "The project-launch worker failed unexpectedly.",
                 retryable=getattr(error, "retryable", True),
                 context=getattr(error, "context", {}),
-                suggested_next_step=getattr(error, "suggested_next_step",
-                                            "Inspect the bounded build log and retry run."),
+                suggested_next_step=getattr(error, "suggested_next_step", None),
             ))
         finally:
             self.supervisor.release_owner(record.token)

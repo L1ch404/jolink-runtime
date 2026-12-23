@@ -84,10 +84,9 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                     status="failed",
                     error=failure.get("message", "Application launch failed."),
                     error_code=failure.get("error_code", "JVM_START_FAILED"),
-                    suggested_next_step=failure.get(
-                        "suggested_next_step", "Inspect application logs."
-                    ),
                 )
+                if step := failure.get("suggested_next_step"):
+                    payload["suggested_next_step"] = step
             elif phase in {"cancelled", "stopped"}:
                 payload.update(
                     status=phase,
@@ -129,7 +128,6 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 error="Application exited during startup.",
                 error_code="JVM_START_FAILED",
                 next_action="logs",
-                suggested_next_step="Inspect application logs before launching again.",
             )
         if action == "restart":
             finished = failed or observation.get("startup_state") in {"ready", "unverified"}

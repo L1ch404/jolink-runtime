@@ -144,6 +144,7 @@ def test_select_requires_exact_candidate_when_multiple_exist(
         "First",
         "Second",
     ]
+    assert "launch_name" in payload["suggested_next_step"]
     assert importer.select(project, "Second").intent.main_class.endswith(
         ".Second"
     )
@@ -245,7 +246,7 @@ def test_conflicting_same_name_configurations_return_actionable_safe_error(
     assert payload["error_code"] == "AMBIGUOUS_LAUNCH_CONFIGURATION"
     assert payload["launch_name"] == "Application"
     assert payload["conflicting_fields"] == ["jvm_args", "environment"]
-    assert "Rename or remove" in payload["suggested_next_step"]
+    assert len(payload["candidates"]) == 2 and "suggested_next_step" not in payload
     assert "first-secret" not in payload_text
     assert "second-secret" not in payload_text
 
@@ -279,8 +280,7 @@ def test_implicit_selection_of_conflicting_same_name_configs_is_not_dead_end(
     payload = captured.value.to_payload()
     assert payload["launch_name"] == "Application"
     assert payload["conflicting_fields"] == ["main_class"]
-    assert "Rename or remove" in payload["suggested_next_step"]
-    assert "exact launch_name" not in payload["suggested_next_step"]
+    assert len(payload["candidates"]) == 2 and "suggested_next_step" not in payload
 
 
 def test_explicit_unsupported_configuration_returns_safe_error(

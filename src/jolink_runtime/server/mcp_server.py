@@ -59,14 +59,6 @@ SERVER_INSTRUCTIONS = (
     "state, and log observations, and java_debugger for breakpoints and runtime inspection. "
     "Before applying edited code to a running application, prefer an explicit "
     "Fast Test for supported Maven/Gradle projects and JUnit/TestNG tests. "
-    "Treat runtime outputs as bounded observations, not as self-explanatory "
-    "causal conclusions. "
-    "Clearly separate directly observed facts, inferences, and what remains "
-    "unverified. "
-    "Do not declare a root cause until evidence shows that the suspected "
-    "mechanism actually occurred in the current scenario. "
-    "When multiple explanations remain consistent with the evidence, seek the "
-    "next piece of evidence that best distinguishes them. "
     "After inspecting a suspension, always call resume or cleanup_debug_state."
 )
 
@@ -179,7 +171,6 @@ def _invalid_argument_payload(
         ),
         "error_code": "INVALID_ARGUMENT",
         "retryable": True,
-        "suggested_next_step": "Correct the indicated argument and retry.",
     }
     if argument is not None:
         payload["argument"] = argument
@@ -205,7 +196,6 @@ def _argument_parsing_error_payload(_error: Exception) -> dict[str, Any]:
         "error": "Invalid tool argument types.",
         "error_code": "INVALID_ARGUMENT",
         "retryable": True,
-        "suggested_next_step": "Correct the argument types and retry.",
     }
 
 
@@ -383,10 +373,6 @@ def _application_not_ready_payload(
             payload[key] = observation[key]
     if state == "failed":
         payload["next_action"] = "logs"
-        payload["suggested_next_step"] = (
-            "Call status to confirm the exited process, then inspect logs "
-            "before running the application again."
-        )
     return payload
 
 
@@ -399,6 +385,10 @@ def _with_http_trigger(
         return payload
     combined = dict(payload)
     combined["http_trigger"] = trigger.snapshot()
+    if payload.get("status") == "timeout" and combined["http_trigger"].get("server_execution_state") != "not_started":
+        combined["suggested_next_step"] = (
+            "Only the event wait timed out. The HTTP request may have executed; do not resend it."
+        )
     return combined
 
 
@@ -885,12 +875,8 @@ class RuntimeMCPBoundary:
             combined["http_trigger_cleanup_state"] = "complete"
         combined["warnings"] = warnings
 
-        if combined.get("verification_state") == "complete":
+        if combined.get("verification_state") == "complete" and pending_http_clients:
             combined["suggested_next_step"] = (
-                "Debug state is clean. Configure another observation when "
-                "needed."
-                if not pending_http_clients
-                else
                 "Debug state is clean. The local HTTP client cancellation is "
                 "settling in the background; do not assume that server-side "
                 "business execution was undone."
@@ -1536,9 +1522,6 @@ class RuntimeMCPBoundary:
                 "error_code": "WAIT_HANDLE_NOT_FOUND",
                 "retryable": True,
                 "wait_handle": wait_handle,
-                "suggested_next_step": (
-                    "Start a new wait_event observation."
-                ),
             })
 
         if not control.background:
@@ -1616,9 +1599,6 @@ class RuntimeMCPBoundary:
                             "error_code": "WAIT_CANCELLED",
                             "retryable": True,
                             "wait_handle": wait_handle,
-                            "suggested_next_step": (
-                                "Start a new wait_event observation if needed."
-                            ),
                         })
                     return _call_tool_result({
                         "ok": False,
@@ -1626,9 +1606,6 @@ class RuntimeMCPBoundary:
                         "error_code": "WAIT_HANDLE_NOT_FOUND",
                         "retryable": True,
                         "wait_handle": wait_handle,
-                        "suggested_next_step": (
-                            "Start a new wait_event observation."
-                        ),
                     })
 
                 payload = control.result_copy()

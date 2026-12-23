@@ -57,23 +57,6 @@ def gradle_cause(lines, stage):
     return cause
 
 
-def gradle_next_step(context):
-    return {
-        "offline_cache_miss": "Populate the missing Gradle dependency in this Gradle user home or retry with offline mode disabled.",
-        "dependency_resolution": "Check the dependency coordinate and Gradle repositories. Use GRADLE_ARGS=-I <file> for an approved repository init script.",
-        "plugin_resolution": "Check the plugin version and pluginManagement repositories. Use GRADLE_ARGS=-I <file> for an approved init script.",
-        "network_timeout": "Check Gradle download access and the configured proxy before retrying.",
-        "unknown_host": "Check DNS and the Gradle repository or distribution host.",
-        "repository_access_denied": "Check repository permissions and the project's Gradle settings.",
-        "repository_credentials_missing": "Configure the repository credentials expected by the build in the Gradle user home or MCP process environment, then retry.",
-        "tls_failure": "Check repository access and the build JDK's TLS trust configuration.",
-        "wrapper_download": "Check access to the distribution URL in gradle-wrapper.properties.",
-        "wrapper_lock_timeout": "Wait for the other Wrapper download in this Gradle user home, then retry.",
-        "java_version_or_toolchain": "Check the project's Gradle version, build JDK and requested toolchain.",
-        "target_unresolved": "Check that the entry class belongs to a Java source set of the selected Gradle build.",
-    }.get(context.get("gradle_reason"))
-
-
 class GradleProgress:
     """Follow one invocation, not earlier builds appended to the same log."""
 

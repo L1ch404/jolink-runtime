@@ -303,11 +303,10 @@ class JdtReloadService:
                 getattr(prepared.jdt_build_world_plan, "skipped_compiler_checks", ()))],
             "framework_state_refreshed": False,
             **runtime._runtime_overlay_snapshot(),
-            "suggested_next_step": (
+            **({"suggested_next_step": (
                 "Classes in deferred_classes were not loaded when checked; their compiled output is ready "
-                "for normal first loading. Trigger a fresh request and verify the changed behavior."
-                if deferred else "Trigger a fresh request and verify the changed behavior."
-            ),
+                "for normal first loading."
+            )} if deferred else {}),
         })
 
 

@@ -10,7 +10,7 @@ import pytest
 
 from jolink_runtime.launch import lombok_agent as agent
 from jolink_runtime.launch import jdt_compilation as compilation
-from jolink_runtime.launch.compiler_backend import backend_selection, remember_backend, verify_backend
+from jolink_runtime.launch.compiler_backend import backend_selection, compile_details, remember_backend, verify_backend
 from jolink_runtime.launch.jdt_compile_session import JdtCompileError
 from jolink_runtime.launch.runtime_download import DownloadIntegrityError, _download_sources
 
@@ -72,6 +72,18 @@ def test_no_lombok_or_native_requires_no_agent(monkeypatch):
     monkeypatch.setattr(agent, "agent_path", lambda: pytest.fail("unexpected agent access"))
     assert agent.worker_agents([], ["/tmp/other.jar=options"]) == (["/tmp/other.jar=options"], None)
     assert agent.cached_agent_ready({"maven_native": True})
+
+
+@pytest.mark.parametrize("versions", [["1.18.34"], [agent.VERSION]])
+def test_cached_agent_warning_is_rendered_from_versions_not_old_prose(versions):
+    cached = {"project_versions": versions, "agent_version": agent.VERSION,
+              "policy": agent.POLICY, "warning": "old Jackson advice"}
+    choice = {"backend": "maven_native", "jdt_failure": {"lombok": cached}}
+    direct = compile_details({"lombok": cached}, None)["lombok"]
+    fallback = compile_details({}, choice)["jdt_failure"]["lombok"]
+    assert direct == fallback and direct["policy"] == cached["policy"]
+    assert ("warning" in direct) == (versions != [agent.VERSION])
+    assert "Jackson" not in str(direct) and cached["warning"] == "old Jackson advice"
 
 
 def test_cn_chain_uses_maven_mirrors_not_eclipse(monkeypatch):

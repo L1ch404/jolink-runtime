@@ -171,6 +171,14 @@ def test_repeated_launch_arguments_and_bad_jdk_do_not_retarget_the_session(tmp_p
                         "action": "result", "test_run_id": result["test_run_id"], "java_home": missing,
                     }, ("java_home",))
                     assert reread["passed"], reread
+                    with ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler):
+                        busy = await call_workflow(session, "java_application", launch)
+                        assert not busy["ok"] and busy["launch_error"]["error_code"] == "READY_PORT_ALREADY_IN_USE", busy
+                        summary = await call("java_status", {"action": "status"})
+                        assert summary["launch_error"]["next_action"]["arguments"]["details"]
+                        for item in (busy, summary, await call("java_status", {"action": "status", "details": True})):
+                            assert item["launch_error"]["ready_port"] == port
+                            assert "suggested_next_step" not in item and "suggested_next_step" not in item["launch_error"]
                     app = await call_workflow(session, "java_application", launch)
                     assert app["startup_state"] == "ready", app
                     verify(b"A")
@@ -255,6 +263,7 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                         method == "prints"
                     ), result
                     assert result["tests"] == 1 and result["output"]
+                    assert "suggested_next_step" not in result
                     assert execution_count() == expected_count
                     clean = await call(
                         "java_fast_test", {"action": "result", "test_run_id": run_id}
@@ -307,6 +316,7 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                             break
                         await anyio.sleep(.1)
                 assert stopped["error_code"] == "TEST_CANCELLED" and execution_count() == 3
+                assert "suggested_next_step" not in stopped
                 quiet = {**args, "tests": ["example.OutputTest#quiet"], "timeout": 30}
                 recovered = await call("java_fast_test", quiet, ("verbose", "maxOutputLength"))
                 assert recovered.get("passed") is True and execution_count() == 4, recovered
@@ -383,7 +393,8 @@ def test_launch_and_debug_wait_returns_keep_ignored_arguments(tmp_path, monkeypa
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
             received.append((self.headers.get("X-Custom"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-            trigger.write_text("go", encoding="utf-8")
+            if self.path != "/no-hit":
+                trigger.write_text("go", encoding="utf-8")
             self.send_response(204)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -437,6 +448,22 @@ def test_launch_and_debug_wait_returns_keep_ignored_arguments(tmp_path, monkeypa
                         ("extra", "frame_index"),
                     )
                     assert breakpoint["ok"] is True, breakpoint
+                    missing = await call("java_debugger", {"action": "exception", "exception_class": "demo.NotLoaded"})
+                    assert missing["error_code"] == "exception_class_not_loaded" and missing["retryable"]
+                    assert "suggestions" not in missing and "next_action" not in missing
+                    assert missing["diagnostic"]["category"] == "request" and "diagnostic_file" not in missing["diagnostic"]
+                    timed = await call("java_debugger", {
+                        "action": "wait_event", "timeout": 1,
+                        "http_trigger": {"method": "POST", "url": f"http://127.0.0.1:{server.server_port}/no-hit",
+                                         "json_body": body},
+                    })
+                    if timed["status"] == "waiting":
+                        timed = await call("java_debugger", {"action": "wait_event", "wait_mode": "await",
+                                                            "wait_handle": timed["wait_handle"], "timeout": 5})
+                    assert timed["status"] == "timeout" and timed["http_trigger"]["http_status"] == 204, timed
+                    assert "do not resend" in timed["suggested_next_step"]
+                    assert received == [(None, body)]
+                    received.clear()
                     watched = await call("java_debugger", {
                         "action": "exception", "exception_class": "java.lang.NullPointerException", "line": -1,
                     }, ("line",))
@@ -506,6 +533,7 @@ def test_launch_and_debug_wait_returns_keep_ignored_arguments(tmp_path, monkeypa
                         "action": "cleanup_debug_state", "wait_handle": 42,
                     }, ("wait_handle",))
                     assert cleaned["ok"], cleaned
+                    assert cleaned["verification_state"] == "complete" and "suggested_next_step" not in cleaned
                 finally:
                     stopped = await call(
                         "java_application",

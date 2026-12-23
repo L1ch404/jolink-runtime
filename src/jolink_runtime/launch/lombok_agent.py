@@ -25,12 +25,16 @@ def worker_agents(project, agents):
         return agents, None
     versions = list(dict.fromkeys(a["version"] or "unknown" for a in lombok_artifacts(project)))
     details = {"project_versions": versions, "agent_version": VERSION, "policy": POLICY}
-    if versions != [VERSION]:
-        details["warning"] = (
-            "Worker Lombok differs from the project. Verify generated members, annotations "
-            "and Jackson serialization with the native build when relevant."
-        )
     return [*agents, f"{agent_path()}=ECJ"], details
+
+
+def lombok_details(info):
+    """Render the current warning even when the build model predates this version."""
+    details = dict(info)
+    details.pop("warning", None)
+    if info.get("agent_version") and info.get("project_versions") != [info["agent_version"]]:
+        details["warning"] = "Worker Lombok differs from the project. Generated code may differ."
+    return details
 
 
 @lru_cache(maxsize=8)

@@ -936,7 +936,7 @@ def test_wait_event_owns_breakpoint_request_and_resumes_late_timeout_event() -> 
     result = runtime.wait_event(RuntimeAction(action="wait_event", timeout=0.01))
 
     assert result.data["status"] == "timeout"
-    _assert_two_phase_wait_next_step(result.data["suggested_next_step"])
+    assert "suggested_next_step" not in result.data
     assert set(runtime._breakpoints) == {"bp_001"}
     assert runtime._armed_breakpoint_requests == {}
     assert runtime._active_suspension is None
@@ -1199,11 +1199,7 @@ def test_breakpoint_set_returns_no_executable_location_error() -> None:
     assert result.data["matched_class"] == "com.example.HgPortraitServiceImpl"
     assert result.data["source_file"] == "HgPortraitServiceImpl.java"
     assert result.data["line"] == 716
-    assert result.data["possible_causes"] == [
-        "line is not executable",
-        "source does not match running bytecode",
-    ]
-    assert "nearby executable line" in result.data["suggested_next_step"]
+    assert "possible_causes" not in result.data and "suggested_next_step" not in result.data
     assert result.data["nearby_locations"] == [
         {"line": 717, "method": "queryPortrait", "code_index": 128},
         {"line": 714, "method": "queryPortrait", "code_index": 120},
@@ -1561,8 +1557,7 @@ def test_exception_set_returns_structured_not_loaded_error() -> None:
     assert result.data["exception_class"] == "Ljava/lang/NumberFormatException;"
     assert result.data["signature"] == "Ljava/lang/NumberFormatException;"
     assert result.data["retryable"] is True
-    assert result.data["next_action"] == "trigger_code_path_then_retry_exception_set"
-    assert "Trigger the code path once" in result.data["suggestions"][0]
+    assert "next_action" not in result.data and "suggestions" not in result.data
 
 
 def test_exception_list_and_remove_by_request_id() -> None:
@@ -1698,7 +1693,7 @@ def test_wait_event_returns_exception_suspension() -> None:
     assert result.data["throw_location"]["line"] == 123
     assert result.data["location"]["line"] == 123
     assert result.data["catch_location"]["line"] == 123
-    assert "throw_location may be inside JDK or framework code" in result.data["hint"]
+    assert "hint" not in result.data
     assert runtime._active_suspension is not None
     assert runtime._active_suspension.event_kind == "exception"
     assert runtime._active_suspension.suspend_policy == SuspendPolicy.EVENT_THREAD
@@ -2170,7 +2165,8 @@ def test_cleanup_debug_state_drains_resumes_and_clears_debug_requests() -> None:
         (Cmd.THREAD, 3, (10).to_bytes(8, "big")),
         (Cmd.VM, 9, b""),
     ]
-    assert "Call status" not in result.data["suggested_next_step"]
+    assert result.data["verification_state"] == "complete"
+    assert "suggested_next_step" not in result.data
 
 
 def _runtime_with_fake_variable_response(stack_error: int, stack_data: bytes):

@@ -33,7 +33,7 @@ from .idea_importer import (
     IdeaLaunchImportError,
     IdeaLaunchImporter,
 )
-from .gradle_diagnostics import gradle_next_step, run_gradle_probe
+from .gradle_diagnostics import run_gradle_probe
 from .gradle_probe import (
     GradleProbeError,
     gradle_arguments,
@@ -372,9 +372,6 @@ class ProjectLaunchPipeline:
                     str(error),
                     context=error.context,
                     retryable=error.error_code in {"BUILD_TIMEOUT", "GRADLE_NETWORK_TIMEOUT"},
-                    suggested_next_step=gradle_next_step(error.context) or ("Disable in-place patching before retrying launch."
-                                         if error.context.get("source_rewrite") else
-                                         "Correct the Gradle Wrapper/Probe input and retry launch."),
                 ) from error
         standalone_module_warning: tuple[str, ...] = ()
         try:
@@ -454,8 +451,9 @@ class ProjectLaunchPipeline:
                 profiles=preferences.active_profiles, offline=offline)
             if not result.succeeded:
                 prepared.check_failure(tests=False, log=log)
-                raise LaunchPipelineFailure("MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.",
-                    retryable=True, suggested_next_step="Inspect build.log_tail.")
+                raise LaunchPipelineFailure(
+                    "MAVEN_MODULE_PROBE_FAILED", "Maven module export failed.", retryable=True,
+                )
             selected = module.directory if module else prepared.selected_module
             if module is None:
                 context.set_build_plan(replace(build_plan, target_module=os.path.relpath(selected, workspace.build_root)))
@@ -476,9 +474,6 @@ class ProjectLaunchPipeline:
                     suggested_next_step="Use the application module's project_path or select an exact IDEA module.") from error
             raise LaunchPipelineFailure(
                 error.error_code, str(error), retryable=False, context=error.context,
-                suggested_next_step=("Disable in-place patching before retrying launch."
-                                     if error.context.get("source_rewrite") else
-                                     "Inspect the Maven build configuration or use the project's Maven launch."),
             ) from error
         finally:
             prepared.settings_file.unlink(missing_ok=True)
@@ -689,7 +684,6 @@ class ProjectLaunchPipeline:
                 "GRADLE_WRAPPER_UNAVAILABLE",
                 "The Gradle Wrapper executable is unavailable.",
                 retryable=True,
-                suggested_next_step="Restore the Gradle Wrapper and retry launch.",
             )
         gradle_args = gradle_arguments(project)
         offline = gradle_args.offline
@@ -745,7 +739,6 @@ class ProjectLaunchPipeline:
                 error.error_code,
                 str(error),
                 retryable=False,
-                suggested_next_step="Use the formal Gradle launch for this project.",
             ) from error
         # The Probe runs source producers before exporting the model. Their
         # writes are inputs to either backend, not concurrent user edits.
@@ -761,16 +754,12 @@ class ProjectLaunchPipeline:
                 LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
                 "Project Java sources changed while Gradle was building.",
                 retryable=True,
-                suggested_next_step="Wait for source edits to settle and retry.",
             )
         if not (native or generated) and resource_before != resource_after:
             raise LaunchPipelineFailure(
                 LaunchErrorCode.SOURCE_CHANGED_DURING_BUILD,
                 "Project resources changed while Gradle was building.",
                 retryable=True,
-                suggested_next_step=(
-                    "Wait for resource edits to settle and retry launch."
-                ),
             )
         plan = configuration.bind(world.jdt_plan, native=(model,))
         world = replace(world, configuration_inputs=plan.configuration_inputs, jdt_plan=plan)
@@ -913,20 +902,13 @@ class ProjectLaunchPipeline:
                         "SOURCE_LINK_UNSUPPORTED",
                         "Project Java source roots may not contain links.",
                         retryable=False,
-                        suggested_next_step=(
-                            "Replace linked Java sources with regular files."
-                        ),
                     )
                 source_count += 1
                 if source_count > 50_000:
                     raise LaunchPipelineFailure(
                         "SOURCE_MANIFEST_LIMIT_EXCEEDED",
-                        "Project Java source manifest exceeds the safety limit.",
+                        "Project Java source manifest exceeds the 50,000-file limit.",
                         retryable=False,
-                        suggested_next_step=(
-                            "Launch a smaller Maven module or use the formal "
-                            "runtime workflow without persistent reload."
-                        ),
                     )
                 digest.update(str(index).encode("ascii"))
                 digest.update(b"\0")
@@ -939,10 +921,6 @@ class ProjectLaunchPipeline:
                         "SOURCE_MANIFEST_UNAVAILABLE",
                         "A project Java source could not be read consistently.",
                         retryable=True,
-                        suggested_next_step=(
-                            "Wait for source edits or file operations to finish, "
-                            "then call launch again."
-                        ),
                     ) from error
                 digest.update(b"\0")
         return digest.hexdigest()
@@ -1130,12 +1108,7 @@ class ProjectLaunchPipeline:
         error: IdeaLaunchImportError,
     ) -> LaunchPipelineFailure:
         payload = error.to_payload()
-        suggested = str(
-            payload.pop(
-                "suggested_next_step",
-                "Correct the IDEA launch configuration and retry run.",
-            )
-        )
+        suggested = payload.pop("suggested_next_step", None)
         for key in ("ok", "error", "error_code", "retryable"):
             payload.pop(key, None)
         return LaunchPipelineFailure(

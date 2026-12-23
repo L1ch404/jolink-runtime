@@ -236,7 +236,7 @@ def test_direct_launch_guidance_matches_final_state(state, action):
         assert "startup_wait_timed_out" not in result
         if state == "failed":
             assert result["ok"] is False and result["next_action"] == "logs"
-            assert "starting" not in result["suggested_next_step"]
+            assert "suggested_next_step" not in result
         elif state == "unverified":
             assert result["ok"] is True
             assert result["suggested_next_step"] == initial["suggested_next_step"]
