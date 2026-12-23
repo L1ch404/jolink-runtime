@@ -1,6 +1,8 @@
 """Shared file/directory inputs for the existing Build World caches."""
 
 import hashlib
+import json
+import logging
 from functools import lru_cache
 import os
 import re
@@ -8,8 +10,33 @@ from stat import S_ISREG
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from ..core.diagnostic_logging import log_diagnostic
 from .maven_reactor import maven_build_root
 from .source_selection import selected_files
+
+
+def changed_input_basenames(before, after, *, limit: int = 4) -> list[str]:
+    """Return basenames of changed configuration files only, never full local paths."""
+    left = before if isinstance(before, dict) else {}
+    right = after if isinstance(after, dict) else {}
+    return [Path(key).name for key in sorted(set(left) | set(right)) if left.get(key) != right.get(key)][:limit]
+
+
+def changed_env_names(before, after, *, limit: int = 4) -> list[str]:
+    """Return names of changed environment variables only, never their values."""
+    left = before if isinstance(before, dict) else {}
+    right = after if isinstance(after, dict) else {}
+    return [key for key in sorted(set(left) | set(right)) if left.get(key) != right.get(key)][:limit]
+
+
+def log_probe_cache_miss(logger: logging.Logger, event: str, build_system: str, reason: str, detail=None) -> None:
+    """Emit one lazy INFO record for a Probe cache miss without paths or secret values."""
+    log_diagnostic(
+        logger, logging.INFO,
+        "%s build_system=%s reason=%s detail=%s",
+        event, build_system, reason,
+        lambda: json.dumps(detail() if callable(detail) else detail, ensure_ascii=True),
+    )
 
 
 def environment_input_stamps(names) -> dict[str, str]:

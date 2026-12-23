@@ -72,6 +72,103 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _scan_java_files(
+    root: Path,
+    *,
+    include=None,
+    reject_symlinks: bool = False,
+    sort_entries: bool = False,
+) -> list[tuple[Path, str, tuple[int, int, int]]]:
+    """Walk *.java under root via os.scandir, resolving root once and filtering before symlink checks."""
+    resolved_root = root.resolve(strict=False)
+    if not resolved_root.is_dir():
+        return []
+    found: list[tuple[Path, str, tuple[int, int, int]]] = []
+    stack: list[tuple[str, str]] = [(str(resolved_root), "")]
+    while stack:
+        directory, prefix = stack.pop()
+        try:
+            with os.scandir(directory) as scanner:
+                entries = list(scanner)
+        except FileNotFoundError:
+            continue
+        if sort_entries:
+            entries.sort(key=lambda item: item.name)
+        subdirs: list[tuple[str, str]] = []
+        for entry in entries:
+            name = entry.name
+            rel = f"{prefix}/{name}" if prefix else name
+            if entry.is_symlink():
+                if name.endswith(".java"):
+                    if include is not None and not include(rel):
+                        continue
+                    if reject_symlinks:
+                        raise JdtCompileError(
+                            "SOURCE_LINK_UNSUPPORTED",
+                            "CompileSession source roots may not contain links.",
+                        )
+                    if entry.is_file(follow_symlinks=True):
+                        target = Path(entry.path).resolve(strict=False)
+                        try:
+                            st = target.stat()
+                        except FileNotFoundError:
+                            continue
+                        found.append((target, rel, (st.st_mtime_ns, st.st_size, st.st_ctime_ns)))
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                subdirs.append((entry.path, rel))
+            elif name.endswith(".java") and entry.is_file(follow_symlinks=False):
+                if include is not None and not include(rel):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                found.append((resolved_root / rel, rel, (st.st_mtime_ns, st.st_size, st.st_ctime_ns)))
+        if sort_entries:
+            subdirs.reverse()
+        stack.extend(subdirs)
+    return found
+
+
+def _scan_mirror_java_files(root: Path) -> list[Path]:
+    """Walk mirrored *.java entries without following or resolving symlinks."""
+    resolved_root = root.resolve(strict=False)
+    if not resolved_root.is_dir():
+        return []
+    found: list[Path] = []
+    stack: list[tuple[str, str]] = [(str(resolved_root), "")]
+    while stack:
+        directory, prefix = stack.pop()
+        try:
+            with os.scandir(directory) as scanner:
+                entries = list(scanner)
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            name = entry.name
+            rel = f"{prefix}/{name}" if prefix else name
+            if entry.is_symlink():
+                if name.endswith(".java"):
+                    found.append(resolved_root / rel)
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((entry.path, rel))
+            elif name.endswith(".java") and entry.is_file(follow_symlinks=False):
+                found.append(resolved_root / rel)
+    return found
+
+
+def _prune_empty_dirs(root: Path) -> None:
+    if not root.is_dir():
+        return
+    for current, dirs, files in os.walk(root, topdown=False):
+        if current == str(root):
+            continue
+        if not dirs and not files:
+            try:
+                os.rmdir(current)
+            except OSError:
+                pass
+
+
 @dataclass(frozen=True)
 class WorkerJavaRuntime:
     home: Path
@@ -1194,7 +1291,7 @@ class PersistentJdtCompileSession:
         self.private_test_source = self.private_project / "test-src"
         self.test_output_directory = self.private_project / "test-bin"
         self._source_map: dict[Path, Path] = {}
-        self._source_stamps: dict[Path, tuple[int, int]] = {}
+        self._source_stamps: dict[Path, tuple[int, ...]] = {}
         self._pending_outputs: dict[str, bool] = {}
         self._client: JdtWorkerClient | None = None
         self._poisoned = False
@@ -1258,6 +1355,7 @@ class PersistentJdtCompileSession:
         *,
         reuse_workspace: bool = False,
         build_on_reuse: bool = True,
+        reuse_source_mirror: bool = False,
     ) -> JdtCompileResult:
         with self._operation_lock:
             with self._state_lock:
@@ -1282,6 +1380,10 @@ class PersistentJdtCompileSession:
                     else:
                         with observation.measure("source_prepare"):
                             self._restore_persisted_source_map()
+                elif reuse_source_mirror:
+                    self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    with observation.measure("source_prepare"):
+                        self._sync_source_mirror_from_index()
                 else:
                     self.root.mkdir(parents=True, exist_ok=False, mode=0o700)
                     with observation.measure("source_prepare"):
@@ -1292,9 +1394,21 @@ class PersistentJdtCompileSession:
                     self._client = client
                 self._lombok.generated_roots = self._generated_source_origins()
                 self._processor_inputs.configure(self._processor_input_scopes())
+                t_cfg = time.monotonic()
                 self._configure_processor_resources(client)
+                t_lombok = time.monotonic()
                 self._lombok.refresh(client, self._source_map, force=True)
+                lombok_ms = (time.monotonic() - t_lombok) * 1000
+                t_proc = time.monotonic()
                 config_changed = self._lombok.dirty | self._processor_inputs.refresh(self._source_map)
+                proc_inputs_ms = (time.monotonic() - t_proc) * 1000
+                log_diagnostic(
+                    logger, logging.INFO,
+                    "jdt.worker.configured workspace=%r reuse_workspace=%s "
+                    "total_ms=%.1f lombok_ms=%.1f processor_inputs_ms=%.1f config_changed=%s",
+                    str(self.root), reuse_workspace,
+                    (time.monotonic() - t_cfg) * 1000, lombok_ms, proc_inputs_ms, len(config_changed),
+                )
                 if reuse_workspace and not self.workspace_reopened:
                     raise JdtCompileError(
                         "JDT_WORKSPACE_NOT_REOPENED",
@@ -1428,7 +1542,9 @@ class PersistentJdtCompileSession:
                 ):
                     # Explicit reload of unchanged bytes needs no header parse.
                     # A legacy index has no stamps until its layout is migrated.
-                    index_changed |= self._source_stamp(source) != self._source_stamps[source]
+                    index_changed |= not self._stamp_matches(
+                        self._source_stamps[source], self._source_stamp(source)
+                    )
                     self._remember_source(source, previous)
                     continue
                 private = (
@@ -1546,12 +1662,22 @@ class PersistentJdtCompileSession:
             self._last_compile_error_count = 0
 
     @staticmethod
-    def _source_stamp(source: Path) -> tuple[int, int] | None:
+    def _source_stamp(source: Path) -> tuple[int, int, int] | None:
         try:
             metadata = source.stat()
-            return metadata.st_mtime_ns, metadata.st_size
+            return metadata.st_mtime_ns, metadata.st_size, metadata.st_ctime_ns
         except FileNotFoundError:
             return None
+
+    @staticmethod
+    def _stamp_matches(saved: tuple[int, ...] | None, current: tuple[int, int, int] | None) -> bool:
+        if saved is None or current is None:
+            return False
+        if len(saved) == 3:
+            return saved == current
+        if len(saved) == 2:
+            return saved == current[:2]
+        return False
 
     def _remember_source(self, source: Path, private: Path) -> None:
         stamp = self._source_stamp(source)
@@ -1560,29 +1686,36 @@ class PersistentJdtCompileSession:
             self._source_stamps[source] = stamp
 
     def workspace_source_changes(self) -> tuple[Path, ...]:
-        """Find edits using saved size/mtime; do not reread unchanged sources."""
+        """Find edits using saved size/mtime/ctime via os.scandir; do not reread unchanged sources."""
         observed: set[Path] = set()
         changed: set[Path] = set()
-        for root in self.workspace_source_roots():
-            for path in root.rglob("*.java"):
-                if not self._source_included(path, root):
-                    continue
-                source = path.resolve(strict=False)
-                observed.add(source)
-                if self._source_stamp(source) != self._source_stamps.get(source):
-                    changed.add(source)
-        changed.update(set(self._source_map) - observed)
+        scan_started = time.monotonic()
+        with observation.measure("source_scan"):
+            for root in self.workspace_source_roots():
+                for source, _rel, stamp in _scan_java_files(
+                    root,
+                    include=lambda rel, root=root: self._source_included(root / rel, root),
+                    reject_symlinks=False,
+                ):
+                    observed.add(source)
+                    if not self._stamp_matches(self._source_stamps.get(source), stamp):
+                        changed.add(source)
+            changed.update(set(self._source_map) - observed)
+        scan_ms = (time.monotonic() - scan_started) * 1000
+        config_started = time.monotonic()
         with self._operation_lock:
             if self._client is not None:
                 changed.update(self._configuration_source_changes())
+        config_ms = (time.monotonic() - config_started) * 1000
         result = tuple(sorted(changed, key=str))
         log_diagnostic(
             logger, logging.INFO,
             "jdt.sources.changed workspace=%r observed_sources=%s changed_sources=%s "
-            "added_sources=%s deleted_sources=%s sample=%s sample_truncated=%s",
+            "added_sources=%s deleted_sources=%s scan_ms=%.1f config_ms=%.1f sample=%s sample_truncated=%s",
             str(self.root), len(observed), len(result),
             lambda: len(observed - set(self._source_map)),
             lambda: len(set(self._source_map) - observed),
+            scan_ms, config_ms,
             lambda: json.dumps([str(path) for path in result[:16]], ensure_ascii=True), len(result) > 16,
         )
         return result
@@ -1700,24 +1833,36 @@ class PersistentJdtCompileSession:
                     return False
             return self._save_workspace_locked(client)
 
-    def _save_workspace_locked(self, client: JdtWorkerClient) -> bool:
+    def _save_workspace_locked(
+        self,
+        client: JdtWorkerClient,
+        *,
+        lombok_post_ms: float = 0.0,
+        processor_reads_ms: float = 0.0,
+    ) -> bool:
         # start()/compile() already hold the non-reentrant operation lock.
         # A completed build has written classes, but JavaBuilder's incremental
         # state stays in the Worker until SAVE (or shutdown).
         started = time.monotonic()
-        try:
-            frame = client.command("SAVE", timeout=self.timeout)
-        except JdtCompileError as error:
-            log_diagnostic(logger, logging.ERROR, "jdt.workspace.save_failed workspace=%r error_code=%s", str(self.root), error.error_code)
-            raise
-        if frame.get("ok") is not True or frame.get("status") != "saved":
-            log_diagnostic(logger, logging.ERROR, "jdt.workspace.save_failed workspace=%r reason=not_acknowledged", str(self.root))
-            return False
-        self.save_source_index()
+        with observation.measure("workspace_save"):
+            try:
+                frame = client.command("SAVE", timeout=self.timeout)
+            except JdtCompileError as error:
+                log_diagnostic(logger, logging.ERROR, "jdt.workspace.save_failed workspace=%r error_code=%s", str(self.root), error.error_code)
+                raise
+            worker_save_ms = (time.monotonic() - started) * 1000
+            if frame.get("ok") is not True or frame.get("status") != "saved":
+                log_diagnostic(logger, logging.ERROR, "jdt.workspace.save_failed workspace=%r reason=not_acknowledged", str(self.root))
+                return False
+            index_started = time.monotonic()
+            self.save_source_index()
+            index_save_ms = (time.monotonic() - index_started) * 1000
         log_diagnostic(
             logger, logging.INFO,
-            "jdt.workspace.saved workspace=%r elapsed_ms=%.1f build_states=%s",
+            "jdt.workspace.saved workspace=%r elapsed_ms=%.1f worker_save_ms=%.1f "
+            "index_save_ms=%.1f lombok_post_ms=%.1f processor_reads_ms=%.1f build_states=%s",
             str(self.root), (time.monotonic() - started) * 1000,
+            worker_save_ms, index_save_ms, lombok_post_ms, processor_reads_ms,
             lambda: json.dumps(self._saved_build_states(), ensure_ascii=True),
         )
         return True
@@ -1774,13 +1919,133 @@ class PersistentJdtCompileSession:
 
         self._poison(reason)
 
+    def _ensure_source_directories(self) -> None:
+        self.private_source.mkdir(parents=True, exist_ok=True)
+
     def _materialize_sources(self) -> None:
         for root, baseline, destination, encoding in self._source_locations():
             self._materialize_source_group(
                 source_roots=(root,), baseline_roots=(baseline,),
                 destination_root=destination, encoding=encoding,
             )
-        self.private_source.mkdir(parents=True, exist_ok=True)
+        self._ensure_source_directories()
+
+    def _sync_source_mirror_from_index(self) -> None:
+        """Reuse unchanged mirrored Java files via source-index.json without rereading or hashing."""
+        self._source_map.clear()
+        self._source_stamps.clear()
+        index = self.root / "source-index.json"
+        saved_by_key: dict[str, tuple[str, tuple[int, ...]]] = {}
+        if index.is_file():
+            saved = json.loads(index.read_text(encoding="utf-8"))
+            if saved.get("source_layout") == "package-v1" and isinstance(saved.get("sources"), dict):
+                for original, item in saved["sources"].items():
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        relative, stamp = item
+                        if isinstance(relative, str) and isinstance(stamp, (list, tuple)) and len(stamp) in (2, 3):
+                            saved_by_key[os.path.normcase(original)] = (relative, tuple(int(v) for v in stamp))
+
+        owners: dict[Path, Path] = {}
+        desired: set[Path] = set()
+        existing_mirrors: dict[Path, Path] = {}
+        seen_destinations: set[Path] = set()
+        resolved_private_project = self.private_project.resolve(strict=False)
+        reused = rewritten = deleted = 0
+
+        for _source_root, _baseline_root, destination_root, _encoding in self._source_locations():
+            destination_root.mkdir(parents=True, exist_ok=True)
+            resolved_dest = destination_root.resolve(strict=False)
+            if resolved_dest not in seen_destinations:
+                seen_destinations.add(resolved_dest)
+                for existing in _scan_mirror_java_files(destination_root):
+                    existing_mirrors[existing] = destination_root
+
+        for source_root, baseline_root, destination_root, encoding in self._source_locations():
+            resolved_dest = destination_root.resolve(strict=False)
+            resolved_source_root = source_root.resolve(strict=False)
+            resolved_baseline_root = baseline_root.resolve(strict=False)
+            same_root = resolved_source_root == resolved_baseline_root
+            for baseline_source, rel, stamp in _scan_java_files(
+                baseline_root,
+                include=lambda rel, sr=source_root, dr=destination_root: self._source_included(sr / rel, sr, dr),
+                reject_symlinks=True,
+                sort_entries=True,
+            ):
+                source = resolved_source_root / rel
+                source_stamp = stamp if same_root else self._source_stamp(source)
+                entry = saved_by_key.get(os.path.normcase(str(source)))
+                candidate = None
+                resolved_candidate = None
+                saved_stamp = None
+                if entry is not None and source_stamp is not None:
+                    saved_rel, saved_stamp = entry
+                    resolved_candidate = resolved_private_project / saved_rel
+                    if (
+                        resolved_candidate in existing_mirrors
+                        and resolved_candidate.is_relative_to(resolved_dest)
+                        and not resolved_candidate.is_symlink()
+                    ):
+                        candidate = self.private_project / saved_rel
+                        if len(saved_stamp) == 3 and saved_stamp == source_stamp and candidate not in owners:
+                            self._source_map[source] = candidate
+                            self._source_stamps[source] = source_stamp
+                            owners[candidate] = source
+                            desired.add(resolved_candidate)
+                            reused += 1
+                            continue
+                content = baseline_source.read_bytes()
+                relative = source_relative_path(
+                    content, baseline_source.name, encoding or self.source_encoding,
+                ) or Path(rel)
+                destination = destination_root / relative
+                resolved_destination = resolved_dest / relative
+                self._check_source_collision(destination, content, owners)
+                if (
+                    candidate is not None
+                    and resolved_candidate == resolved_destination
+                    and candidate not in owners
+                    and saved_stamp is not None
+                    and source_stamp is not None
+                    and saved_stamp[:2] == source_stamp[:2]
+                    and candidate.read_bytes() == content
+                ):
+                    # Metadata (ctime) changed or legacy 2-field index, but bytes match: skip disk write.
+                    self._source_map[source] = candidate
+                    self._source_stamps[source] = source_stamp
+                    owners[candidate] = source
+                    desired.add(resolved_candidate)
+                    reused += 1
+                    continue
+                if resolved_destination.is_symlink():
+                    resolved_destination.unlink(missing_ok=True)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+                if source_stamp is not None:
+                    self._source_map[source] = destination
+                    self._source_stamps[source] = source_stamp
+                owners[destination] = source
+                desired.add(resolved_destination)
+                rewritten += 1
+
+        dirty_destinations: set[Path] = set()
+        for existing, dest_root in existing_mirrors.items():
+            if existing not in desired and existing.is_relative_to(resolved_private_project):
+                existing.unlink(missing_ok=True)
+                deleted += 1
+                dirty_destinations.add(dest_root)
+        for destination_root in dirty_destinations:
+            _prune_empty_dirs(destination_root)
+
+        self._ensure_source_directories()
+        observation.record(
+            source_mirror_reused=True,
+            source_mirror_rewritten=rewritten,
+        )
+        log_diagnostic(
+            logger, logging.INFO,
+            "jdt.sources.mirror_synced workspace=%r reused=%s rewritten=%s deleted=%s",
+            str(self.root), reused, rewritten, deleted,
+        )
 
     def _source_locations(self):
         for roots, baselines, destination in (
@@ -1826,8 +2091,8 @@ class PersistentJdtCompileSession:
             for original, (relative, stamp) in saved.get("sources", saved).items():
                 source = Path(original)
                 self._source_map[source] = self.private_project / relative
-                if len(stamp) == 2 and saved.get("source_layout") == "package-v1":
-                    self._source_stamps[source] = tuple(stamp)
+                if len(stamp) in (2, 3) and saved.get("source_layout") == "package-v1":
+                    self._source_stamps[source] = tuple(int(v) for v in stamp)
             return
         for source_roots, destination_root in (
             (self.source_roots, self.private_source),
@@ -1946,25 +2211,28 @@ class PersistentJdtCompileSession:
         for source_root, baseline_root in zip(
             source_roots, baseline_roots
         ):
-            for baseline_source in sorted(baseline_root.rglob("*.java")):
-                if not self._source_included(source_root / baseline_source.relative_to(baseline_root), source_root, destination_root):
-                    continue
-                if baseline_source.is_symlink():
-                    raise JdtCompileError(
-                        "SOURCE_LINK_UNSUPPORTED",
-                        "CompileSession source roots may not contain links.",
-                    )
+            resolved_source_root = source_root.resolve(strict=False)
+            resolved_baseline_root = baseline_root.resolve(strict=False)
+            same_root = resolved_source_root == resolved_baseline_root
+            for baseline_source, rel, stamp in _scan_java_files(
+                baseline_root,
+                include=lambda rel, sr=source_root, dr=destination_root: self._source_included(sr / rel, sr, dr),
+                reject_symlinks=True,
+                sort_entries=True,
+            ):
                 content = baseline_source.read_bytes()
-                physical = baseline_source.relative_to(baseline_root)
                 relative = source_relative_path(
                     content, baseline_source.name, encoding or self.source_encoding,
-                ) or physical
-                source = (source_root / physical).resolve(strict=False)
+                ) or Path(rel)
+                source = resolved_source_root / rel
                 destination = destination_root / relative
                 self._check_source_collision(destination, content, owners)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(content)
-                self._remember_source(source, destination)
+                source_stamp = stamp if same_root else self._source_stamp(source)
+                if source_stamp is not None:
+                    self._source_map[source] = destination
+                    self._source_stamps[source] = source_stamp
                 owners[destination] = source
 
     @staticmethod
@@ -2275,9 +2543,17 @@ class PersistentJdtCompileSession:
             self._last_compile_diagnostics = diagnostics if not compile_ok else ()
             self._last_compile_error_count = error_count if not compile_ok else 0
         try:
+            t_lombok_post = time.monotonic()
             self._lombok.built(client)
+            lombok_post_ms = (time.monotonic() - t_lombok_post) * 1000
+            t_proc_reads = time.monotonic()
             self._processor_inputs.built(self._processor_resource_reads(client))
-            if not self._save_workspace_locked(client):
+            processor_reads_ms = (time.monotonic() - t_proc_reads) * 1000
+            if not self._save_workspace_locked(
+                client,
+                lombok_post_ms=lombok_post_ms,
+                processor_reads_ms=processor_reads_ms,
+            ):
                 raise JdtCompileError(
                     "JDT_WORKSPACE_SAVE_FAILED",
                     "JDT compilation finished, but saving its workspace failed.",

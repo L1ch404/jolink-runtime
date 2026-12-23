@@ -47,7 +47,7 @@ def indexed_tests_match(model, module_root, paths, *, store=None):
         if current is None:
             continue
         path = relative[len(prefix):]
-        if current != tuple(stamp):
+        if not PersistentJdtCompileSession._stamp_matches(tuple(stamp), current):
             # An edit can change the declaration without moving the file.
             declared = source_relative_path(source.read_bytes(), source.name, encoding)
             if declared is None:
@@ -232,12 +232,16 @@ def open_compile_session(configuration, *, store, project_root, module_root,
     return workspace, compiler
 
 
-def initialize_compile_session(compiler, *, reuse_workspace, run_operation=None, probe_refreshed=False):
+def initialize_compile_session(compiler, *, reuse_workspace, reuse_source_mirror=False, run_operation=None, probe_refreshed=False):
     """Cold FULL, or reopen then synchronize only edits; return the actual build."""
     if isinstance(compiler, NativeCompileSession):
         return compiler.start(reuse_workspace=reuse_workspace, run_operation=run_operation,
                               probe_refreshed=probe_refreshed)
-    result = compiler.start(reuse_workspace=True, build_on_reuse=False) if reuse_workspace else compiler.start()
+    result = (
+        compiler.start(reuse_workspace=True, build_on_reuse=False)
+        if reuse_workspace
+        else compiler.start(reuse_source_mirror=True) if reuse_source_mirror else compiler.start()
+    )
     if reuse_workspace:
         changed = compiler.workspace_source_changes()
         if changed or getattr(compiler, "generation_pending", False):

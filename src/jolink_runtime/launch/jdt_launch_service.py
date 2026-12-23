@@ -216,6 +216,7 @@ class JdtLaunchService:
             session.attach_jdt_workspace_lease(workspace)
             session.attach_compile_session(compiler)
             result = initialize_compile_session(compiler, reuse_workspace=workspace.reusable,
+                reuse_source_mirror=workspace.source_mirror_reusable,
                 **({"run_operation": context.run_operation, "probe_refreshed": not prepared.probe_cache_reused}
                    if plan.compilation_configuration.get("gradle_native") or plan.compilation_configuration.get("maven_native") else {}))
             context.check_cancelled()

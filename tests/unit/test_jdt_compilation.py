@@ -238,3 +238,210 @@ def test_shared_initialization_uses_one_build_and_preserves_errors(reuse, change
     assert result.compile_ok is ok
     assert events == [("start", {"reuse_workspace": True, "build_on_reuse": False} if reuse else {})] + (
         ["scan"] + ([("compile", (Path("A.java"),))] if changed else []) if reuse else [])
+
+
+def test_shared_initialization_forwards_source_mirror_reuse():
+    events = []
+    opened = SimpleNamespace(compile_ok=True, actual_build_kind="FULL")
+    compiler = SimpleNamespace(start=lambda **kw: events.append(("start", kw)) or opened)
+    result = shared.initialize_compile_session(compiler, reuse_workspace=False, reuse_source_mirror=True)
+    assert result is opened
+    assert events == [("start", {"reuse_source_mirror": True})]
+
+
+def test_sync_source_mirror_reuses_unchanged_and_handles_add_edit_delete_move(tmp_path):
+    from jolink_runtime.launch.jdt_compile_session import JdtCompileError, PersistentJdtCompileSession
+
+    src = tmp_path / "src"
+    keep = src / "pkg/Keep.java"
+    edit = src / "pkg/Edit.java"
+    remove = src / "pkg/Remove.java"
+    move = src / "pkg/Move.java"
+    for path, content in (
+        (keep, "package pkg; public class Keep { int v = 1; }"),
+        (edit, "package pkg; public class Edit { int v = 1; }"),
+        (remove, "package pkg; public class Remove {}"),
+        (move, "package pkg; public class Move {}"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    ws_root = tmp_path / "ws"
+    candidate = SimpleNamespace(root=tmp_path / "candidate")
+    session = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    ws_root.mkdir(parents=True)
+    session._materialize_sources()
+    session.save_source_index()
+
+    keep_mirror = session.private_source / "pkg/Keep.java"
+    keep_stat_before = keep_mirror.stat()
+
+    # Edit one, delete one, change package of one, add a new one; leave Keep untouched.
+    edit.write_text("package pkg; public class Edit { int v = 222; }", encoding="utf-8")
+    remove.unlink()
+    move.write_text("package moved; public class Move { int m = 9; }", encoding="utf-8")
+    added = src / "pkg/Added.java"
+    added.write_text("package pkg; public class Added {}", encoding="utf-8")
+
+    session2 = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    session2._sync_source_mirror_from_index()
+
+    assert keep_mirror.stat().st_ino == keep_stat_before.st_ino
+    assert keep_mirror.stat().st_mtime_ns == keep_stat_before.st_mtime_ns
+    assert "222" in (session2.private_source / "pkg/Edit.java").read_text(encoding="utf-8")
+    assert not (session2.private_source / "pkg/Remove.java").exists()
+    assert not (session2.private_source / "pkg/Move.java").exists()
+    assert (session2.private_source / "moved/Move.java").is_file()
+    assert (session2.private_source / "pkg/Added.java").is_file()
+
+    # Symlinked .java must still be rejected cleanly.
+    link = src / "pkg/Link.java"
+    link.symlink_to(keep)
+    with pytest.raises(JdtCompileError) as exc:
+        session2._sync_source_mirror_from_index()
+    assert exc.value.error_code == "SOURCE_LINK_UNSUPPORTED"
+
+
+def test_mirror_cleanup_never_unlinks_external_symlink_target(tmp_path):
+    from jolink_runtime.launch.jdt_compile_session import PersistentJdtCompileSession
+
+    src = tmp_path / "src"
+    keep = src / "pkg/Keep.java"
+    keep.parent.mkdir(parents=True)
+    keep.write_text("package pkg; public class Keep {}", encoding="utf-8")
+
+    external = tmp_path / "external/Original.java"
+    external.parent.mkdir(parents=True)
+    external.write_text("package external; public class Original {}", encoding="utf-8")
+
+    ws_root = tmp_path / "ws"
+    candidate = SimpleNamespace(root=tmp_path / "candidate")
+    session = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    ws_root.mkdir(parents=True)
+    session._materialize_sources()
+    session.save_source_index()
+
+    # Inject a stale symlink inside the private mirror pointing to an external file.
+    stale_link = session.private_source / "pkg/StaleLink.java"
+    stale_link.symlink_to(external)
+
+    session2 = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    session2._sync_source_mirror_from_index()
+
+    assert not stale_link.exists() and not stale_link.is_symlink()
+    assert external.is_file() and "Original" in external.read_text(encoding="utf-8")
+
+
+def test_excluded_symlink_source_is_ignored_before_symlink_rejection(tmp_path):
+    from jolink_runtime.launch.jdt_compile_session import JdtCompileError
+    from jolink_runtime.launch.jdt_modules import ModuleCompileSession
+
+    project = tmp_path / "project"
+    src = project / "src"
+    keep = src / "Keep.java"
+    keep.parent.mkdir(parents=True)
+    keep.write_text("public class Keep {}", encoding="utf-8")
+
+    external = tmp_path / "outside/Ignored.java"
+    external.parent.mkdir(parents=True)
+    external.write_text("public class Ignored {}", encoding="utf-8")
+    ignored = src / "legacy/Ignored.java"
+    ignored.parent.mkdir(parents=True)
+    ignored.symlink_to(external)
+
+    module = {
+        "module_root": str(project),
+        "source_roots": [str(src)],
+        "test_source_roots": [],
+        "source_patterns": {"excludes": ["legacy/**"]},
+        "output_directory": str(project / "target/classes"),
+        "classpath": [],
+        "source_encoding": "UTF-8",
+        "source_level": 8,
+        "target_java_home": str(tmp_path / "jdk"),
+    }
+    ws_root = tmp_path / "ws"
+    candidate = SimpleNamespace(root=tmp_path / "candidate")
+    session = ModuleCompileSession(
+        modules=(module,), target_module=project,
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    ws_root.mkdir(parents=True)
+    session._materialize_sources()
+    session.save_source_index()
+    assert any(p.name == "Keep.java" for p in session._source_map)
+    assert not any(p.name == "Ignored.java" for p in session._source_map)
+
+    # Mirror sync must also ignore excluded symlinks.
+    session2 = ModuleCompileSession(
+        modules=(module,), target_module=project,
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    session2._sync_source_mirror_from_index()
+    assert not any(p.name == "Ignored.java" for p in session2._source_map)
+
+    # An included symlink must still be rejected.
+    included_link = src / "IncludedLink.java"
+    included_link.symlink_to(external)
+    with pytest.raises(JdtCompileError) as exc:
+        session2._sync_source_mirror_from_index()
+    assert exc.value.error_code == "SOURCE_LINK_UNSUPPORTED"
+
+
+def test_sync_source_mirror_detects_same_mtime_and_size_content_edit_via_ctime(tmp_path):
+    import os
+    from jolink_runtime.launch.jdt_compile_session import PersistentJdtCompileSession
+
+    src = tmp_path / "src"
+    keep = src / "pkg/Keep.java"
+    target = src / "pkg/Target.java"
+    for path, content in (
+        (keep, "package pkg; public class Keep { int v = 1; }"),
+        (target, "package pkg; public class Target { int v = 3; }"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    ws_root = tmp_path / "ws"
+    candidate = SimpleNamespace(root=tmp_path / "candidate")
+    session = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    ws_root.mkdir(parents=True)
+    session._materialize_sources()
+    session.save_source_index()
+
+    keep_mirror = session.private_source / "pkg/Keep.java"
+    keep_stat = keep_mirror.stat()
+
+    # Overwrite target with identical byte length and explicitly preserve original mtime_ns.
+    orig_stat = target.stat()
+    target.write_text("package pkg; public class Target { int v = 4; }", encoding="utf-8")
+    os.utime(target, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+    assert target.stat().st_size == orig_stat.st_size
+    assert target.stat().st_mtime_ns == orig_stat.st_mtime_ns
+
+    session2 = PersistentJdtCompileSession(
+        root=ws_root, candidate=candidate, worker_java_home=tmp_path / "jdk",
+        source_roots=(src,), classpath_entries=(), source_encoding="UTF-8", source_level=8,
+    )
+    session2._sync_source_mirror_from_index()
+
+    assert keep_mirror.stat().st_ino == keep_stat.st_ino
+    assert keep_mirror.stat().st_mtime_ns == keep_stat.st_mtime_ns
+    assert "v = 4" in (session2.private_source / "pkg/Target.java").read_text(encoding="utf-8")

@@ -137,15 +137,16 @@ def reused_session(details):
             "workspace_reused": True, "workspace_reason": "live_session"}
 
 
-def workspace_claimed(reused, reason):
+def workspace_claimed(reused, reason, *, source_mirror_reused=False):
     details = _current.get()
     if details is None:
         return
     # A native retry claims a second workspace. Keep the original JDT decision visible.
+    extra = {"source_mirror_reused": True} if source_mirror_reused else {}
     if "workspace_reason" in details:
-        details["fallback_workspace"] = {"reused": reused, "reason": reason}
+        details["fallback_workspace"] = {"reused": reused, "reason": reason, **extra}
     else:
-        details.update(workspace_reused=reused, workspace_reason=reason)
+        details.update(workspace_reused=reused, workspace_reason=reason, **extra)
 
 
 def runner_planned(executable, source, execution):

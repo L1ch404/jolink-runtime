@@ -1442,6 +1442,7 @@ class FastTestManager:
                 worker_java=worker_java,
             ),
             reuse_workspace=workspace.reusable,
+            reuse_source_mirror=workspace.source_mirror_reusable,
             **({"probe_refreshed": True} if fresh_model and attempt.compile_backend in {"gradle_native", "maven_native"} else {}),
         )
 
@@ -1452,6 +1453,7 @@ class FastTestManager:
         compiler: PersistentJdtCompileSession | NativeCompileSession,
         finish: Any,
         reuse_workspace: bool = False,
+        reuse_source_mirror: bool = False,
         probe_refreshed: bool = False,
     ) -> _FastTestProject:
         published = False
@@ -1459,6 +1461,7 @@ class FastTestManager:
             self._initializing_compiler = compiler
         try:
             full = initialize_compile_session(compiler, reuse_workspace=reuse_workspace,
+                                             reuse_source_mirror=reuse_source_mirror,
                                              **({"probe_refreshed": True} if probe_refreshed else {}))
             attempt.record_compilation(full)
             project = finish(full)

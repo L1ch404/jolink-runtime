@@ -166,16 +166,19 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             for alias in module.get("artifact_aliases", ()):
                 self._outputs[str(Path(alias))] = self._outputs[str(Path(module["output_directory"]))]
 
+    def _ensure_source_directories(self):
+        for module in self.projects:
+            (self.private_project / module["name"] / "src").mkdir(
+                parents=True, exist_ok=True
+            )
+
     def _materialize_sources(self):
         for source, baseline, destination, encoding in self._source_locations():
             self._materialize_source_group(
                 source_roots=(source,), baseline_roots=(baseline,),
                 destination_root=destination, encoding=encoding,
             )
-        for module in self.projects:
-            (self.private_project / module["name"] / "src").mkdir(
-                parents=True, exist_ok=True
-            )
+        self._ensure_source_directories()
 
     def _source_locations(self):
         for root, targets in self._module_destinations.items():

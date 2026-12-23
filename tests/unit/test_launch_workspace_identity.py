@@ -186,3 +186,130 @@ def test_identity_diagnostics_are_lazy_and_only_report_field_names(plan, tmp_pat
     with caplog.at_level(logging.WARNING):
         assert store.claim(project_root=plan.project_root, module_root=plan.module_root,
                            identity=second.identity).reusable
+
+
+def test_dependency_only_change_preserves_source_mirror_and_cleans_outputs(plan, tmp_path, caplog):
+    plan = modules_plan(plan)
+    before = stabilized(plan)
+    store = JdtWorkspaceStore(tmp_path / "cache")
+    first = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                        identity=before.compilation_configuration)
+    mod_dir = first.root / "workspace" / module_name(plan.modules[1]["module_root"])
+    src_file = mod_dir / "src/example/App.java"
+    src_file.parent.mkdir(parents=True)
+    src_file.write_text("package example; class App {}", encoding="utf-8")
+    stale_class = mod_dir / "bin/example/App.class"
+    stale_class.parent.mkdir(parents=True)
+    stale_class.write_bytes(b"old-bytecode")
+    stale_apt = mod_dir / ".apt_generated/example/Gen.java"
+    stale_apt.parent.mkdir(parents=True)
+    stale_apt.write_text("package example; class Gen {}", encoding="utf-8")
+    metadata = first.root / "workspace/.metadata/state.dat"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_bytes(b"old-jdt-state")
+    launch_json = first.root / "worker-launch.json"
+    launch_json.write_text('["old-worker"]', encoding="utf-8")
+    index_json = first.root / "source-index.json"
+    index_json.write_text('{"source_layout":"package-v1","sources":{}}', encoding="utf-8")
+    first.mark_initialized()
+
+    dep_b = tmp_path / "secret-dir/clickhouse-jdbc-all-0.10.0.jar"
+    dep_b.parent.mkdir(parents=True)
+    dep_b.write_bytes(b"new-driver")
+    changed_app = {**plan.modules[1], "classpath": [plan.modules[0]["output_directory"], str(dep_b)]}
+    after = stabilized(replace(plan, modules=(plan.modules[0], changed_app),
+                               dependency_entries=(Path(plan.modules[0]["output_directory"]), dep_b)))
+    with caplog.at_level(logging.INFO):
+        second = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                             identity=after.compilation_configuration)
+    assert not second.reusable
+    assert second.source_mirror_reusable
+    assert src_file.is_file() and index_json.is_file()
+    assert not stale_class.exists() and not stale_apt.exists()
+    assert not metadata.exists() and not launch_json.exists() and not second.state_file.exists()
+    assert "source_mirror_reusable=True" in caplog.text
+    assert '"added_count": 1' in caplog.text and '"removed_count": 1' in caplog.text
+    assert '"order_only": false' in caplog.text
+    assert "clickhouse-jdbc-all-0.10.0.jar" in caplog.text
+    assert "secret-dir" not in caplog.text
+
+
+def test_order_only_classpath_change_invalidates_workspace_logs_order_only_and_keeps_mirror(plan, tmp_path, caplog):
+    other = tmp_path / "private-folder/another.jar"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"library-2")
+    first_plan = replace(plan, dependency_entries=(*plan.dependency_entries, other))
+    second_plan = replace(first_plan, dependency_entries=tuple(reversed(first_plan.dependency_entries)))
+    store = JdtWorkspaceStore(tmp_path / "cache")
+    first = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                        identity=stabilized(first_plan).compilation_configuration)
+    (first.root / "workspace/plain-fixture/src").mkdir(parents=True)
+    (first.root / "source-index.json").write_text('{"source_layout":"package-v1","sources":{}}', encoding="utf-8")
+    first.mark_initialized()
+    with caplog.at_level(logging.INFO):
+        second = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                             identity=stabilized(second_plan).compilation_configuration)
+    assert not second.reusable
+    assert second.source_mirror_reusable
+    assert '"order_only": true' in caplog.text
+    assert '"added_count": 0' in caplog.text and '"removed_count": 0' in caplog.text
+    assert '"first_diff_index": 1' in caplog.text
+    assert "private-folder" not in caplog.text
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source_encoding", "GBK"),
+    ("source_level", 17),
+    ("processor_entries", (Path("processor.jar"),)),
+    ("processor_options", {"key": "value"}),
+])
+def test_non_dependency_change_does_not_preserve_source_mirror(plan, tmp_path, field, value):
+    store = JdtWorkspaceStore(tmp_path / "cache")
+    first = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                        identity=stabilized(plan).compilation_configuration)
+    mirror = first.root / "workspace/plain-fixture/src/App.java"
+    mirror.parent.mkdir(parents=True)
+    mirror.write_text("class App {}", encoding="utf-8")
+    (first.root / "source-index.json").write_text('{"source_layout":"package-v1","sources":{}}', encoding="utf-8")
+    first.mark_initialized()
+    second = store.claim(project_root=plan.project_root, module_root=plan.module_root,
+                         identity=stabilized(replace(plan, **{field: value})).compilation_configuration)
+    assert not second.reusable and not second.source_mirror_reusable
+    assert not mirror.exists()
+
+
+def test_probe_cache_miss_logs_reason_without_paths_or_env_values(tmp_path, caplog, monkeypatch):
+    from jolink_runtime.launch.fast_test_cache import FastTestCache
+
+    project = tmp_path / "secret-project"
+    project.mkdir()
+    pom = project / "pom.xml"
+    pom.write_text("<project/>", encoding="utf-8")
+    cache = FastTestCache(tmp_path / "ft-cache")
+    with caplog.at_level(logging.INFO):
+        assert cache.load(project, "maven") is None
+    assert "fast_test.cache.miss" in caplog.text and "reason=missing_cache" in caplog.text
+    assert "secret-project" not in caplog.text
+
+    caplog.clear()
+    monkeypatch.setenv("JOLINK_SECRET_ENV_TEST", "top-secret-value")
+    snapshot = {
+        "build_preferences": {},
+        "configuration_files": [str(pom)],
+        "inputs": {str(pom): [1, 1]},
+        "environment_inputs": {"JOLINK_SECRET_ENV_TEST": "old-secret-value"},
+        "preparation_stamps": {},
+    }
+    with caplog.at_level(logging.INFO):
+        assert not cache.snapshot_is_current(project, "maven", snapshot, build_preferences={})
+    assert "reason=environment_inputs_changed" in caplog.text
+    assert "JOLINK_SECRET_ENV_TEST" in caplog.text
+    assert "top-secret-value" not in caplog.text and "old-secret-value" not in caplog.text
+
+    caplog.clear()
+    from jolink_runtime.launch.configuration_inputs import environment_input_stamps
+    snapshot["environment_inputs"] = environment_input_stamps(("JOLINK_SECRET_ENV_TEST",))
+    with caplog.at_level(logging.INFO):
+        assert not cache.snapshot_is_current(project, "maven", snapshot, build_preferences={})
+    assert "reason=configuration_inputs_changed" in caplog.text
+    assert "pom.xml" in caplog.text and "secret-project" not in caplog.text

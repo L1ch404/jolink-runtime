@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import uuid
 from dataclasses import dataclass, replace
@@ -18,11 +19,24 @@ from .jdt_compile_session import (
 )
 from .jdt_workspace_store import jolink_cache_root
 from .toolchain import JavaToolchainCandidate
-from .configuration_inputs import build_configuration_stamps, environment_input_stamps
+from .configuration_inputs import (
+    build_configuration_stamps,
+    changed_env_names,
+    changed_input_basenames,
+    environment_input_stamps,
+    log_probe_cache_miss,
+)
 from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .probe_configuration import recorded_probe_inputs
 from .lombok_agent import cached_agent_ready
 from .idea_environment import build_preferences_key
+
+
+logger = logging.getLogger(__name__)
+
+
+def _log_launch_cache_miss(build_system: str, reason: str, detail=None) -> None:
+    log_probe_cache_miss(logger, "launch.cache.miss", build_system, reason, detail)
 
 
 def _schema(build_system):
@@ -152,19 +166,23 @@ class ProjectLaunchCache:
                 raw.get("schema") != _schema(build_system)
                 or raw.get("build_system") != build_system
             ):
+                _log_launch_cache_miss(build_system, "schema_changed")
                 return None
             if build_preferences_key(raw.get("build_preferences"), build_system) != build_preferences_key(
                 build_preferences, build_system
             ):
                 observation.cache_check(raw.get("build_preferences"), build_preferences)
+                _log_launch_cache_miss(build_system, "build_preferences_changed")
                 return None
             # A different entry/module may need a different dependency graph.
             # JDK and argument changes only refresh the JVM plan in the caller.
             if any(raw.get("intent", {}).get(key) != getattr(intent, key)
                    for key in ("main_class", "ide_module_name")):
+                _log_launch_cache_miss(build_system, "intent_changed")
                 return None
             plan_raw = raw["jdt_plan"]
             if not cached_agent_ready(plan_raw["compilation_configuration"], plan_raw.get("backend_selection")):
+                _log_launch_cache_miss(build_system, "lombok_agent_not_ready")
                 return None
             inputs = _paths(plan_raw["configuration_inputs"])
             if build_system == "maven":
@@ -174,10 +192,14 @@ class ProjectLaunchCache:
                 )))
             configuration = raw.get("configuration_stamps")
             if mixed_sources_present(dormant_language_roots(plan_raw.get("modules", ()))):
+                _log_launch_cache_miss(build_system, "dormant_language_sources")
                 return None
-            if configuration is None or configuration != build_configuration_stamps(
-                project_root, build_system, inputs
-            ):
+            current_configuration = build_configuration_stamps(project_root, build_system, inputs)
+            if configuration is None or configuration != current_configuration:
+                _log_launch_cache_miss(
+                    build_system, "configuration_inputs_changed",
+                    lambda: changed_input_basenames(configuration, current_configuration),
+                )
                 return None
             from .configuration_inputs import preparation_stamps
             baseline = raw.get("preparation_stamps", {})
@@ -185,10 +207,16 @@ class ProjectLaunchCache:
                                               plan_raw.get("preparation_resource_sets", ()),
                                               plan_raw.get("preparation_named_outputs", ()), baseline,
                                               plan_raw.get("preparation_generated_roots", ())):
+                _log_launch_cache_miss(build_system, "preparation_stamps_changed")
                 return None
             # Existing Gradle models already captured their build environment.
             environment = raw.get("environment_inputs", raw.get("gradle_environment"))
-            if environment is None or environment != environment_input_stamps(environment):
+            current_environment = environment_input_stamps(environment) if environment is not None else None
+            if environment is None or environment != current_environment:
+                _log_launch_cache_miss(
+                    build_system, "environment_inputs_changed",
+                    lambda: changed_env_names(environment, current_environment),
+                )
                 return None
             resource_roots = _paths(plan_raw.get("resource_roots"))
             jdt_plan = JdtBuildWorldPlan(
@@ -285,7 +313,11 @@ class ProjectLaunchCache:
                 jvm_plan=jvm_plan,
                 jdt_plan=jdt_plan,
             )
-        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        except FileNotFoundError:
+            _log_launch_cache_miss(build_system, "missing_cache")
+            return None
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+            _log_launch_cache_miss(build_system, "invalid_cache", type(error).__name__)
             return None
 
     def save(

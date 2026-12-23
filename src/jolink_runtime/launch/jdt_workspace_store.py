@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -63,6 +65,104 @@ def _changed_fields(previous: dict, current: dict, prefix: str = "") -> list[str
     return changed
 
 
+_DEPENDENCY_ONLY_FIELD = re.compile(
+    r"^(?:binary_inputs|options\.(?:classpath_entries|test_classpath_entries|module_path)"
+    r"|options\.modules\.[^.]+\.(?:test_compiler\.)?(?:classpath|test_classpath|module_path))$"
+)
+_CLASSPATH_LIST_FIELD = re.compile(
+    r"^options\.(?:classpath_entries|test_classpath_entries|module_path"
+    r"|modules\.[^.]+\.(?:test_compiler\.)?(?:classpath|test_classpath|module_path))$"
+)
+
+
+def _lookup_field(mapping: dict[str, Any], dotted: str) -> Any:
+    current: Any = mapping
+    for part in dotted.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def _dependency_only_change(previous: dict[str, Any], current: dict[str, Any], changed_fields: list[str]) -> bool:
+    if not changed_fields:
+        return False
+    if any(m.get("gradle_native") or m.get("maven_native") for m in (previous, current)):
+        return False
+    return all(_DEPENDENCY_ONLY_FIELD.fullmatch(field) for field in changed_fields)
+
+
+def _classpath_diff_summary(previous: dict[str, Any], current: dict[str, Any], changed_fields: list[str]) -> dict[str, Any]:
+    """Summarize classpath deltas with basenames only; never log full local paths."""
+    summary: dict[str, Any] = {}
+    for field in changed_fields:
+        if not _CLASSPATH_LIST_FIELD.fullmatch(field):
+            continue
+        before = _lookup_field(previous, field)
+        after = _lookup_field(current, field)
+        if not isinstance(before, list) or not isinstance(after, list):
+            continue
+        before_counts = Counter(before)
+        after_counts = Counter(after)
+        added = list((after_counts - before_counts).elements())
+        removed = list((before_counts - after_counts).elements())
+        first_diff = next(
+            (i for i, (left, right) in enumerate(zip(before, after)) if left != right),
+            min(len(before), len(after)),
+        )
+        entry: dict[str, Any] = {
+            "before_count": len(before),
+            "after_count": len(after),
+            "added_count": len(added),
+            "removed_count": len(removed),
+            "order_only": not added and not removed,
+            "first_diff_index": first_diff,
+        }
+        if added:
+            entry["added_sample"] = [Path(str(item)).name for item in added[:3]]
+        if removed:
+            entry["removed_sample"] = [Path(str(item)).name for item in removed[:3]]
+        summary[field] = entry
+    return summary
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _clean_workspace_preserving_sources(root: Path) -> bool:
+    """Drop Eclipse metadata, launch inputs, and all outputs; keep only mirrored src/test-src."""
+    workspace = root / "workspace"
+    index_file = root / "source-index.json"
+    if not workspace.is_dir() or not index_file.is_file():
+        return False
+    try:
+        saved = json.loads(index_file.read_text(encoding="utf-8"))
+        if saved.get("source_layout") != "package-v1" or not isinstance(saved.get("sources"), dict):
+            return False
+        for child in list(root.iterdir()):
+            if child.name in {"workspace", "source-index.json"}:
+                continue
+            _remove_path(child)
+        for item in list(workspace.iterdir()):
+            if item.name == ".metadata" or not item.is_dir() or item.is_symlink():
+                _remove_path(item)
+                continue
+            if not ((item / "src").is_dir() or (item / "test-src").is_dir()):
+                _remove_path(item)
+                continue
+            for member in list(item.iterdir()):
+                if member.name in {"src", "test-src"} and member.is_dir() and not member.is_symlink():
+                    continue
+                _remove_path(member)
+        return True
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
 def _atomic_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
@@ -85,12 +185,14 @@ class JdtWorkspaceLease:
         state_file: Path,
         identity: dict[str, Any],
         reusable: bool,
+        source_mirror_reusable: bool = False,
     ) -> None:
         self.root = root
         self.state_file = state_file
         self.identity = dict(identity)
         self.identity_fingerprint = _fingerprint(self.identity)
         self.reusable = bool(reusable)
+        self.source_mirror_reusable = bool(source_mirror_reusable)
         self._initialized = reusable
         self._released = False
 
@@ -110,6 +212,7 @@ class JdtWorkspaceLease:
         with observation.measure("workspace_cleanup"):
             shutil.rmtree(self.root, ignore_errors=True)
         self.reusable = False
+        self.source_mirror_reusable = False
         self._initialized = False
 
     def mark_initialized(self) -> None:
@@ -192,22 +295,34 @@ class JdtWorkspaceStore:
         previous_fields = state.get("identity")
         if not isinstance(previous_fields, dict):
             previous_fields = {}
+        changed_fields = [] if reusable else _changed_fields(previous_fields, identity)
+        source_mirror_reusable = False
+        if not reusable:
+            can_preserve_sources = (
+                reason == "identity_changed"
+                and _dependency_only_change(previous_fields, identity, changed_fields)
+            )
+            with observation.measure("workspace_cleanup"):
+                if can_preserve_sources and _clean_workspace_preserving_sources(root):
+                    source_mirror_reusable = True
+                else:
+                    shutil.rmtree(root, ignore_errors=True)
         log_diagnostic(
             logger, logging.INFO,
-            "jdt.workspace.claim workspace=%r reusable=%s reason=%s "
-            "previous_identity=%s current_identity=%s changed_identity_fields=%s",
-            str(root), reusable, reason, state.get("identity_fingerprint"), identity_fingerprint,
-            lambda: json.dumps(_changed_fields(previous_fields, identity), ensure_ascii=True),
+            "jdt.workspace.claim workspace=%r reusable=%s source_mirror_reusable=%s reason=%s "
+            "previous_identity=%s current_identity=%s changed_identity_fields=%s classpath_diff=%s",
+            str(root), reusable, source_mirror_reusable, reason,
+            state.get("identity_fingerprint"), identity_fingerprint,
+            lambda: json.dumps(changed_fields, ensure_ascii=True),
+            lambda: json.dumps(_classpath_diff_summary(previous_fields, identity, changed_fields), ensure_ascii=True),
         )
-        observation.workspace_claimed(reusable, reason)
-        if not reusable:
-            with observation.measure("workspace_cleanup"):
-                shutil.rmtree(root, ignore_errors=True)
+        observation.workspace_claimed(reusable, reason, source_mirror_reused=source_mirror_reusable)
         lease = JdtWorkspaceLease(
             root=root,
             state_file=state_file,
             identity=identity,
             reusable=reusable,
+            source_mirror_reusable=source_mirror_reusable,
         )
         return lease
 

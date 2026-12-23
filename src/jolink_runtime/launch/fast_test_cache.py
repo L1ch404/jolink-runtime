@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import uuid
@@ -15,14 +16,24 @@ from .gradle_module_world import dormant_language_roots, mixed_sources_present
 from .toolchain import JavaToolchainCandidate
 from .idea_environment import build_preferences_key
 from .configuration_inputs import (
+    changed_env_names,
+    changed_input_basenames,
     environment_input_stamps as _environment_inputs,
     configuration_file_stamps,
+    log_probe_cache_miss,
     maven_configuration_files,
     preparation_stamps,
     module_preparation_fields,
 )
 from .probe_configuration import recorded_probe_inputs
 from .lombok_agent import cached_agent_ready
+
+logger = logging.getLogger(__name__)
+
+
+def _log_cache_miss(build_system: str, reason: str, detail=None) -> None:
+    log_probe_cache_miss(logger, "fast_test.cache.miss", build_system, reason, detail)
+
 
 def _schema(build_system):
     return "jolink.fast-test-world.v49" if build_system == "maven" else "jolink.fast-test-world.v42"
@@ -91,12 +102,16 @@ class FastTestCache:
         path = self._directory(project, build_system) / "build-world.json"
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            if raw.get("schema") != _schema(build_system) or not self.snapshot_is_current(
+            if raw.get("schema") != _schema(build_system):
+                _log_cache_miss(build_system, "schema_changed")
+                return None
+            if not self.snapshot_is_current(
                 project, build_system, raw, build_preferences=build_preferences
             ):
                 return None
             world = raw["world"]
             if not cached_agent_ready(world["compilation_configuration"], world.get("backend_selection")):
+                _log_cache_miss(build_system, "lombok_agent_not_ready")
                 return None
             toolchain = raw["build_jdk"]
             return (
@@ -170,7 +185,11 @@ class FastTestCache:
                     detected_compiler_major_version=toolchain.get("compiler_major_version"),
                 ),
             )
-        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError):
+        except FileNotFoundError:
+            _log_cache_miss(build_system, "missing_cache")
+            return None
+        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError) as error:
+            _log_cache_miss(build_system, "invalid_cache", type(error).__name__)
             return None
 
     def save(self, world: JavaTestBuildWorld, build_jdk: JavaToolchainCandidate, *, configuration_snapshot=None) -> None:
@@ -274,11 +293,13 @@ class FastTestCache:
         """Compare the supplied model's baseline, never substitute a disk model."""
         try:
             if mixed_sources_present(snapshot.get("dormant_language_roots", {})):
+                _log_cache_miss(build_system, "dormant_language_sources")
                 return False
             if build_preferences_key(snapshot.get("build_preferences"), build_system) != build_preferences_key(
                 build_preferences, build_system
             ):
                 observation.cache_check(snapshot.get("build_preferences"), build_preferences)
+                _log_cache_miss(build_system, "build_preferences_changed")
                 return False
             prepared = preparation_stamps(
                 snapshot.get("preparation_inputs", ()),
@@ -288,15 +309,25 @@ class FastTestCache:
                 snapshot.get("preparation_generated_roots", ()),
             )
             if snapshot.get("preparation_stamps") != prepared:
+                _log_cache_miss(build_system, "preparation_stamps_changed")
                 return False
-            if snapshot.get("environment_inputs") != _environment_inputs(
-                snapshot.get("environment_inputs", ())
-            ):
+            current_env = _environment_inputs(snapshot.get("environment_inputs", ()))
+            if snapshot.get("environment_inputs") != current_env:
+                _log_cache_miss(
+                    build_system, "environment_inputs_changed",
+                    lambda: changed_env_names(snapshot.get("environment_inputs"), current_env),
+                )
                 return False
-            return snapshot.get("inputs") == _inputs(
-                project, build_system, snapshot.get("configuration_files", ())
-            )
-        except OSError:
+            current_inputs = _inputs(project, build_system, snapshot.get("configuration_files", ()))
+            if snapshot.get("inputs") != current_inputs:
+                _log_cache_miss(
+                    build_system, "configuration_inputs_changed",
+                    lambda: changed_input_basenames(snapshot.get("inputs"), current_inputs),
+                )
+                return False
+            return True
+        except OSError as error:
+            _log_cache_miss(build_system, "io_error", type(error).__name__)
             return False
 
 
