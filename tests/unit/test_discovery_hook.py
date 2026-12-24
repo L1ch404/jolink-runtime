@@ -107,7 +107,9 @@ def test_installed_command_and_context_per_host(home, client, config, event):
         output = json.loads(response)["hookSpecificOutput"]
         assert output["hookEventName"] == event
         hint = output["additionalContext"]
-    assert "java_fast_test" in hint and "jolink-java" not in hint
+    assert hint == discovery_hook.HINT
+    assert all(tool in hint for tool in ("java_run_tests", "java_start_app", "java_apply_changes"))
+    assert "jolink-java" not in hint
     second = invoke(command, payload)
     if event == "sessionStart":
         assert second == response and not (home / ".cache/jolink-runtime/discovery").exists()
@@ -402,7 +404,7 @@ def test_hook_survives_removal_of_installing_virtualenv(home):
     project = home / "other project"
     project.mkdir()
     (project / "pom.xml").touch()
-    assert "java_fast_test" in invoke(host_command("codex", entry), {"cwd": str(project), "session_id": "next"})
+    assert "java_run_tests" in invoke(host_command("codex", entry), {"cwd": str(project), "session_id": "next"})
 
 
 @pytest.mark.parametrize("client", ["codex", "cursor", "copilot", "gemini", "claude", "codebuddy"])
@@ -417,4 +419,4 @@ def test_windows_invocation_with_quoted_paths(home, client):
     (repo / "build.gradle").touch()
     entry = runpy.run_path(str(HOOK))["hook_entry"](client, script, windows=True)
     output = invoke(host_command(client, entry, windows=True), {"cwd": str(repo), "session_id": "windows"})
-    assert "java_fast_test" in output
+    assert "java_run_tests" in output

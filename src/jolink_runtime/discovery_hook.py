@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 
 HINT = (
-    "For Java changes, prefer joLink MCP when available: java_fast_test for selected tests, "
-    "java_application for launch/restart, java_status and java_debugger for investigation. "
-    "Check the available tool schemas and respect the user's scope."
+    "When verifying Java changes, first look for joLink MCP tools. "
+    "Use java_run_tests for incremental testing without a full Maven or Gradle rebuild. "
+    "Use java_start_app to run applications and java_apply_changes to update running code "
+    "without unnecessary restarts. Fall back to native commands when needed."
 )
 MARKERS = ("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
 SKIP = {"node_modules", "vendor", "out", "target", "build", "dist", "__pycache__"}

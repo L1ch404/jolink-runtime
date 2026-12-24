@@ -574,7 +574,7 @@ def verify_discovery_hook(server: Path, directory: Path) -> None:
         input=json.dumps({"session_id": "distribution", "cwd": str(project)}).encode(),
     )
     hint = json.loads(output)["hookSpecificOutput"]["additionalContext"]
-    assert "java_fast_test" in hint, hint
+    assert "java_run_tests" in hint, hint
 
 
 def verify_diagnostics(server: Path, directory: Path) -> None:
