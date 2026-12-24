@@ -1,8 +1,18 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-22。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
+更新：2026-12-24。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
 
 长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
+## 12 月 24 日：U29 · CodeBuddy CLI 退出后受管应用 JVM 残留（已复现，未修）
+
+macOS arm64，CodeBuddy Code CLI 2.191.9，joLink 本地 V2（基线 `a898469`）。用独立 Maven HTTP 样例执行 `java_start_app` → `java_apply_changes`（HotSwap）→ `java_run_tests`，不显式 stop，等待 CLI 自行退出。
+
+- **现象**：c01 和串行复跑 c03 中，应用 JVM 的父 PID 变为 1，业务端口与本机 JDWP 5005 仍在监听。样例进程经身份核对后已手动清理。这里确认的是受管应用残留，不是 JDT Worker 常驻。
+- **对照**：普通 Python MCP stdio 客户端启动同一 c03 样例，验证 HTTP 后正常断开，应用 JVM 随之退出。尚未确认 CLI 如何关闭 MCP，以及清理流程是否收到通知、是否有时间执行完。
+- **关联风险**：并行样例 c02 使用不同业务端口，但也使用默认 JDWP 5005；重启时发生地址占用。Agent 曾尝试结束另一会话的 JVM，终端拦截后又成功 attach；退出求值因缺少有效挂起 ID 被拒，不能视为进程归属保护。端口冲突不等于已证明由退出残留引起。
+
+**后续验收**：区分正常断开、宿主异常退出和并行会话，记录 CLI、MCP、应用的 PID、退出顺序和端口归属。确认本会话受管应用退出并释放端口，外部 attach 和其他会话的应用继续运行。不能仅凭端口、主类名或 PID 判定归属。
 
 ## 12 月 22 日：U8 · Worker 使用受管 Lombok Agent
 
