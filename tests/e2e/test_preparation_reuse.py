@@ -1,4 +1,5 @@
 """Preparation outputs must not invalidate their own warm compiler/launch model."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -156,19 +157,19 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                     async def call(tool, **args):
                         return await call_workflow(session,tool,args,tmp_path/"calls.jsonl")
                     async def run_test():
-                        result = await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                        result = await call("tests",**common,tests=["example.ReadyTest"])
                         assert result.get("passed") is True,result
                         return result
                     async def warm():
                         before = compiler_records()
                         result = await run_test()
-                        assert result.get("compiled_source_count") == 0 and "compile_ms" not in result,result
+                        assert result.get("compiled") == 0 and "compile" not in result.get("timing_ms", {}),result
                         assert compiler_records() == before
                     try:
                         if reopen:
                             before = compiler_records()
                             await warm()
-                            r = await call("java_application",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
+                            r = await call("app",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
                             assert r.get("ok") and http()=="B/B|empty|none|2",r
                             if mode == "gradle-native-resources":
                                 assert compiler_records() == before
@@ -177,12 +178,12 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                         if not launch_first:
                             await run_test()
                             await warm()
-                        r = await call("java_application",**common,action="launch",main_class="example.App",ready_port=port,
+                        r = await call("app",**common,action="launch",main_class="example.App",ready_port=port,
                                        jdwp_port=reserve_local_port(),app_args=["A"],vm_args=["-Ddiag=A"])
                         assert r.get("ok") and http()=="A/A|A|A|1",r
                         if launch_first: await run_test()
                         if mode == "gradle-task-only":
-                            assert r["fast_update"]["strategy"] == "jdt_incremental"
+                            assert r["environment"]["backend"] == "jdt"
                             copies = list((tmp_path / "cache").rglob("generated-src/example/Generated.java"))
                             assert len(copies) == 3  # launch, Fast Test main, Fast Test test
                             assert not list((tmp_path / "cache").rglob("generated-src/example/Unused.java"))
@@ -202,10 +203,10 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                         if system == "maven":
                             await run_test();await warm()
                             assert http()=="A/A|A|A|1"
-                        r = await call("java_application",action="restart",hotswap=False,app_args=["B"],vm_args=["-Ddiag=B"],timeout=30)
+                        r = await call("app",action="restart",hotswap=False,app_args=["B"],vm_args=["-Ddiag=B"],timeout=30)
                         assert r.get("ok") and http()=="B/B|B|B|1",r
                         before = compiler_records()
-                        r = await call("java_application",action="restart",hotswap=False,timeout=30)
+                        r = await call("app",action="restart",hotswap=False,timeout=30)
                         assert r.get("ok") and http()=="B/B|B|B|1",r
                         assert compiler_records() == before
                         if system == "gradle": await run_test()
@@ -214,32 +215,32 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                         await warm()
                         # Config refresh after a previous override must retain it.
                         config.write_text(config.read_text()+ ("\n<!-- change -->" if system=="maven" else "\n// change\n"))
-                        r = await call("java_application",action="restart",hotswap=False,timeout=30)
+                        r = await call("app",action="restart",hotswap=False,timeout=30)
                         assert r.get("ok") and http()=="B/B|B|B|1",r
-                        r = await call("java_application",action="restart",hotswap=False,app_args=[],vm_args=[],timeout=30)
+                        r = await call("app",action="restart",hotswap=False,app_args=[],vm_args=[],timeout=30)
                         assert r.get("ok") and http()=="B/B|empty|none|1",r
                         config.write_text(config.read_text()+ ("\n<!-- another change -->" if system=="maven" else "\n// another change\n"))
-                        r = await call("java_application",action="restart",hotswap=False,timeout=30)
+                        r = await call("app",action="restart",hotswap=False,timeout=30)
                         assert r.get("ok") and http()=="B/B|empty|none|1",r
 
                         await run_test();await warm()
                         if system == "gradle":
                             input_file.write_text("broken")
-                            bad = await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                            bad = await call("tests",**common,tests=["example.ReadyTest"])
                             assert bad.get("ok") is False,bad
                             assert http()=="B/B|empty|none|1"
                             input_file.write_text("B")
                             await run_test();await warm()
                         good = source.read_text()
                         source.write_text(good.replace("return 1;", "return missingName;"))
-                        bad = await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                        bad = await call("tests",**common,tests=["example.ReadyTest"])
                         assert bad.get("ok") is False,bad
                         assert http()=="B/B|empty|none|1"
                         source.write_text(good.replace("return 1;", "return 2;"))
                         expected_revision.write_text("2")
                         await run_test();await warm()
                         assert http()=="B/B|empty|none|1"
-                        r = await call("java_application",action="restart",hotswap=False,timeout=30)
+                        r = await call("app",action="restart",hotswap=False,timeout=30)
                         assert r.get("ok") and http()=="B/B|empty|none|2",r
                         # Removing a concrete output still refreshes preparation.
                         product = (build/"prepared/value.txt" if system=="maven" else
@@ -250,7 +251,7 @@ gradle.taskGraph.whenReady { graph -> file(EVENTS).append(graph.allTasks*.name.j
                             assert not (native_init/"gradle-configuration-inputs").exists()
                             assert not (native_init/"gradle-build-world.private.json").exists()
                     finally:
-                        await call("java_application",action="stop")
+                        await call("app",action="stop")
     anyio.run(scenario)
 
 
@@ -281,14 +282,14 @@ def test_restart_overrides_survive_completed_cli_and_explicit_clear(tmp_path):
                         arguments = dict(action="restart",hotswap=False,timeout=30) if index else dict(
                             action="launch",project_path=str(root),main_class="example.App",java_home=home,build_java_home=home,
                             jdwp_port=reserve_local_port(),timeout=30)
-                        result = await call_workflow(session,"java_application",{**arguments,**options},tmp_path/"calls.jsonl")
+                        result = await call_workflow(session,"app",{**arguments,**options},tmp_path/"calls.jsonl")
                         if result.get("process_state") != "exited":
                             with anyio.fail_after(15):
                                 while True:
-                                    result = dict((await session.call_tool("java_status",{"action":"status","details":True})).structuredContent)
+                                    result = dict((await fixture_call(session, "java_status",{"action":"status","details":True})).structuredContent)
                                     if result.get("process_state")=="exited":break
                                     await anyio.sleep(.1)
                         assert result.get("exit_code")==0 and expected in result.get("output",""),result
                 finally:
-                    await session.call_tool("java_application",{"action":"stop"})
+                    await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)

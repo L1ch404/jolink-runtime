@@ -1,4 +1,5 @@
 """Reactor-only APT dependencies work without prebuilt/installed producer JARs."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -131,17 +132,17 @@ public class Generator extends AbstractProcessor {
             with (tmp_path / "mcp.log").open("a") as stderr:
                 async with open_mcp_session(stderr, environment=env) as session:
                     async def test():
-                        result = await call_workflow(session, "java_fast_test", dict(args, tests=["example.GeneratedTest"]), tmp_path / "calls.jsonl")
+                        result = await call_workflow(session, "tests", dict(args, tests=["example.GeneratedTest"]), tmp_path / "calls.jsonl")
                         if not result.get("passed") and result.get("test_run_id"):
-                            result = dict((await session.call_tool("java_fast_test", {
+                            result = dict((await fixture_call(session, "tests", {
                                 "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                             print(result)
                         return result
                     async def launch():
-                        launched = await call_workflow(session, "java_application", dict(args, action="launch", main_class="example.App",
+                        launched = await call_workflow(session, "app", dict(args, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)], timeout=0), tmp_path / "calls.jsonl")
                         assert launched.get("startup_state") == "ready" and live() == ("99" if test_only else expected.read_text()), launched
-                        assert launched["fast_update"]["strategy"] == "jdt_incremental"
+                        assert launched["environment"]["backend"] == "jdt"
                         if test_only and not reopen:
                             assert not (root / "processor/target/classes/custom/Generator.class").exists()
                     try:
@@ -149,13 +150,13 @@ public class Generator extends AbstractProcessor {
                             await launch()
                         initial_outputs = outputs()
                         result = await test()
-                        assert result.get("passed") and not result.get("compile_backend"), result
+                        assert result.get("passed") and result["environment"]["backend"] == "jdt", result
                         jars = processor_jars()
                         if launch_first and not test_only:
                             assert initial_outputs == outputs()
                         if reopen:
-                            assert result["compiled_source_count"] == 0, result
-                        assert (await test())["compiled_source_count"] == 0
+                            assert result["compiled"] == 0, result
+                        assert (await test())["compiled"] == 0
                         if not launch_first:
                             initial_outputs = outputs()
                             await launch()
@@ -172,10 +173,10 @@ public class Generator extends AbstractProcessor {
                             for body, current in ((changed, "129" if test_only else "41"), (main_source, "99" if test_only else "11")):
                                 write(app, body)
                                 edited = await test()
-                                assert edited["compiled_source_count"] == 1 and "bootstrap_ms" not in edited, edited
+                                assert edited["compiled"] == 1 and "bootstrap" not in edited.get("timing_ms", {}), edited
                                 assert live() != current
-                                hot = await call_workflow(session, "java_application", {"action":"restart","timeout":30})
-                                assert hot.get("apply_method") == "hotswap" and live() == current, hot
+                                hot = await call_workflow(session, "app", {"action":"restart","timeout":30})
+                                assert hot.get("method") == "hotswap" and live() == current, hot
                             assert before_edit == outputs()
                             # No consumer source changes: processor implementation, helper and resources are inputs.
                             for path, old, new, answer in ((processor, "auxiliary.Helper.value()", "auxiliary.Helper.value()+1", "12"),
@@ -189,7 +190,7 @@ public class Generator extends AbstractProcessor {
                                 assert (newer[1] == jars[1]) == (path == processor)
                                 jars = newer
                                 before_restart = outputs()
-                                restarted = await call_workflow(session, "java_application", {"action":"restart", "hotswap":False,"timeout":0}, tmp_path / "calls.jsonl")
+                                restarted = await call_workflow(session, "app", {"action":"restart", "hotswap":False,"timeout":0}, tmp_path / "calls.jsonl")
                                 assert restarted.get("startup_state") == "ready" and live() == ("99" if test_only else answer), restarted
                                 assert before_restart == outputs()
                             valid = processor.read_text()
@@ -197,15 +198,15 @@ public class Generator extends AbstractProcessor {
                             failed = await test()
                             assert failed.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", failed
                             assert ":processor:" in failed["module"] and failed["diagnostics"]
-                            rejected = await call_workflow(session, "java_application", {"action":"restart", "timeout":0}, tmp_path / "calls.jsonl")
+                            rejected = await call_workflow(session, "app", {"action":"restart", "timeout":0}, tmp_path / "calls.jsonl")
                             if test_only:
                                 assert rejected.get("startup_state") == "ready" and live() == "99", rejected
                             else:
                                 assert not rejected.get("ok") and live() == "23", rejected
                             write(processor, valid)
                             assert (await test()).get("passed")
-                            restarted = await call_workflow(session, "java_application", {"action":"restart", "hotswap":False,"timeout":0}, tmp_path / "calls.jsonl")
+                            restarted = await call_workflow(session, "app", {"action":"restart", "hotswap":False,"timeout":0}, tmp_path / "calls.jsonl")
                             assert restarted.get("startup_state") == "ready" and live() == ("99" if test_only else "23"), restarted
                     finally:
-                        await session.call_tool("java_application", {"action":"stop"})
+                        await fixture_call(session, "app", {"action":"stop"})
     anyio.run(scenario)

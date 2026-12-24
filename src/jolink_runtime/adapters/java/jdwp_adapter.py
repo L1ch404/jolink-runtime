@@ -750,8 +750,8 @@ class JavaRuntime(Runtime):
                     "pid": current.pid,
                     "retryable": True,
                     "suggested_next_step": (
-                        "Call status to inspect the current Runtime, or call "
-                        "restart to replace it explicitly."
+                        "Call java_status to inspect the current Runtime, or call "
+                        "java_restart_app to replace it explicitly."
                     ),
                 },
             )
@@ -772,7 +772,7 @@ class JavaRuntime(Runtime):
                 "status": "project_launch_started",
                 **snapshot,
                 "suggested_next_step": (
-                    "Call status to observe launch_phase and application "
+                    "Call java_status to observe launch_phase and application "
                     "readiness. Do not set breakpoints or trigger requests "
                     "until process_state is running."
                 ),
@@ -837,7 +837,7 @@ class JavaRuntime(Runtime):
                 "status": "project_launch_restarted",
                 **snapshot,
                 "suggested_next_step": (
-                    "Call status to observe the new launch generation."
+                    "Call java_status to observe the new launch generation."
                 ),
             },
         )
@@ -1104,7 +1104,7 @@ class JavaRuntime(Runtime):
                 "Another Runtime target appeared during project launch.",
                 retryable=True,
                 suggested_next_step=(
-                    "Call status, then use restart to replace the target "
+                    "Call java_status, then use java_restart_app to replace the target "
                     "explicitly."
                 ),
             ) from error
@@ -1345,8 +1345,8 @@ class JavaRuntime(Runtime):
                 **snapshot,
                 "retryable": True,
                 "suggested_next_step": (
-                    "Call status to inspect the current attempt, or call "
-                    "restart to replace it explicitly."
+                    "Call java_status to inspect the current attempt, or call "
+                    "java_restart_app to replace it explicitly."
                 ),
             },
         )
@@ -1407,7 +1407,7 @@ class JavaRuntime(Runtime):
                     "retryable": True,
                     "suggested_next_step": (
                         "Use a readiness wait timeout from 0 to 60 seconds; "
-                        "call status for applications that take longer."
+                        "call java_status for applications that take longer."
                     ),
                 },
             )
@@ -1422,8 +1422,8 @@ class JavaRuntime(Runtime):
                     "pid": current.pid,
                     "retryable": True,
                     "suggested_next_step": (
-                        "Call status to inspect the current Runtime, or call "
-                        "restart to replace it explicitly."
+                        "Call java_status to inspect the current Runtime, or call "
+                        "java_restart_app to replace it explicitly."
                     ),
                 },
             )
@@ -1517,7 +1517,7 @@ class JavaRuntime(Runtime):
                     "next_action": "status",
                     "suggested_next_step": (
                         "The application is still starting. Keep it running "
-                        "and call status to check startup_state again before "
+                        "and call java_status to check startup_state again before "
                         "using an HTTP trigger."
                     ),
                 })
@@ -1570,7 +1570,7 @@ class JavaRuntime(Runtime):
                         "cleanup_settled": e.cleanup_settled,
                         **direct_exit(log_file, str(e), e.exit_code),
                         "retryable": True,
-                        **({"suggested_next_step": "Cleanup is unsettled. Call stop before launching again."}
+                        **({"suggested_next_step": "Cleanup is unsettled. Call java_stop_app before launching again."}
                            if e.cleanup_settled is False else {}),
                     },
                 )
@@ -1592,8 +1592,8 @@ class JavaRuntime(Runtime):
                         "error_code": "RUNTIME_ALREADY_RUNNING",
                         "retryable": True,
                         "suggested_next_step": (
-                            "Call status to inspect the current Runtime, or "
-                            "call restart to replace it explicitly."
+                            "Call java_status to inspect the current Runtime, or "
+                            "call java_restart_app to replace it explicitly."
                         ),
                     },
                 )
@@ -1703,7 +1703,7 @@ class JavaRuntime(Runtime):
                     "error_code": "NO_RESTARTABLE_LAUNCH",
                     "retryable": True,
                     "suggested_next_step": (
-                        "Call run with project_path, jar_path, or main_class."
+                        "Call java_start_app with project_path, jar_path, or main_class and classpath."
                     ),
                 },
             )
@@ -1991,13 +1991,13 @@ class JavaRuntime(Runtime):
                 info["next_action"] = "status"
                 if readiness["startup_state"] == "ready":
                     info["suggested_next_step"] = (
-                        "TCP readiness was just observed. Call status again "
+                        "TCP readiness was just observed. Call java_status again "
                         "until launch_phase is runtime_active before debugging."
                     )
                 else:
                     info["suggested_next_step"] = (
                         "The project JVM is running but the application is not "
-                        "ready yet. Keep it running and call status again."
+                        "ready yet. Keep it running and call java_status again."
                     )
             elif project_phase in {
                 LaunchPhase.IMPORTING_LAUNCH.value,
@@ -2007,7 +2007,7 @@ class JavaRuntime(Runtime):
                 LaunchPhase.STARTING_JVM.value,
             }:
                 info["suggested_next_step"] = (
-                    "The project launch is still in progress. Call status "
+                    "The project launch is still in progress. Call java_status "
                     "again; do not set breakpoints or trigger requests yet."
                 )
             elif project_phase == LaunchPhase.FAILED.value:
@@ -2351,14 +2351,14 @@ class JavaRuntime(Runtime):
                             else True
                         ),
                         "suggested_next_step": (
-                            "Call status until compile_ready is true."
+                            "Call java_status until compile_ready is true."
                             if not unavailable
                             else (
-                                "Call launch again; joLink will reinstall the "
+                                "Call java_start_app again; joLink will reinstall the "
                                 "locked JDT Candidate before starting reload."
                                 if details.get("retryable")
                                 else "Correct the reported JDT Candidate or "
-                                "BuildWorld problem, then call launch again."
+                                "BuildWorld problem, then call java_start_app again."
                             )
                         ),
                     },
@@ -2394,7 +2394,7 @@ class JavaRuntime(Runtime):
                     "runtime_code_state": "unchanged",
                     "retryable": True,
                     "suggested_next_step": (
-                        "Call status, then run or restart the project."
+                        "Call java_status, then use java_start_app or java_restart_app."
                     ),
                 },
             )
@@ -3018,7 +3018,7 @@ class JavaRuntime(Runtime):
                     "error_code": "active_debug_requests_remain",
                     "retryable": True,
                     "suggested_next_step": (
-                        "Call cleanup_debug_state, set the required breakpoint or "
+                        "Call java_debugger(action='cleanup'), set the required breakpoint or "
                         "exception watch again, then call wait_event with "
                         "wait_mode='arm'."
                     ),
@@ -3153,7 +3153,7 @@ class JavaRuntime(Runtime):
                             "retryable": True,
                             "suggested_next_step": (
                                 "Retry wait_event with wait_mode='arm', or call "
-                                "cleanup_debug_state and set the breakpoint again."
+                                "java_debugger(action='cleanup') and set the breakpoint again."
                             ),
                         },
                     )
@@ -3211,7 +3211,7 @@ class JavaRuntime(Runtime):
                             "retryable": True,
                             "suggested_next_step": (
                                 "Retry wait_event with wait_mode='arm', or call "
-                                "cleanup_debug_state and set the exception watch again."
+                                "java_debugger(action='cleanup') and set the exception watch again."
                             ),
                         },
                     )
@@ -3344,7 +3344,7 @@ class JavaRuntime(Runtime):
                 "failures": failures,
                 "retryable": True,
                 "suggested_next_step": (
-                    "Call status, then retry wait_event with wait_mode='arm'; "
+                    "Call java_status, then retry wait_event with wait_mode='arm'; "
                     "definitions will be re-armed on the new connection."
                 ),
             },
@@ -3411,7 +3411,7 @@ class JavaRuntime(Runtime):
                 **self._snapshot_context(self._active_suspension),
                 "suggested_next_step": (
                     "Call resume with this suspension_id before waiting for another event. "
-                    "If the JVM state looks dirty, call cleanup_debug_state."
+                    "If the JVM state looks dirty, call java_debugger(action='cleanup')."
                 ),
             })
 
@@ -3755,7 +3755,7 @@ class JavaRuntime(Runtime):
                         **self._snapshot_context(snapshot),
                         "resume_scope": resume_scope,
                         "suggested_next_step": (
-                            "Call cleanup_debug_state to clear local debug requests "
+                            "Call java_debugger(action='cleanup') to clear local debug requests "
                             "and emergency-resume the VM."
                         ),
                     },
@@ -4203,7 +4203,7 @@ class JavaRuntime(Runtime):
                     error=f"Target VM exited while waiting for {wait_label}",
                     data={
                         "error_code": "target_vm_exited",
-                        "suggested_next_step": "Call status, then run or attach to a live JVM again.",
+                        "suggested_next_step": "Call java_status, then use java_start_app or java_debugger(action='attach').",
                     },
                 )
             request_id = int(event.get("request_id", 0))
@@ -4910,7 +4910,7 @@ class JavaRuntime(Runtime):
                     ],
                     "retryable": False,
                     "suggested_next_step": (
-                        "Use a more specific class_pattern, preferably a fully qualified "
+                        "Use a more specific class_name, preferably a fully qualified "
                         "class name such as com.example.service.FooService."
                     ),
                 },

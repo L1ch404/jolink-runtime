@@ -52,11 +52,11 @@ public class MenuTest {
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def check(expected):
-                    r = await call_workflow(session, "java_fast_test", dict(project_path=str(root),
+                    r = await call_workflow(session, "tests", dict(project_path=str(root),
                         tests=["example.MenuTest"], java_home=str(java), timeout=30))
                     assert r.get("passed"), r
-                    detail = await call_workflow(session, "java_fast_test", dict(action="result", test_run_id=r["test_run_id"]))
-                    assert detail["compile_details"]["lombok"]["project_versions"] == ["1.18.30"]
+                    detail = await call_workflow(session, "tests", dict(action="result", test_run_id=r["test_run_id"]))
+                    assert detail["environment"]["lombok"]["project_versions"] == ["1.18.30"]
                     assert "JACKSON=" + expected in str(detail["output"]), detail["output"]
                 config = root / "lombok.config"
                 await check("false:false:true")

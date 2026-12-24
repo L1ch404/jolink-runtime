@@ -1,5 +1,6 @@
 """Real MCP: build choices survive HotSwap, restart, refresh and reopen."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -95,7 +96,7 @@ processResources {
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def status():
                         return await call("java_status", action="status", details=True)
@@ -104,17 +105,17 @@ processResources {
                         with anyio.fail_after(180):
                             while result.get("launch_phase") not in {"failed", "runtime_active"} and result.get("ok", True):
                                 await anyio.sleep(.2)
-                                result = await status()
+                                result = (await status())["app"]
                         assert result.get("startup_state") == "ready", json.dumps(result)
-                        return await status()
+                        return (await status())["app"]
 
                     async def launch(runtime_home=java8, build_home=java17):
-                        return await ready(await call("java_application", action="launch", project_path=str(root),
+                        return await ready(await call("app", action="launch", project_path=str(root),
                             main_class="example.App", build_system=system, build_java_home=build_home, java_home=runtime_home,
                             ready_port=port, jdwp_port=reserve_local_port(), **extra))
 
                     async def restart(hotswap=True):
-                        result = await call("java_application", action="restart", hotswap=hotswap)
+                        result = await call("app", action="restart", hotswap=hotswap)
                         with anyio.fail_after(180):
                             while result.get("applied") is None and result.get("ok", True):
                                 observed = await status()
@@ -130,36 +131,36 @@ processResources {
 
                     try:
                         first = await launch()
-                        assert first["probe_cache_reused"] is reopened, first
+                        assert first["environment"]["probe_cache_reused"] is reopened, first
                         assert response(port) == ("17|B|1.8|v2" if reopened else "17|A|1.8|v1")
                         assert not wrapper_marker.exists()
                         if not reopened:
                             before = model_mtime()
                             version.write_text(version.read_text().replace('"v1"', '"v2"'))
                             changed = await restart()
-                            assert changed["apply_method"] == "hotswap", changed
+                            assert changed["method"] == "hotswap", changed
                             assert response(port) == "17|A|1.8|v2"
                             await restart(hotswap=False)
                             assert response(port) == "17|A|1.8|v2"
                             assert model_mtime() == before, "restart must not lose explicit choices and re-Probe"
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             assert (await launch())["probe_cache_reused"]
                             select("B")
                             await restart(hotswap=False)
                             assert response(port) == "17|B|1.8|v2"
                             assert model_mtime() != before, "changed selected config must refresh the model"
                         else:
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             # Changing only the application JVM must not change the build selection.
                             assert (await launch(runtime_home=java17))["probe_cache_reused"]
                             assert response(port) == "17|B|17|v2"
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             # Unlike an application-JDK-only edit, changing the
                             # build JDK changes the model and filtered resources.
                             assert not (await launch(runtime_home=java17, build_home=java8))["probe_cache_reused"]
                             assert response(port) == "1.8|B|17|v2"
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
     anyio.run(scenario)
 
 
@@ -188,31 +189,31 @@ def test_public_petclinic_launch_restart_with_explicit_environment(tmp_path):
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool, **args):
-                    return dict((await session.call_tool(tool, args)).structuredContent)
+                    return dict((await fixture_call(session, tool, args)).structuredContent)
 
                 async def ready(result):
                     with anyio.fail_after(180):
                         while result.get("startup_state") != "ready" and result.get("ok", True) and result.get("launch_phase") != "failed":
                             await anyio.sleep(.5)
-                            result = await call("java_status", action="status", details=True)
+                            result = (await call("java_status", action="status", details=True))["app"]
                     assert result.get("startup_state") == "ready", json.dumps(result)
                     assert "PetClinic" in await anyio.to_thread.run_sync(response, port)
                     return result
 
                 try:
-                    first = await ready(await call("java_application", **options))
-                    restarted = await call("java_application", action="restart", hotswap=False)
+                    first = await ready(await call("app", **options))
+                    restarted = await call("app", action="restart", hotswap=False)
                     with anyio.fail_after(180):
                         while restarted.get("applied") is None and restarted.get("ok", True):
                             await anyio.sleep(.5)
                             details = await call("java_status", action="status", details=True)
                             restarted = details.get("last_reload") or restarted
                     assert restarted.get("applied") is True, restarted
-                    second = await ready(await call("java_status", action="status", details=True))
+                    second = await ready((await call("java_status", action="status", details=True))["app"])
                     assert second["pid"] != first["pid"]
-                    await call("java_application", action="stop")
-                    third = await ready(await call("java_application", **options))
-                    assert third["probe_cache_reused"] and third["jdt_bootstrap_reused"], third
+                    await call("app", action="stop")
+                    third = await ready(await call("app", **options))
+                    assert third["environment"]["probe_cache_reused"] and third["environment"]["workspace_reused"], third
                 finally:
-                    await call("java_application", action="stop")
+                    await call("app", action="stop")
     anyio.run(scenario)

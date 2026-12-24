@@ -1,4 +1,5 @@
 """A test module descriptor can replace the main descriptor or require it."""
+from java_support import fixture_call
 import json
 import shutil
 
@@ -53,12 +54,12 @@ public class ViewTest {
                   jdwp_port=reserve_local_port(), app_args=[str(port)])
 
     async def tests(session):
-        result = await call_workflow(session, "java_fast_test", dict(common, tests=["checks.ViewTest"]))
+        result = await call_workflow(session, "tests", dict(common, tests=["checks.ViewTest"]))
         if not result.get("passed") and result.get("test_run_id"):
-            result = await call_workflow(session, "java_fast_test",
+            result = await call_workflow(session, "tests",
                                          dict(action="result", test_run_id=result["test_run_id"]), tmp_path / "failure.jsonl")
         assert result.get("passed") and result["tests"] == 1, result
-        return result["compiled_source_count"]
+        return result["compiled"]
 
     async def scenario():
         with (tmp_path / "stderr.log").open("w") as log:
@@ -69,19 +70,19 @@ public class ViewTest {
                 test.write_text(test.read_text().replace('"first"', '"second"'))
                 assert await tests(session) == 1
                 try:
-                    started = await call_workflow(session, "java_application", launch)
+                    started = await call_workflow(session, "app", launch)
                     assert started["ok"], started
                     assert _http(port) == "example.app|none|v1|resource-v1"
                     source.write_text(source.read_text().replace('"v1"', '"v2"'))
                     expected.write_text("v2")
                     assert await tests(session) == 1
                     assert _http(port) == "example.app|none|v1|resource-v1"
-                    restarted = await call_workflow(session, "java_application",
+                    restarted = await call_workflow(session, "app",
                                                     dict(action="restart", hotswap=False, timeout=30))
                     assert restarted["ok"], restarted
                     assert _http(port) == "example.app|none|v2|resource-v1"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
             async with open_mcp_session(log, environment=env) as session:
                 assert await tests(session) == 0
                 revision.write_text("third")

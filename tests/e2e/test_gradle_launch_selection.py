@@ -1,4 +1,5 @@
 """Real Java application selection: resolving the wrong JavaExec is itself a failure."""
+from java_support import fixture_call
 import os
 from urllib.request import ProxyHandler, build_opener
 
@@ -73,17 +74,17 @@ tasks.register('{name}', JavaExec) {{
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 try:
-                    result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    result = await call("tests", **common, tests=["example.ReadyTest"])
                     assert result.get("passed_count") == 1, result
-                    started = await call("java_application", action="launch", **common, main_class="example.App",
+                    started = await call("app", action="launch", **common, main_class="example.App",
                                          jdwp_port=reserve_local_port(), ready_port=port)
                     assert started.get("startup_state") == "ready", started
                     assert http() == f"A:v1:{selected}"
                     source.write_text(original.replace(":v1:", ":v2:"))
-                    changed = await call("java_application", action="restart", hotswap=False, timeout=30)
+                    changed = await call("app", action="restart", hotswap=False, timeout=30)
                     assert changed.get("startup_state") == "ready", changed
                     assert http() == f"A:v2:{selected}"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)

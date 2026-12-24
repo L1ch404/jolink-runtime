@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import hashlib
 import os
@@ -265,7 +266,7 @@ java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion
         launch["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as output:
             output.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
@@ -274,32 +275,32 @@ java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion
         args = dict(project_path=str(app), tests=["example.ModuleTest"], java_home=str(java), build_java_home=str(java), timeout=30)
         if "maven_settings" in launch:
             args["maven_settings"] = launch["maven_settings"]
-        result = await call(session, "java_fast_test", args)
+        result = await call(session, "tests", args)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         if result.get("passed") is not succeeds:
-            result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+            result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         assert result.get("passed") is succeeds, result
         if succeeds:
             assert result.get("tests") == result.get("passed_count") == 1, result
         else:
-            if result.get("compile_backend") == "gradle_native":
+            if result.get("environment", {}).get("backend") == "gradle_native":
                 assert result.get("error_code") == "GRADLE_NATIVE_COMPILE_FAILED" and result.get("diagnostics"), result
             else:
                 assert result.get("error_count", 0) > 0, result
         return result
 
     async def application(session, args, succeeds=True):
-        result = await call(session, "java_application", args)
+        result = await call(session, "app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 state = await call(session, "java_status", dict(action="status", details=True))
-                result = (state.get("last_reload") or result) if result.get("reload_id") else state
+                result = (state.get("last_reload") or result) if result.get("reload_id") else state["app"]
         assert result.get("ok") is succeeds, result
         return result
 
@@ -308,15 +309,15 @@ java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
                     def compiled(result):
-                        return (result.get("compiled_source_count", 0) > 0
-                                or (result.get("compile_backend") == "gradle_native"
-                                    and ("bootstrap_ms" in result or result.get("compile_ms", 0) > 0)))
+                        return (result.get("compiled", 0) > 0
+                                or (result.get("environment", {}).get("backend") == "gradle_native"
+                                    and ("bootstrap" in result.get("timing_ms", {}) or result.get("timing_ms", {}).get("compile", 0) > 0)))
                     if composite_dependency:
                         started = await application(session, launch)
                         assert started.get("startup_state") == "ready", started
                         assert _http(port) == expected("v1")
                     assert compiled(await tests(session))
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     started = started if composite_dependency else await application(session, launch)
                     assert started.get("startup_state") == "ready", started
                     assert _http(port) == expected("v1")
@@ -325,11 +326,11 @@ java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion
                     assert compiled(await tests(session))
                     assert _http(port) == expected("v1"), "Fast Test must not publish into the live app"
                     changed = await application(session, dict(action="restart", timeout=30))
-                    assert changed.get("apply_method") == "hotswap", changed
+                    assert changed.get("method") == "hotswap", changed
                     assert _http(port) == expected("v2")
                     test_source.write_text(test_source.read_text().replace("assertEquals(1,1)", "assertEquals(2,2)"))
                     assert compiled(await tests(session))
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     assert _http(port) == expected("v2")
                     original = source.read_text()
                     broken = original.replace('return "v2";', 'return internal.Hidden.value();') if reactor else original.replace('return "v2";', 'return missingValue;')
@@ -355,10 +356,10 @@ java {sourceCompatibility=JavaVersion.VERSION_17;targetCompatibility=JavaVersion
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     started = await application(session, launch)
-                    assert started.get("jdt_bootstrap_reused") is True, started
-                    assert started.get("jdt_bootstrap_build_kind") is None, started
+                    assert started.get("environment",{}).get("workspace_reused") is True, started
+                    assert started.get("environment", {}).get("build_kind") is None, started
                     assert _http(port) == expected("v2")
                 finally:
                     await application(session, dict(action="stop"))
@@ -449,18 +450,18 @@ def test_native_full_rebuild_can_hotswap_unchanged_module_descriptor(tmp_path):
 
     async def application(session, args):
         async def call(tool, request):
-            result = dict((await session.call_tool(tool, request)).structuredContent)
+            result = dict((await fixture_call(session, tool, request)).structuredContent)
             with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps(dict(tool=tool, arguments=request, result=result)) + "\n")
             return result
-        result = await call("java_application", args)
+        result = await call("app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 state = await call("java_status", dict(action="status", details=True))
-                result = (state.get("last_reload") or result) if result.get("reload_id") else state
+                result = (state.get("last_reload") or result) if result.get("reload_id") else state["app"]
         assert result.get("ok"), result
         return result
 
@@ -489,15 +490,15 @@ def test_native_full_rebuild_can_hotswap_unchanged_module_descriptor(tmp_path):
             async with open_mcp_session(log, environment=env) as session:
                 try:
                     observations["reopen"] = started = await application(session, launch)
-                    assert started.get("jdt_bootstrap_reused") is True, started
-                    assert started.get("jdt_bootstrap_build_kind") is None, started
+                    assert started.get("environment",{}).get("workspace_reused") is True, started
+                    assert started.get("environment", {}).get("build_kind") is None, started
                     assert _http(port) == "example.app|none|v1|resource-v1"
                     source.write_text(source.read_text().replace('"v1"', '"v2"'))
                     observations["method_edit"] = updated = await application(session, dict(action="restart", timeout=30))
-                    assert updated.get("build_kind") == "FULL", updated
-                    assert updated.get("apply_method") == "hotswap", updated
+                    assert updated.get("environment", {}).get("build_kind") == "FULL", updated
+                    assert updated.get("method") == "hotswap", updated
                     assert "module-info" not in updated.get("redefined_classes", [])
-                    state = dict((await session.call_tool("java_status", dict(action="status"))).structuredContent)
+                    state = dict((await fixture_call(session, "java_status", dict(action="status"))).structuredContent)
                     assert state.get("pid") == started["pid"], (started, state)
                     assert _http(port) == "example.app|none|v2|resource-v1"
                     assert hashlib.sha256(descriptor.read_bytes()).hexdigest() == before_digest
@@ -543,31 +544,31 @@ def test_module_descriptor_edit_refreshes_test_and_restarts_runtime(tmp_path):
         launch["maven_settings"] = test_args["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
 
     async def application(session, args):
-        result = await call(session, "java_application", args)
+        result = await call(session, "app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 status = await call(session, "java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok"), result
         return result
 
     async def tests(session):
-        result = await call(session, "java_fast_test", test_args)
+        result = await call(session, "tests", test_args)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         if not result.get("passed"):
-            result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+            result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         assert result.get("passed") and result.get("tests") == 1, result
         return result
 
@@ -584,23 +585,23 @@ def test_module_descriptor_edit_refreshes_test_and_restarts_runtime(tmp_path):
                     _native(_native_command(native, "maven", clean=False), native, env, tmp_path / "native-after.log")
                     _native_launch(native, "maven", False, java, env, "example.app|true", tmp_path / "native-after-launch.log")
                     updated = await tests(session)
-                    assert updated["compiled_source_count"] > 0, updated
+                    assert updated["compiled"] > 0, updated
                     assert _http(port) == "example.app|false", "Test compile must not change the running module graph"
                     restarted = await application(session, dict(action="restart", timeout=30))
-                    assert restarted.get("apply_method") == "restart", restarted
+                    assert restarted.get("method") == "restart", restarted
                     assert _http(port) == "example.app|true"
                     # Native JavaBuilder may require FULL on module descriptor
                     # changes. Record its actual kind, do not call it incremental.
                     (tmp_path / "descriptor-update.json").write_text(json.dumps(
                         dict(test=updated, application=restarted), indent=2))
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     assert {path: path.read_bytes() for path in unchanged_java} == unchanged_java
                 finally:
                     await application(session, dict(action="stop"))
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     await application(session, launch)
                     assert _http(port) == "example.app|true"
                 finally:
@@ -637,31 +638,31 @@ def test_method_only_edit_after_reopen_is_incremental(tmp_path, reactor):
         return event
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
 
     async def tests(session):
-        result = await call(session, "java_fast_test", test_args)
+        result = await call(session, "tests", test_args)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         if not result.get("passed"):
-            result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+            result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         assert result.get("ok") and result.get("passed") and result.get("tests") == 1, result
         return result
 
     async def application(session, args):
-        result = await call(session, "java_application", args)
+        result = await call(session, "app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 status = await call(session, "java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok"), result
         return result
 
@@ -684,10 +685,10 @@ def test_method_only_edit_after_reopen_is_incremental(tmp_path, reactor):
                     try:
                         key = f"reopen_{cycle}"
                         observations[key + "_test"] = await tests(session)
-                        assert observations[key + "_test"]["compiled_source_count"] == 0
+                        assert observations[key + "_test"]["compiled"] == 0
                         observations[key + "_application"] = started = await application(session, launch)
-                        assert started.get("jdt_bootstrap_reused") is True, started
-                        assert started.get("jdt_bootstrap_build_kind") is None, started
+                        assert started.get("environment",{}).get("workspace_reused") is True, started
+                        assert started.get("environment", {}).get("build_kind") is None, started
                         assert _http(port) == expected(current_value)
                         assert not build_events(log_path), "No-op reopening must not build"
                         if cycle == 1:
@@ -699,19 +700,19 @@ def test_method_only_edit_after_reopen_is_incremental(tmp_path, reactor):
                         assert {path: path.read_bytes() for path in before_build_files} == before_build_files
                         previous = build_events(log_path)
                         observations[key + "_method_test"] = compiled = await tests(session)
-                        assert compiled["compiled_source_count"] == 1, compiled
-                        assert "bootstrap_ms" not in compiled, compiled
+                        assert compiled["compiled"] == 1, compiled
+                        assert "bootstrap" not in compiled.get("timing_ms", {}), compiled
                         observations[key + "_test_build"] = assert_incremental_one(log_path, previous)
                         assert _http(port) == expected(current_value), "Fast Test must not update the live application"
 
                         previous = build_events(log_path)
                         observations[key + "_method_application"] = applied = await application(session, dict(action="restart", timeout=30))
-                        assert applied.get("compiled_source_count") == 1, applied
-                        assert applied.get("build_kind") == "INCREMENTAL", applied
-                        assert applied.get("apply_method") == "hotswap", applied
+                        assert applied.get("compiled") == 1, applied
+                        assert applied.get("environment", {}).get("build_kind") == "INCREMENTAL", applied
+                        assert applied.get("method") == "hotswap", applied
                         observations[key + "_application_build"] = assert_incremental_one(log_path, previous)
                         status = await call(session, "java_status", dict(action="status"))
-                        assert status.get("pid") == started["pid"], (started, status)
+                        assert status["app"].get("pid") == started["pid"], (started, status)
                         assert _http(port) == expected(value)
                         current_value = value
 
@@ -721,12 +722,12 @@ def test_method_only_edit_after_reopen_is_incremental(tmp_path, reactor):
                             test_source.write_text(test_source.read_text().replace("assertEquals(1,1)", "assertEquals(2,2)"))
                             previous = build_events(log_path)
                             observations[key + "_test_only"] = test_only = await tests(session)
-                            assert test_only["compiled_source_count"] == 1, test_only
-                            assert "bootstrap_ms" not in test_only, test_only
+                            assert test_only["compiled"] == 1, test_only
+                            assert "bootstrap" not in test_only.get("timing_ms", {}), test_only
                             observations[key + "_test_only_build"] = assert_incremental_one(log_path, previous)
                             assert _http(port) == expected(value)
                         observations[key + "_next_test"] = await tests(session)
-                        assert observations[key + "_next_test"]["compiled_source_count"] == 0
+                        assert observations[key + "_next_test"]["compiled"] == 0
                     finally:
                         await application(session, dict(action="stop"))
         observations["build_finished_events"] = [line for name in ("initial-stderr.log", *(f"reopen-{n}-stderr.log" for n in (1, 2, 3)))

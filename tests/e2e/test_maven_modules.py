@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 import socket
@@ -79,19 +80,19 @@ public static void main(String[] args) throws Exception {
             with temporary_stderr() as stderr:
                 async with open_mcp_session(stderr, environment=env) as session:
                     async def call(tool, args):
-                        return dict((await session.call_tool(tool, args)).structuredContent or {})
+                        return dict((await fixture_call(session, tool, args)).structuredContent or {})
                     async def poll(predicate):
                         with anyio.fail_after(120):
                             while True:
                                 state = await call("java_status", {"action":"status"})
-                                assert state.get("launch_phase") != "failed", state
+                                assert state["app"].get("launch_phase") != "failed", state
                                 if predicate(state): return state
                                 await anyio.sleep(.03)
                     async def run_test():
-                        value = await call("java_fast_test", {"action":"run","project_path":str(requested),"tests":["example.AppTest#value"],"timeout":20})
+                        value = await call("tests", {"action":"run","project_path":str(requested),"tests":["example.AppTest#value"],"timeout":20})
                         if value.get("status") in {"starting","bootstrapping","compiling","running"}:
-                            state = await poll(lambda s:s.get("fast_test",{}).get("status") not in {"starting","bootstrapping","compiling","running"})
-                            value = state["fast_test"]
+                            state = await poll(lambda s:s.get("test",{}).get("status") not in {"starting","bootstrapping","compiling","running"})
+                            value = state["test"]
                         return value
                     baseline = await run_test()
                     assert baseline["passed"] is True, baseline
@@ -99,7 +100,7 @@ public static void main(String[] args) throws Exception {
                         base.write_text(original.replace('NUMBER=40','NUMBER=39'))
                         failed = await run_test()
                         assert failed["passed"] is False, failed
-                        assert failed["compiled_source_count"] >= 2, failed
+                        assert failed["compiled"] >= 2, failed
                         base.write_text(original)
                         assert (await run_test())["passed"] is True
                         # An upstream test-jar is visible to app tests, not app main code.
@@ -126,24 +127,24 @@ public static void main(String[] args) throws Exception {
                         assert (await run_test())["ok"] is False
                         base.write_text(original)
                         assert (await run_test())["passed"] is True
-                    accepted = await call("java_application", {"action":"launch","project_path":str(requested),**launch_selection,"jdwp_port":debug,"ready_port":port,"timeout":10})
+                    accepted = await call("app", {"action":"launch","project_path":str(requested),**launch_selection,"jdwp_port":debug,"ready_port":port,"timeout":10})
                     assert accepted["ok"], accepted
-                    active = await poll(lambda s:s.get("launch_phase")=="runtime_active")
-                    active = await call("java_status", {"action": "status", "details": True})
-                    assert active["jdt_bootstrap_reused"] is bool(cycle)
-                    if cycle: assert active["jdt_bootstrap_build_kind"] is None
+                    active = await poll(lambda s:s["app"].get("launch_phase")=="runtime_active")
+                    active = (await call("java_status", {"action": "status", "details": True}))["app"]
+                    assert active["environment"]["workspace_reused"] is bool(cycle)
+                    if cycle: assert active.get("environment", {}).get("build_kind") is None
                     def value():
                         with socket.create_connection(("127.0.0.1",port),timeout=3) as s:
                             return s.recv(64).decode()
                     assert await anyio.to_thread.run_sync(value) == "42"
                     for replacement, expected in ((original.replace('NUMBER=40','NUMBER=39'),"40"),(original,"42")):
                         base.write_text(replacement)
-                        reload = await call("java_application", {"action":"restart", "timeout": 0})
-                        assert reload["status"]=="restart_started", reload
+                        reload = await call("app", {"action":"restart", "timeout": 0})
+                        assert reload["status"]=="updating", reload
                         completed = await poll(lambda s:s.get("last_reload",{}).get("reload_id")==reload["reload_id"] if s.get("last_reload") else False)
                         assert completed["last_reload"]["applied"] is True, completed
                         assert await anyio.to_thread.run_sync(value) == expected
-                    assert (await call("java_application",{"action":"stop"}))["ok"]
+                    assert (await call("app",{"action":"stop"}))["ok"]
         duplicate = project / "unused" / test_root / "example/AppTest.java"
         duplicate.parent.mkdir(parents=True)
         duplicate.write_text("package example; class AppTest {}")
@@ -151,13 +152,13 @@ public static void main(String[] args) throws Exception {
         if os.name == "nt": ambiguous_env["LOCALAPPDATA"] = str(tmp_path / "ambiguous-cache")
         with temporary_stderr() as stderr:
             async with open_mcp_session(stderr, environment=ambiguous_env) as session:
-                ambiguous = dict((await session.call_tool("java_fast_test", {
+                ambiguous = dict((await fixture_call(session, "tests", {
                     "action":"run", "project_path":str(project), "tests":["example.AppTest"], "timeout":20,
                 })).structuredContent or {})
                 with anyio.fail_after(60):
                     while ambiguous.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                         await anyio.sleep(.05)
-                        ambiguous = dict((await session.call_tool("java_status", {"action":"status"})).structuredContent["fast_test"])
+                        ambiguous = dict((await fixture_call(session, "java_status", {"action":"status"})).structuredContent["test"])
                 assert ambiguous.get("error_code") == "FAST_TEST_MODULE_AMBIGUOUS", ambiguous
         duplicate.unlink()
         for name in ("base","core","app","unused"):

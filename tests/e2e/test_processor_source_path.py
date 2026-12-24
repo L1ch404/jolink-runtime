@@ -109,18 +109,18 @@ def test_source_path_resources_reach_tests_launch_and_restart(tmp_path, monkeypa
             async with open_mcp_session(stderr, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", system)
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "alpha"
                     main_input.write_text("bravo\n", encoding="utf-8")
                     expected.write_text("bravo\ntest-alpha", encoding="utf-8")
                     (native / main_input.relative_to(project)).write_text("bravo\n", encoding="utf-8")
                     _command(native_args, native, env, tmp_path / "native-bravo.log")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert auxiliary._http(port) == "alpha"
                     changed = await client.application(dict(action="restart", timeout=30))
-                    assert changed["compiled_source_count"] > 0 and changed["apply_method"] == "hotswap", changed
+                    assert changed["compiled"] > 0 and changed["method"] == "hotswap", changed
                     assert auxiliary._http(port) == "bravo"
 
                     main_outputs = {p: (p.read_bytes(), p.stat().st_mtime_ns)
@@ -128,22 +128,22 @@ def test_source_path_resources_reach_tests_launch_and_restart(tmp_path, monkeypa
                     assert main_outputs
                     test_input.write_text("test-beta\n", encoding="utf-8")
                     expected.write_text("bravo\ntest-beta", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in main_outputs} == main_outputs
                     assert auxiliary._http(port) == "bravo"
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
 
                     if fallback:
                         # Earlier root was consulted while absent; creating its
                         # resource must replace the later-root selection.
                         earlier = _write(project / "src/main/java/example/template.txt", "preferred\n")
                         expected.write_text("preferred\ntest-beta", encoding="utf-8")
-                        assert (await client.tests())["compiled_source_count"] > 0
+                        assert (await client.tests())["compiled"] > 0
                         await client.application(dict(action="restart", timeout=30))
                         assert auxiliary._http(port) == "preferred"
                         earlier.unlink()
                         expected.write_text("bravo\ntest-beta", encoding="utf-8")
-                        assert (await client.tests())["compiled_source_count"] > 0
+                        assert (await client.tests())["compiled"] > 0
                         await client.application(dict(action="restart", timeout=30))
                         assert auxiliary._http(port) == "bravo"
 
@@ -154,7 +154,7 @@ def test_source_path_resources_reach_tests_launch_and_restart(tmp_path, monkeypa
                     assert auxiliary._http(port) == "bravo"
                     main_input.write_text("charlie\n", encoding="utf-8")
                     expected.write_text("charlie\ntest-beta", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(dict(action="restart", timeout=30))
                     assert auxiliary._http(port) == "charlie"
                 finally:
@@ -168,10 +168,10 @@ def test_source_path_resources_reach_tests_launch_and_restart(tmp_path, monkeypa
                     client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", system)
                     try:
                         result = await client.tests()
-                        assert (result["compiled_source_count"] == 0) is (phase == "unchanged"), result
+                        assert (result["compiled"] == 0) is (phase == "unchanged"), result
                         started = await client.application(client.launch_args(port))
-                        assert started["jdt_bootstrap_reused"] is True, started
-                        assert started["jdt_bootstrap_build_kind"] == (None if phase == "unchanged" else "INCREMENTAL"), started
+                        assert started["environment"]["workspace_reused"] is True, started
+                        assert started.get("environment", {}).get("build_kind") == (None if phase == "unchanged" else "INCREMENTAL"), started
                         assert auxiliary._http(port) == ("charlie" if phase == "unchanged" else "delta")
                     finally:
                         await client.application(dict(action="stop"))
@@ -195,10 +195,10 @@ def test_missing_source_path_resource_can_be_created_without_java_change(tmp_pat
                     failed = await client.application(client.launch_args(port), ok=False)
                     assert failed.get("error_code") == "JDT_STARTUP_COMPILE_FAILED", failed
                     main_input.write_text("alpha\n", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "alpha"
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                 finally:
                     await client.application(dict(action="stop"))
 
@@ -223,13 +223,13 @@ def test_source_path_characters_use_project_encoding(tmp_path, monkeypatch):
             async with open_mcp_session(stderr, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", "maven")
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "中文甲"
                     main_input.write_text("中文乙\n", encoding="gbk")
                     expected.write_text("中文乙\n中文测试", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(dict(action="restart", timeout=30))
                     assert auxiliary._http(port) == "中文乙"
                 finally:
@@ -260,14 +260,14 @@ def test_gradle_explicit_source_path_overrides_java_roots_and_preserves_empty(tm
             async with open_mcp_session(stderr, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", "gradle")
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "alpha"
                     wrong_main.write_text("still-not-a-processor-input\n")
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                     main.write_text("bravo\n")
                     expected.write_text("bravo\ntest-alpha")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(dict(action="restart", timeout=30))
                     assert auxiliary._http(port) == "bravo"
 

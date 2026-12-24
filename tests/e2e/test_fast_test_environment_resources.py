@@ -1,5 +1,6 @@
 """Native resources and explicit toolchains through the public stdio MCP tools."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -12,18 +13,18 @@ from test_build_configuration_mcp import project_fixture
 
 
 async def finished(session, root, *, expect_pass=True, **options):
-    response = await session.call_tool("java_fast_test", {
+    response = await fixture_call(session, "tests", {
         "project_path": str(root), "tests": ["example.ReadyTest"], **options,
     })
     result = dict(response.structuredContent)
     with anyio.fail_after(180):
         while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
             await anyio.sleep(.1)
-            result = dict((await session.call_tool("java_fast_test", {
+            result = dict((await fixture_call(session, "tests", {
                 "action": "result", "test_run_id": result["test_run_id"],
             })).structuredContent)
     if result.get("next_action"):
-        result = dict((await session.call_tool("java_fast_test", {
+        result = dict((await fixture_call(session, "tests", {
             "action": "result", "test_run_id": result["test_run_id"],
         })).structuredContent)
     assert result.get("passed") is expect_pass, json.dumps(result, ensure_ascii=False)
@@ -136,8 +137,8 @@ public class ReadyTest {
                 if system == "maven":
                     (native / "stale.class").write_bytes(b"old class")
                 warm = await finished(session, root)
-                assert "freshness_ms" in warm and "bootstrap_ms" not in warm, warm
-                assert warm["compiled_source_count"] == 0
+                assert "freshness" in warm.get("timing_ms", {}) and "bootstrap" not in warm.get("timing_ms", {}), warm
+                assert warm["compiled"] == 0
                 filter_file.unlink()
                 oracle.write_text("B")
                 removable.unlink()
@@ -149,17 +150,17 @@ public class ReadyTest {
                     assert native.joinpath("gone.txt").is_file()
                 filter_file.write_text("label=B\n")
                 changed = await finished(session, root)
-                assert changed["compiled_source_count"] == 0, changed
+                assert changed["compiled"] == 0, changed
                 assert full_builds() == initial_full, "resource edits must not force JDT FULL"
                 if system == "maven":
                     assert (native / "stale.class").read_bytes() == b"old class"
                     assert not list(prepared_resources.glob("resources-*"))
                 source.write_text(source.read_text().replace("public class App", "/* Java-only edit */ public class App"))
                 java_only = await finished(session, root)
-                assert "bootstrap_ms" not in java_only, java_only
+                assert "bootstrap" not in java_only.get("timing_ms", {}), java_only
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
-                assert (await finished(session, root))["compiled_source_count"] == 0
+                assert (await finished(session, root))["compiled"] == 0
                 (native / "filtered.txt").unlink()
                 await finished(session, root)
                 assert native.joinpath("filtered.txt").read_text() == "B"
@@ -183,7 +184,7 @@ def test_two_gradle_resource_bootstraps_can_overlap(tmp_path):
             async with open_mcp_session(log, environment=env) as session:
                 await finished(session, root)
                 warm = await finished(session, root)
-                assert "bootstrap_ms" not in warm, warm
+                assert "bootstrap" not in warm.get("timing_ms", {}), warm
 
     async def scenario():
         async with anyio.create_task_group() as group:
@@ -218,5 +219,5 @@ def test_explicit_java_maven_settings_override_process_defaults(tmp_path):
                     opts = {"java_home": home, "maven_home": str(maven), "maven_settings": str(settings)}
                     await finished(session, root, **opts)
                     warm = await finished(session, root, **opts)
-                    assert "bootstrap_ms" not in warm and warm["compiled_source_count"] == 0, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
     anyio.run(scenario)

@@ -108,20 +108,20 @@ def test_archive_inputs_cross_test_application_and_reopen(tmp_path, monkeypatch,
                 async def changed(value, old, *, test_value="test-beta", recovery=False):
                     expected.write_text(value + "\n" + test_value, encoding="utf-8")
                     result = await client.tests()
-                    assert result["compiled_source_count"] > 0, result
-                    assert "bootstrap_ms" not in result, result
+                    assert result["compiled"] > 0, result
+                    assert "bootstrap" not in result.get("timing_ms", {}), result
                     assert auxiliary._http(port) == old, "Fast Test must not publish to the running application"
                     result = await client.application(dict(action="restart", timeout=30))
-                    assert result["compiled_source_count"] > 0, result
+                    assert result["compiled"] > 0, result
                     # Failure recovery can recreate output resources, requiring
                     # a real JVM restart instead of a class-only HotSwap.
-                    assert result["apply_method"] in ({"hotswap", "restart"} if recovery else {"hotswap"}), result
+                    assert result["method"] in ({"hotswap", "restart"} if recovery else {"hotswap"}), result
                     assert auxiliary._http(port) == value
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
 
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "alpha"
 
@@ -136,7 +136,7 @@ def test_archive_inputs_cross_test_application_and_reopen(tmp_path, monkeypatch,
                     assert main_outputs
                     _archive(test_archive, "test-beta")
                     expected.write_text("bravo\ntest-beta", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in main_outputs} == main_outputs
                     assert auxiliary._http(port) == "bravo"
 
@@ -178,10 +178,10 @@ def test_archive_inputs_cross_test_application_and_reopen(tmp_path, monkeypatch,
                     client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", system)
                     try:
                         result = await client.tests()
-                        assert (result["compiled_source_count"] == 0) is (phase == "unchanged"), result
+                        assert (result["compiled"] == 0) is (phase == "unchanged"), result
                         started = await client.application(client.launch_args(port))
-                        assert started["jdt_bootstrap_reused"] is True, started
-                        assert started["jdt_bootstrap_build_kind"] == (None if phase == "unchanged" else "INCREMENTAL"), started
+                        assert started["environment"]["workspace_reused"] is True, started
+                        assert started.get("environment", {}).get("build_kind") == (None if phase == "unchanged" else "INCREMENTAL"), started
                         assert auxiliary._http(port) == ("charlie" if phase == "unchanged" else "delta")
                     finally:
                         await client.application(dict(action="stop"))
@@ -209,16 +209,16 @@ def test_archive_entry_names_and_character_encoding(tmp_path, monkeypatch, encod
             async with open_mcp_session(stderr, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", "gradle")
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == value
                     _archive(fallback, next_value, entry="example/" + entry, encoding=encoding)
                     expected.write_text(next_value + "\n中文测试", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(dict(action="restart", timeout=30))
                     assert auxiliary._http(port) == next_value
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                 finally:
                     await client.application(dict(action="stop"))
 

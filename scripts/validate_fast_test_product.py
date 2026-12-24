@@ -35,15 +35,15 @@ async def validate_mcp(project: Path) -> dict:
     boundary = RuntimeMCPBoundary()
     try:
         listed = await boundary.list_tools()
-        testing = next(tool for tool in listed if tool.name == "java_fast_test")
-        assert "run" in testing.inputSchema["properties"]["action"]["enum"]
+        testing = next(tool for tool in listed if tool.name == "java_run_tests")
+        assert "tests" in testing.inputSchema["required"]
         started = await boundary.call_tool(
-            "java_fast_test",
+            "java_run_tests",
             {
-                "action": "run",
+                "detail": True,
                 "project_path": str(project),
                 "tests": ["example.CalculatorTest#adds"],
-                "timeout": 120,
+                "wait_seconds": 120,
             },
         )
         payload = dict(started.structuredContent or {})
@@ -66,9 +66,9 @@ async def validate_mcp(project: Path) -> dict:
                 raise TimeoutError(payload)
             await anyio.sleep(0.05)
             observed = await boundary.call_tool(
-                "java_status", {"action": "status"}
+                "java_status", {"detail": True}
             )
-            payload = dict(observed.structuredContent or {})["fast_test"]
+            payload = dict(observed.structuredContent or {})["test"]
         if not payload.get("passed"):
             raise AssertionError(payload)
         main_source = project / "src/main/java/example/Calculator.java"
@@ -78,13 +78,12 @@ async def validate_mcp(project: Path) -> dict:
             encoding="utf-8",
         )
         failed_call = await boundary.call_tool(
-            "java_fast_test",
+            "java_run_tests",
             {
-                "action": "run",
+                "detail": True,
                 "project_path": str(project),
-                "source_files": ["src/main/java/example/Calculator.java"],
                 "tests": ["example.CalculatorTest#adds"],
-                "timeout": 30,
+                "wait_seconds": 30,
             },
         )
         failed_payload = dict(failed_call.structuredContent or {})
@@ -96,9 +95,9 @@ async def validate_mcp(project: Path) -> dict:
         }:
             await anyio.sleep(0.05)
             observed = await boundary.call_tool(
-                "java_status", {"action": "status"}
+                "java_status", {"detail": True}
             )
-            failed_payload = dict(observed.structuredContent or {})["fast_test"]
+            failed_payload = dict(observed.structuredContent or {})["test"]
         if (
             failed_call.isError is True
             or failed_payload.get("ok") is not True
@@ -111,13 +110,12 @@ async def validate_mcp(project: Path) -> dict:
             encoding="utf-8",
         )
         recovered_call = await boundary.call_tool(
-            "java_fast_test",
+            "java_run_tests",
             {
-                "action": "run",
+                "detail": True,
                 "project_path": str(project),
-                "source_files": ["src/main/java/example/Calculator.java"],
                 "tests": ["example.CalculatorTest#adds"],
-                "timeout": 30,
+                "wait_seconds": 30,
             },
         )
         recovered_payload = dict(recovered_call.structuredContent or {})
@@ -129,29 +127,27 @@ async def validate_mcp(project: Path) -> dict:
         }:
             await anyio.sleep(0.05)
             observed = await boundary.call_tool(
-                "java_status", {"action": "status"}
+                "java_status", {"detail": True}
             )
             recovered_payload = dict(observed.structuredContent or {})[
-                "fast_test"
+                "test"
             ]
         if not recovered_payload.get("passed"):
             raise AssertionError(recovered_payload)
         hanging = await boundary.call_tool(
-            "java_fast_test",
+            "java_run_tests",
             {
-                "action": "run",
+                "detail": True,
                 "project_path": str(project),
                 "tests": ["example.CalculatorTest#hangs"],
-                "timeout": 60,
+                "wait_seconds": 60,
             },
         )
         hanging_payload = dict(hanging.structuredContent or {})
         if hanging_payload.get("status") != "running":
             raise AssertionError(hanging_payload)
         cancelled = await boundary.call_tool(
-            "java_fast_test",
-            {
-                "action": "cancel",
+            "java_cancel_tests", {
                 "test_run_id": hanging_payload["test_run_id"],
             },
         )
@@ -161,9 +157,9 @@ async def validate_mcp(project: Path) -> dict:
         deadline = time.monotonic() + 10
         while True:
             observed = await boundary.call_tool(
-                "java_status", {"action": "status"}
+                "java_status", {"detail": True}
             )
-            fast_test = dict(observed.structuredContent or {})["fast_test"]
+            fast_test = dict(observed.structuredContent or {})["test"]
             if fast_test.get("status") == "cancelled":
                 break
             if time.monotonic() >= deadline:

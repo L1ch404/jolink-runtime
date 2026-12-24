@@ -1,4 +1,5 @@
 """Real Gradle joint compilers, an independent Test Runner, and a live application."""
+from java_support import fixture_call
 import json
 import os
 import subprocess
@@ -131,44 +132,44 @@ def test_gradle_joint_compilation_keeps_live_and_test_outputs_separate(tmp_path,
             with (tmp_path/f"mcp-{reopened}.log").open("w") as log:
                 async with open_mcp_session(log,environment=env) as s:
                     try:
-                        first = await call(s,"java_fast_test",tests)
-                        assert first.get("passed") and first.get("compile_backend")=="gradle_native", first
-                        warm = await call(s,"java_fast_test",tests)
-                        assert warm["compiled_source_count"] == 0 and warm["passed"]
-                        started = await call(s,"java_application",launch)
+                        first = await call(s,"tests",tests)
+                        assert first.get("passed") and first.get("environment", {}).get("backend")=="gradle_native", first
+                        warm = await call(s,"tests",tests)
+                        assert warm["compiled"] == 0 and warm["passed"]
+                        started = await call(s,"app",launch)
                         assert started.get("startup_state")=="ready", started
                         assert http() == expected.read_text()
                         if reopened:
-                            assert first["compiled_source_count"] == 0
+                            assert first["compiled"] == 0
                             continue
                         source.write_text(source.read_text().replace("one","two"))
                         lazy.write_text(lazy.read_text().replace("one","two"))
                         expected.write_text("java-two")
-                        test = await call(s,"java_fast_test",tests)
-                        assert test.get("passed") and "compiled_source_count" not in test, test
-                        detail = await call(s, "java_fast_test", dict(action="result", test_run_id=test["test_run_id"]))
-                        assert "compiled_source_count" not in detail and detail["passed"], detail
+                        test = await call(s,"tests",tests)
+                        assert test.get("passed") and "compiled" not in test, test
+                        detail = await call(s, "tests", dict(action="result", test_run_id=test["test_run_id"]))
+                        assert "compiled" not in detail and detail["passed"], detail
                         assert http() == "java-one" and http("lazy") == "one"
-                        updated = await call(s,"java_application",dict(action="restart",timeout=30))
-                        assert updated.get("apply_method")=="hotswap", updated
-                        assert "compiled_source_count" not in updated, updated
+                        updated = await call(s,"app",dict(action="restart",timeout=30))
+                        assert updated.get("method")=="hotswap", updated
+                        assert "compiled" not in updated, updated
                         for details in (False, True):
-                            state = dict((await s.call_tool("java_status", dict(action="status", details=details))).structuredContent)
+                            state = dict((await fixture_call(s, "java_status", dict(action="status", details=details))).structuredContent)
                             assert state["last_reload"]["reload_id"] == updated["reload_id"]
-                            assert "compiled_source_count" not in state["last_reload"]
-                        assert updated.get("compile_backend")=="gradle_native" and http()=="java-two" and http("lazy")=="two"
+                            assert "compiled" not in state["last_reload"]
+                        assert updated.get("environment", {}).get("backend")=="gradle_native" and http()=="java-two" and http("lazy")=="two"
                         saved = source.read_text()
                         source.write_text("BROKEN {")
-                        for tool,args in (("java_fast_test", tests), ("java_application", dict(action="restart",timeout=30))):
+                        for tool,args in (("tests", tests), ("app", dict(action="restart",timeout=30))):
                             failed = await call(s,tool,args)
                             assert failed.get("error_code") == "GRADLE_NATIVE_COMPILE_FAILED", failed
-                            assert "compiled_source_count" not in failed, failed
+                            assert "compiled" not in failed, failed
                             assert failed["diagnostics"][0]["message"] and "compile_log" in failed
                             assert http() == "java-two"
                         source.write_text(saved.replace("two","three"))
                         expected.write_text("java-three")
-                        assert (await call(s,"java_fast_test",tests))["passed"]
-                        assert (await call(s,"java_application",dict(action="restart",timeout=30)))["ok"]
+                        assert (await call(s,"tests",tests))["passed"]
+                        assert (await call(s,"app",dict(action="restart",timeout=30)))["ok"]
                         assert http() == "java-three"
                         owner = root/("lib" if multi else "")/"src/main"
                         joint = "scala" if language == "scala" else "groovy"
@@ -182,13 +183,13 @@ def test_gradle_joint_compilation_keeps_live_and_test_outputs_separate(tmp_path,
                         java_file.write_text(edit)
                         next_value = "java-three!" if language != "kotlin" else "java!-three"
                         expected.write_text(next_value)
-                        assert (await call(s,"java_fast_test",tests))["passed"]
+                        assert (await call(s,"tests",tests))["passed"]
                         assert http() == "java-three"
-                        restarted = await call(s,"java_application",dict(action="restart",timeout=30))
-                        assert restarted.get("apply_method")=="restart" and restarted["restart_reason"]=="HOT_SWAP_REJECTED",restarted
+                        restarted = await call(s,"app",dict(action="restart",timeout=30))
+                        assert restarted.get("method")=="restart" and restarted["restart_reason"]=="HOT_SWAP_REJECTED",restarted
                         assert restarted["pid"] != started["pid"] and http() == next_value
                     finally:
-                        await s.call_tool("java_application",dict(action="stop"))
+                        await fixture_call(s, "app",dict(action="stop"))
     anyio.run(scenario)
 
 
@@ -222,10 +223,10 @@ def test_test_only_language_first_source_switches_only_test_backend(tmp_path, la
                 async def call(tool, **kw):
                     return await call_workflow(s, tool, kw)
                 try:
-                    launch = await call("java_application",**args,action="launch", main_class="example.App",ready_port=port,jdwp_port=reserve_local_port(),app_args=[str(port)])
-                    assert launch.get("startup_state")=="ready" and launch["fast_update"]["strategy"]=="jdt_incremental",launch
-                    base=await call("java_fast_test",**args, tests=["example.MixedTest"])
-                    assert base.get("passed") and not base.get("compile_backend"),base
+                    launch = await call("app",**args,action="launch", main_class="example.App",ready_port=port,jdwp_port=reserve_local_port(),app_args=[str(port)])
+                    assert launch.get("startup_state")=="ready" and launch["environment"]["backend"]=="jdt",launch
+                    base=await call("tests",**args, tests=["example.MixedTest"])
+                    assert base.get("passed") and base["environment"]["backend"] == "jdt",base
                     ext = "kt" if language=="kotlin" else language
                     f=root/f"src/test/{language}/example/NewSpec.{ext}"
                     f.parent.mkdir(parents=True,exist_ok=True)
@@ -237,11 +238,11 @@ def test_test_only_language_first_source_switches_only_test_backend(tmp_path, la
                     f.write_text(script)
                     # Re-use the old Java selector first: the first new language file
                     # must invalidate even a live JDT session, not only a cold selector miss.
-                    after=await call("java_fast_test",**args, tests=["example.MixedTest"])
-                    assert after.get("passed") and after.get("compile_backend")=="gradle_native", after
+                    after=await call("tests",**args, tests=["example.MixedTest"])
+                    assert after.get("passed") and after.get("environment", {}).get("backend")=="gradle_native", after
                     for broken in (False, True, False):
                         f.write_text(script.replace('"java"','"wrong"') if broken else script)
-                        new=await call("java_fast_test",**args,tests=["example.NewSpec#testValue"])
+                        new=await call("tests",**args,tests=["example.NewSpec#testValue"])
                         assert new.get("tests")==1 and new["passed"] is (not broken),new
                     # Gradle must remove an obsolete output, including from the
                     # persistent private directory that is actually on the runner classpath.
@@ -251,9 +252,9 @@ def test_test_only_language_first_source_switches_only_test_backend(tmp_path, la
                         "org.junit.Assert.assertEquals(",
                         'try {Class.forName("example.NewSpec"); org.junit.Assert.fail("stale output");} '
                         'catch(ClassNotFoundException removed) {} org.junit.Assert.assertEquals('))
-                    assert (await call("java_fast_test",**args,tests=["example.MixedTest"]))["passed"]
+                    assert (await call("tests",**args,tests=["example.MixedTest"]))["passed"]
                     status=await call("java_status",action="status",details=True)
-                    assert status["pid"]==launch["pid"] and status["fast_update"]["strategy"]=="jdt_incremental"
+                    assert status["app"]["pid"]==launch["pid"] and status["app"]["environment"]["backend"]=="jdt"
                 finally:
-                    await s.call_tool("java_application",dict(action="stop"))
+                    await fixture_call(s, "app",dict(action="stop"))
     anyio.run(scenario)

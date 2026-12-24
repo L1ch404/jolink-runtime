@@ -223,7 +223,7 @@ def test_two_phase_wait_arms_before_trigger_then_awaits_hit() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -245,7 +245,7 @@ def test_two_phase_wait_arms_before_trigger_then_awaits_hit() -> None:
         assert "wait_mode='await'" in suggestion
         wait_handle = str(armed_payload["wait_handle"])
 
-        rejected = await boundary.call_tool(
+        rejected = await boundary._call_tool(
             "java_runtime",
             {"action": "status"},
         )
@@ -254,9 +254,11 @@ def test_two_phase_wait_arms_before_trigger_then_awaits_hit() -> None:
             "ACTIVE_WAITER_EXISTS"
         )
         assert rejected.structuredContent["wait_handle"] == wait_handle
+        assert "cleanup_debug_state" not in rejected.structuredContent["suggested_next_step"]
+        assert "cleanup" in rejected.structuredContent["suggested_next_step"]
 
         dispatcher.trigger.set()
-        hit = await boundary.call_tool(
+        hit = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -270,7 +272,7 @@ def test_two_phase_wait_arms_before_trigger_then_awaits_hit() -> None:
         assert hit_payload["breakpoint_id"] == "bp_001"
         assert hit_payload["wait_handle"] == wait_handle
 
-        resumed = await boundary.call_tool(
+        resumed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "resume",
@@ -308,7 +310,7 @@ def test_two_phase_arm_does_not_retrigger_when_result_is_already_ready(
     )
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -325,7 +327,7 @@ def test_two_phase_arm_does_not_retrigger_when_result_is_already_ready(
         assert "trigger the scenario now" not in suggestion
         assert "do not trigger the scenario again" in suggestion
 
-        hit = await boundary.call_tool(
+        hit = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -337,7 +339,7 @@ def test_two_phase_arm_does_not_retrigger_when_result_is_already_ready(
         hit_payload = dict(hit.structuredContent or {})
         assert hit_payload["status"] == "breakpoint_hit"
 
-        resumed = await boundary.call_tool(
+        resumed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "resume",
@@ -354,7 +356,7 @@ def test_two_phase_await_timeout_keeps_observation_active() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -363,7 +365,7 @@ def test_two_phase_await_timeout_keeps_observation_active() -> None:
             },
         )
         wait_handle = str(armed.structuredContent["wait_handle"])
-        waiting = await boundary.call_tool(
+        waiting = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -376,7 +378,7 @@ def test_two_phase_await_timeout_keeps_observation_active() -> None:
         assert boundary._active_background_waiter() is not None
 
         dispatcher.trigger.set()
-        hit = await boundary.call_tool(
+        hit = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -395,7 +397,7 @@ def test_cleanup_cancels_two_phase_wait_before_dispatch() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -404,7 +406,7 @@ def test_cleanup_cancels_two_phase_wait_before_dispatch() -> None:
             },
         )
         wait_handle = str(armed.structuredContent["wait_handle"])
-        cleaned = await boundary.call_tool(
+        cleaned = await boundary._call_tool(
             "java_runtime",
             {"action": "cleanup_debug_state"},
         )
@@ -427,7 +429,7 @@ def test_unclaimed_two_phase_suspension_is_resumed_and_expired() -> None:
     )
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -441,7 +443,7 @@ def test_unclaimed_two_phase_suspension_is_resumed_and_expired() -> None:
             while dispatcher.resume_calls != ["susp_two_phase"]:
                 await anyio.sleep(0.005)
 
-        expired = await boundary.call_tool(
+        expired = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -485,7 +487,7 @@ def test_unclaimed_resume_exception_falls_back_to_jdwp_disconnect() -> None:
     )
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -499,7 +501,7 @@ def test_unclaimed_resume_exception_falls_back_to_jdwp_disconnect() -> None:
             while dispatcher.interrupt_count != 1:
                 await anyio.sleep(0.005)
 
-        expired = await boundary.call_tool(
+        expired = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -519,7 +521,7 @@ def test_two_phase_wait_rejects_invalid_handle_combinations() -> None:
     boundary = RuntimeMCPBoundary(_TwoPhaseDispatcher())
 
     async def scenario() -> None:
-        missing = await boundary.call_tool(
+        missing = await boundary._call_tool(
             "java_runtime",
             {"action": "wait_event", "wait_mode": "await", "timeout": 1},
         )
@@ -529,7 +531,7 @@ def test_two_phase_wait_rejects_invalid_handle_combinations() -> None:
         )
         assert missing.structuredContent["argument"] == "wait_handle"
 
-        unknown = await boundary.call_tool(
+        unknown = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -543,7 +545,7 @@ def test_two_phase_wait_rejects_invalid_handle_combinations() -> None:
             "WAIT_HANDLE_NOT_FOUND"
         )
 
-        blocking_handle = await boundary.call_tool(
+        blocking_handle = await boundary._call_tool(
             "java_runtime",
             {
                 "action": "wait_event",
@@ -587,7 +589,7 @@ def test_cancel_after_worker_return_before_publication_settles_suspension(
             with anyio.CancelScope() as scope:
                 holder["scope"] = scope
                 try:
-                    result = await boundary.call_tool(
+                    result = await boundary._call_tool(
                         "java_runtime",
                         {"action": "wait_event", "timeout": 30},
                         request_id="request-publish-race",
@@ -632,7 +634,7 @@ def test_cancelled_wait_settles_before_next_call_enters_dispatcher() -> None:
             with anyio.CancelScope() as scope:
                 holder["scope"] = scope
                 try:
-                    await boundary.call_tool(
+                    await boundary._call_tool(
                         "java_runtime",
                         {"action": "wait_event", "timeout": 30},
                         request_id="request-a",
@@ -650,7 +652,7 @@ def test_cancelled_wait_settles_before_next_call_enters_dispatcher() -> None:
             status_done = anyio.Event()
 
             async def call_status() -> None:
-                await boundary.call_tool(
+                await boundary._call_tool(
                     "java_runtime",
                     {"action": "status"},
                 )
@@ -688,7 +690,7 @@ def test_cancelled_wait_force_disconnects_after_grace_period() -> None:
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(cancel_soon)
                 try:
-                    await boundary.call_tool(
+                    await boundary._call_tool(
                         "java_runtime",
                         {"action": "wait_event", "timeout": 30},
                         request_id="request-force",
@@ -710,7 +712,7 @@ def test_shutdown_actively_cancels_waiter_then_closes_session() -> None:
         wait_finished = anyio.Event()
 
         async def wait_caller() -> None:
-            result = await boundary.call_tool(
+            result = await boundary._call_tool(
                 "java_runtime",
                 {"action": "wait_event", "timeout": 30},
                 request_id="request-shutdown",
@@ -732,7 +734,7 @@ def test_shutdown_actively_cancels_waiter_then_closes_session() -> None:
         assert dispatcher.close_count == 1
         assert dispatcher.settled == [("request-shutdown", 1)]
 
-        rejected = await boundary.call_tool(
+        rejected = await boundary._call_tool(
             "java_runtime",
             {"action": "status"},
         )
@@ -755,14 +757,14 @@ def test_call_queued_before_shutdown_rechecks_state_after_lock() -> None:
         queued_result: dict[str, Any] = {}
 
         async def wait_caller() -> None:
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {"action": "wait_event", "timeout": 30},
                 request_id="request-queue",
             )
 
         async def queued_status() -> None:
-            result = await boundary.call_tool(
+            result = await boundary._call_tool(
                 "java_runtime",
                 {"action": "status"},
             )
@@ -799,7 +801,7 @@ def test_stuck_cancelled_worker_poisoned_boundary_rejects_new_calls() -> None:
             with anyio.CancelScope() as scope:
                 holder["scope"] = scope
                 try:
-                    await boundary.call_tool(
+                    await boundary._call_tool(
                         "java_runtime",
                         {"action": "wait_event", "timeout": 30},
                         request_id="request-stuck",
@@ -815,7 +817,7 @@ def test_stuck_cancelled_worker_poisoned_boundary_rejects_new_calls() -> None:
             with anyio.fail_after(1):
                 await caller_done.wait()
 
-            rejected = await boundary.call_tool(
+            rejected = await boundary._call_tool(
                 "java_runtime",
                 {"action": "status"},
             )
@@ -851,7 +853,7 @@ def test_shutdown_is_bounded_when_wait_worker_ignores_interrupt() -> None:
         wait_finished = anyio.Event()
 
         async def wait_caller() -> None:
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {"action": "wait_event", "timeout": 30},
                 request_id="request-shutdown-stuck",
@@ -883,7 +885,7 @@ def test_shutdown_force_closes_when_normal_close_blocks() -> None:
     )
 
     async def scenario() -> None:
-        await boundary.call_tool(
+        await boundary._call_tool(
             "java_runtime",
             {"action": "status"},
         )
@@ -912,7 +914,7 @@ def test_shutdown_interrupts_then_waits_for_normal_close_before_force() -> None:
     )
 
     async def scenario() -> None:
-        await boundary.call_tool(
+        await boundary._call_tool(
             "java_runtime",
             {"action": "status"},
         )

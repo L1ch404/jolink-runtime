@@ -1,4 +1,5 @@
 """Exercise the Probe using the selected Gradle distribution, including Gradle 4.10.2."""
+from java_support import fixture_call
 import os
 import shutil
 import subprocess
@@ -122,19 +123,19 @@ compileJava {
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def check():
-                    result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                    result = await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]))
                     if not result.get("passed") and result.get("test_run_id"):
-                        result = await call_workflow(session, "java_fast_test",
+                        result = await call_workflow(session, "tests",
                                                      dict(action="result", test_run_id=result["test_run_id"]))
                     return result
 
                 first = await check()
                 assert first.get("passed") and first["passed_count"] == 1, first
-                assert (first.get("compile_backend") == "gradle_native") == (layout in ("included-dependency", "archive"))
+                assert (first.get("environment", {}).get("backend") == "gradle_native") == (layout in ("included-dependency", "archive"))
                 warm = await check()
-                assert warm.get("passed") and warm.get("compiled_source_count") == 0, warm
+                assert warm.get("passed") and warm.get("compiled") == 0, warm
                 try:
-                    started = await call_workflow(session, "java_application", dict(
+                    started = await call_workflow(session, "app", dict(
                         common, action="launch", main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
                     assert started.get("startup_state") == "ready" and http() == "A", started
                     if layout == "archive":
@@ -143,14 +144,14 @@ compileJava {
                         changed.write_text(changed.read_text().replace('return "A";', 'return "B";'))
                     # Only the producer changed. The original test still expects A.
                     updated = await check()
-                    assert updated.get("failed_count") == 1, updated
+                    assert updated.get("failed") == 1, updated
                     live = http()
-                    restart = await call_workflow(session, "java_application",
+                    restart = await call_workflow(session, "app",
                                                   dict(action="restart", hotswap=False, timeout=30))
                     assert restart.get("ok") and http() == "B", restart
                     return live
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     live = anyio.run(scenario)
     assert live == "A"

@@ -399,11 +399,11 @@ class FastTestManager:
             )
             return result
 
-    def result(self, test_run_id: str) -> dict[str, Any]:
+    def result(self, test_run_id: str | None, *, output=True, tail=50) -> dict[str, Any]:
         """Read an existing active/latest attempt, without starting any work."""
         with self._lock:
             for attempt in (self._active, self._last):
-                if attempt is not None and attempt.test_run_id == test_run_id:
+                if attempt is not None and (test_run_id is None or attempt.test_run_id == test_run_id):
                     payload = attempt.snapshot()
                     logs = attempt.output_logs
                     break
@@ -413,7 +413,8 @@ class FastTestManager:
                     "The requested Fast Test result is not retained in this MCP session.",
                     context={"test_run_id": test_run_id},
                 )
-        payload.update(read_test_output(logs))
+        if output and logs:
+            payload.update(read_test_output(logs, tail=tail))
         return payload
 
     def cancel(self, test_run_id: str) -> dict[str, Any]:
@@ -1651,7 +1652,7 @@ class FastTestManager:
     def _preferences(self, attempt, project):
         return apply_build_preferences(
             self._idea.import_preferences(project),
-            build_java_home=attempt.build_java_home, fallback_java_home=attempt.java_home, maven_home=attempt.maven_home,
+            build_java_home=attempt.build_java_home, maven_home=attempt.maven_home,
             maven_settings=attempt.maven_settings,
         )
 
@@ -2021,7 +2022,7 @@ class FastTestManager:
         if isinstance(error, ProbeConfigurationChanged):
             return error.suggested_next_step
         if code == "GRADLE_TEST_TASK_AMBIGUOUS":
-            return "Set test_task to one of test_task_candidates."
+            return "Select a gradle_test_task from the reported candidates."
         if code in {
             "MAVEN_PROBE_INTEGRITY_MISMATCH",
             "JDT_CANDIDATE_INTEGRITY_MISMATCH",

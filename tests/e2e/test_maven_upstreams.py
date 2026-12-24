@@ -1,5 +1,6 @@
 """Real two-module controls: isolate native upstreams and keep consumers incremental."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -92,46 +93,46 @@ def test_maven_native_upstream_reuse_and_revision(tmp_path, mode):
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def check():
-                    result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
-                    assert result.get("passed") and not result.get("compile_backend"), result
+                    result = await call("tests", **common, tests=["example.ReadyTest"])
+                    assert result.get("passed") and result["environment"]["backend"] == "jdt", result
                     return result
 
                 try:
                     first = await check()
-                    assert first["compiled_source_count"] == (0 if reopen else 2), first
+                    assert first["compiled"] == (0 if reopen else 2), first
                     original = compiled_at()
                     if not reopen:
                         assert original is not None
-                    assert (await check())["compiled_source_count"] == 0
-                    started = await call("java_application", **common, action="launch", main_class="example.App",
+                    assert (await check())["compiled"] == 0
+                    started = await call("app", **common, action="launch", main_class="example.App",
                                          jdwp_port=reserve_local_port(), ready_port=port)
                     assert started.get("startup_state") == "ready", started
-                    assert started["fast_update"]["strategy"] == "jdt_incremental"
+                    assert started["environment"]["backend"] == "jdt"
                     assert http() == expected.read_text() and compiled_at() == original
                     if reopen:
                         return
                     source.write_text(source.read_text().replace('"1"', '"2"'))
                     expected.write_text("A2")
-                    assert (await check())["compiled_source_count"] == 1
+                    assert (await check())["compiled"] == 1
                     assert http() == "A1"
-                    update = await call("java_application", action="restart", timeout=30)
-                    assert update.get("apply_method") == "hotswap" and http() == "A2", update
+                    update = await call("app", action="restart", timeout=30)
+                    assert update.get("method") == "hotswap" and http() == "A2", update
                     assert original == compiled_at()
                     upstream.write_text(upstream.read_text().replace('"A"', '"B"'))
                     expected.write_text("B2")
                     await check()
                     edited = compiled_at()
                     assert edited is not None and edited != original and http() == "A2"
-                    restarted = await call("java_application", action="restart", timeout=30)
+                    restarted = await call("app", action="restart", timeout=30)
                     assert restarted.get("applied") and http() == "B2", restarted
                     assert compiled_at() == edited
-                    assert (await check())["compiled_source_count"] == 0
+                    assert (await check())["compiled"] == 0
                     if mode == "javac":
                         # Failure in the isolated producer must still reach both surfaces.
                         valid = upstream.read_text()
                         upstream.write_text("invalid java")
-                        for tool, args in (("java_fast_test", {**common, "tests": ["example.ReadyTest"]}),
-                                           ("java_application", {"action": "restart", "timeout": 30})):
+                        for tool, args in (("tests", {**common, "tests": ["example.ReadyTest"]}),
+                                           ("app", {"action": "restart", "timeout": 30})):
                             failed = await call(tool, **args)
                             assert failed.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", failed
                             assert http() == "B2"
@@ -142,7 +143,7 @@ def test_maven_native_upstream_reuse_and_revision(tmp_path, mode):
                         expected.write_text("BC2")
                         await check()
                         assert http() == "B2"
-                        restarted = await call("java_application", action="restart", timeout=30)
+                        restarted = await call("app", action="restart", timeout=30)
                         assert restarted.get("applied") and http() == "BC2", restarted
                     files = [upstream]
                     if mode == "passes":
@@ -150,14 +151,14 @@ def test_maven_native_upstream_reuse_and_revision(tmp_path, mode):
                     for removed in files:
                         saved = removed.read_text()
                         removed.unlink()
-                        failed = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                        failed = await call("tests", **common, tests=["example.ReadyTest"])
                         assert failed.get("error_code") in {
                             "MAVEN_NATIVE_COMPILE_FAILED", "JDT_TEST_FULL_COMPILE_FAILED"
                         } and http() == expected.read_text(), failed
                         removed.write_text(saved)
                         await check()
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)

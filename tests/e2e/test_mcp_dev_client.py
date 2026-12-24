@@ -15,7 +15,7 @@ def test_dev_client_starts_current_worktree_and_calls_real_mcp(
             json.dumps(
                 {
                     "tool": "java_status",
-                    "arguments": {"action": "status"},
+                    "arguments": {},
                 }
             ),
             json.dumps({"command": "quit"}),
@@ -47,6 +47,6 @@ def test_dev_client_starts_current_worktree_and_calls_real_mcp(
     assert ready["name"] == "jolink-runtime"
     assert ready["repository"] == str(repository)
     assert len(ready["source_fingerprint"]) == 64
-    assert result["process_state"] == "absent"
+    assert result["app"]["status"] == "idle"
     assert "server_diagnostics" not in result
     assert (tmp_path / "stderr.log").is_file()

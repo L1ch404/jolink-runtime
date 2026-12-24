@@ -1,4 +1,5 @@
 """Use the actual Boot plugin and processor; exercise both public compiler clients."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -113,18 +114,18 @@ public class Config { public String getName(){return "name";} public void setNam
                     return await call_workflow(s, tool, args, tmp_path / "calls.jsonl")
 
                 async def check():
-                    r = await call("java_fast_test", **common, tests=["example.ReadyTest"])
-                    assert r.get("passed") and r.get("tests") == 1 and not r.get("compile_backend"), r
+                    r = await call("tests", **common, tests=["example.ReadyTest"])
+                    assert r.get("passed") and r.get("tests") == 1 and r["environment"]["backend"] == "jdt", r
                     return r
 
                 try:
                     first = await check()
-                    assert (first["compiled_source_count"] == 0) == reopened
-                    assert (await check())["compiled_source_count"] == 0
-                    started = await call("java_application", **common, action="launch", main_class="example.App",
+                    assert (first["compiled"] == 0) == reopened
+                    assert (await check())["compiled"] == 0
+                    started = await call("app", **common, action="launch", main_class="example.App",
                                          ready_port=port, jdwp_port=reserve_local_port())
                     assert started.get("startup_state") == "ready" and http() == "A", started
-                    assert started["fast_update"]["strategy"] == "jdt_incremental"
+                    assert started["environment"]["backend"] == "jdt"
                     if version == "4.2.0":
                         cache_file = "previous-spring-configuration-metadata.json"
                         assert not list(root.rglob(cache_file))
@@ -137,25 +138,25 @@ public class Config { public String getName(){return "name";} public void setNam
                     else:
                         source.write_text(source.read_text().replace("return Character.toString((char)s.read());",
                                                                       'return "B";'))
-                    updated = await call("java_application", action="restart", hotswap=False)
+                    updated = await call("app", action="restart", hotswap=False)
                     assert updated.get("ok") and http() == "B", updated
                     expected.write_text("B")
-                    assert (await check())["compiled_source_count"] > 0
-                    assert (await check())["compiled_source_count"] == 0
+                    assert (await check())["compiled"] > 0
+                    assert (await check())["compiled"] == 0
                     # An opaque user action alongside Boot still belongs to
                     # Gradle. It must not run as a side effect of exporting the model.
                     marker = tmp_path / "action-runs"
                     config.write_text(config.read_text() + """
 compileJava.doFirst { file(MARKER).append('run;') }
 """.replace("MARKER", json.dumps(marker.as_posix())))
-                    r = await call("java_fast_test", **common, tests=["example.ReadyTest"])
-                    assert r.get("passed") and r.get("compile_backend") == "gradle_native", r
+                    r = await call("tests", **common, tests=["example.ReadyTest"])
+                    assert r.get("passed") and r.get("environment", {}).get("backend") == "gradle_native", r
                     assert marker.read_text() == "run;"
-                    r = await call("java_application", action="restart", hotswap=False)
+                    r = await call("app", action="restart", hotswap=False)
                     assert r.get("ok") and http() == "B", r
-                    assert r["fast_update"]["strategy"] == "gradle_native"
+                    assert r["environment"]["backend"] == "gradle_native"
                 finally:
-                    await s.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(s, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)
@@ -240,23 +241,23 @@ tasks.withType(JavaCompile).configureEach { dependsOn prepare }
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as s:
                 async def check():
-                    return await call_workflow(s, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                    return await call_workflow(s, "tests", dict(common, tests=["example.ReadyTest"]))
 
                 try:
                     first = await check()
-                    assert first.get("passed") and not first.get("compile_backend"), first
-                    assert (await check())["compiled_source_count"] == 0
-                    started = await call_workflow(s, "java_application", dict(common, action="launch",
+                    assert first.get("passed") and first["environment"]["backend"] == "jdt", first
+                    assert (await check())["compiled"] == 0
+                    started = await call_workflow(s, "app", dict(common, action="launch",
                         main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
-                    assert started["fast_update"]["strategy"] == "jdt_incremental" and http() == "A"
+                    assert started["environment"]["backend"] == "jdt" and http() == "A"
                     for value, expected in ((disabled, "B"), (enabled, "A")):
                         mode.write_text(value)
                         result = await check()
-                        assert result.get("failed_count") == int(expected == "B") and not result.get("compile_backend"), result
+                        assert result.get("failed") == int(expected == "B") and result["environment"]["backend"] == "jdt", result
                         assert http() != expected
-                        restarted = await call_workflow(s, "java_application", dict(action="restart", hotswap=False))
+                        restarted = await call_workflow(s, "app", dict(action="restart", hotswap=False))
                         assert restarted.get("ok") and http() == expected, restarted
-                        assert (await check())["compiled_source_count"] == 0
+                        assert (await check())["compiled"] == 0
                     if kind == "literal":
                         # Same class and same prefix, but now there's a side effect.
                         marker = tmp_path / "executed.txt"
@@ -267,8 +268,8 @@ tasks.withType(JavaCompile).configureEach { dependsOn prepare }
                         mode.write_text(enabled.replace('add("-parameters");',
                             'add("-parameters");\n        ' + extra.replace("MARKER", json.dumps(marker.as_posix()))))
                         result = await check()
-                        assert result.get("passed") and result.get("compile_backend") == "gradle_native", result
+                        assert result.get("passed") and result.get("environment", {}).get("backend") == "gradle_native", result
                         assert marker.read_bytes() == b"\x01"
                 finally:
-                    await s.call_tool("java_application", {"action":"stop"})
+                    await fixture_call(s, "app", {"action":"stop"})
     anyio.run(scenario)

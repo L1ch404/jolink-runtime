@@ -39,15 +39,19 @@ async def run(args):
     ):
         async with ClientSession(read, write) as session:
             await session.initialize()
+            config = await session.call_tool("java_project_config", {
+                "project_path": str(args.project.resolve()), "build_system": "gradle", "scope":"session",
+            })
+            if config.isError:
+                raise RuntimeError(config.structuredContent)
             for _ in range(args.repeats):
                 response = await session.call_tool(
-                    "java_fast_test",
+                    "java_run_tests",
                     {
-                        "action": "run",
-                        "build_system": "gradle",
+                        "detail":True,
                         "project_path": str(args.project.resolve()),
                         "tests": args.tests,
-                        "timeout": 300,
+                        "wait_seconds": 30,
                     },
                 )
                 result = dict(response.structuredContent or {})
@@ -60,10 +64,10 @@ async def run(args):
                     }:
                         await anyio.sleep(0.2)
                         response = await session.call_tool(
-                            "java_status", {"action": "status"}
+                            "java_status", {"test_run_id":result["test_run_id"],"detail":True}
                         )
                         result = dict(
-                            (response.structuredContent or {}).get("fast_test", {})
+                            response.structuredContent or {}
                         )
                 reports.append(result)
                 if args.report:

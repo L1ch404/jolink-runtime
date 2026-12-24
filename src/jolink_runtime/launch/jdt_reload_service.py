@@ -111,7 +111,7 @@ class JdtReloadService:
         return RuntimeResult(ok=True, data={
             "status": "restart_started" if restart else "reload_started", "reload_id": attempt.attempt_id,
             "applied": None,
-            "suggested_next_step": "Call status to observe active_operation and last_reload.",
+            "suggested_next_step": "Call java_status to observe active_operation and last_reload.",
         })
 
     def apply(self, runtime, compiler, prepared, session, attempt, sources,
@@ -120,7 +120,11 @@ class JdtReloadService:
         if getattr(session, "compile_details", None):
             session.compile_details = observation.reused_session(session.compile_details)
         if restart:
-            refreshed, runtime_changed = JdtLaunchService().refresh_model(runtime, prepared, session, attempt_id)
+            overrides = getattr(action, "_project_overrides", {})
+            if "build_system" in overrides or ("java_home" in overrides and not prepared.request.java_home):
+                refreshed = None
+            else:
+                refreshed, runtime_changed = JdtLaunchService().refresh_model(runtime, prepared, session, attempt_id)
             if refreshed is None:
                 from .project_restart import await_project_restart
 
@@ -169,6 +173,8 @@ class JdtReloadService:
         }
         if result.compiled_source_count is not None:
             timing["compiled_source_count"] = result.compiled_source_count
+        if backend := (getattr(session, "compile_details", None) or {}).get("backend"):
+            timing["compile_backend"] = backend
         if getattr(compiler, "strategy", None) in {"gradle_native", "maven_native"}:
             timing["compile_backend"] = compiler.strategy
             timing["native_compile_log"] = str(compiler.compile_log)
@@ -201,13 +207,13 @@ class JdtReloadService:
             return replace_process("RUNTIME_CONFIGURATION_CHANGED")
         if restart:
             from .project_restart import application_jdk_changed
+            if "ready_port" in getattr(action, "_project_overrides", {}):
+                return replace_process("READINESS_CONFIGURATION_CHANGED")
             if application_jdk_changed(prepared):
                 return replace_process("APPLICATION_JDK_CHANGED")
         if restart and (
             not getattr(action, "hotswap", True)
             or getattr(action, "_launch_overrides", ())
-            or runtime._active_suspension is not None
-            or runtime._armed_breakpoint_requests or runtime._armed_exception_requests
         ):
             return replace_process("EXPLICIT_PROCESS_RESTART")
         process = runtime._proc.current
@@ -222,14 +228,15 @@ class JdtReloadService:
         paths = tuple(path for path in result.runtime_changed_classes
                       if path.rsplit("/", 1)[-1] != "module-info.class")
         if not paths:
-            if restart:
-                return replace_process("NO_CODE_CHANGES")
             attempt.apply_method = "none"
             return RuntimeResult(ok=True, data={
-                **timing, "status": "no_changes", "applied": True, "apply_method": "none",
+                **({"pid": process.pid} if process else {}), **timing, "status": "no_changes", "applied": True, "apply_method": "none",
                 **runtime._runtime_overlay_snapshot(),
             })
 
+        if restart and (runtime._active_suspension is not None or runtime._armed_breakpoint_requests
+                        or runtime._armed_exception_requests):
+            return replace_process("EXPLICIT_PROCESS_RESTART")
         jdwp = runtime._connect()
         definitions = {}
         signatures = set()
@@ -272,7 +279,7 @@ class JdtReloadService:
                 return RuntimeResult(ok=False, error="The JVM did not confirm HotSwap.", data={
                     **timing, "error_code": "HOT_SWAP_OUTCOME_UNKNOWN", "applied": None,
                     "retryable": False, "cause_type": error.cause_type,
-                    "suggested_next_step": "Do not repeat HotSwap. Verify the running behavior or restart with hotswap=false to establish the code state.",
+                    "suggested_next_step": "Do not repeat HotSwap. Verify the running behavior or use java_restart_app to establish the code state.",
                 })
             apply_ms = round((time.monotonic() - started) * 1000, 1)
         # Compiled outputs are already on disk; only nonempty definitions were
@@ -292,7 +299,7 @@ class JdtReloadService:
         breakpoints = (runtime._refresh_updated_breakpoints(jdwp, signatures) if definitions
                        else {"state": "not_required", "stale": [], "warnings": []})
         return RuntimeResult(ok=True, data={
-            **timing, "apply_ms": apply_ms,
+            **({"pid": process.pid} if process else {}), **timing, "apply_ms": apply_ms,
             "status": "reloaded" if definitions else "updated", "applied": True,
             "apply_method": attempt.apply_method, "persistence": "jdt_workspace",
             "restart_loses_update": False, "redefined_classes": sorted(names),

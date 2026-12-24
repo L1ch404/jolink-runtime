@@ -1,5 +1,6 @@
 """A package need not start directly below the physical test source root."""
 
+from java_support import fixture_call
 import os
 import shutil
 
@@ -64,14 +65,14 @@ public class CaseTest {
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def run(*tests):
-                        return await call_workflow(session, "java_fast_test", dict(project_path=str(root), tests=list(tests)))
+                        return await call_workflow(session, "tests", dict(project_path=str(root), tests=list(tests)))
 
                     selected = "checks.CaseTest#value"
                     launch_args = dict(action="launch", project_path=str(root), main_class="example.App",
                                        ready_port=port, jdwp_port=reserve_local_port())
                     if reopened:
                         result = await run(selected)
-                        assert result.get("passed") and result["compiled_source_count"] == 0, result
+                        assert result.get("passed") and result["compiled"] == 0, result
                         assert counter.read_bytes() == after_updates
                         continue
 
@@ -89,7 +90,7 @@ public class CaseTest {
                         duplicate = root / "lib/src/main/java/deep/App.java"
                         duplicate.parent.mkdir()
                         duplicate.write_text("package example; public class App {}")
-                        ambiguous = await call_workflow(session, "java_application", launch_args)
+                        ambiguous = await call_workflow(session, "app", launch_args)
                         assert ambiguous.get("error_code") == (
                             "AMBIGUOUS_BUILD_MODULE" if system == "maven" else "GRADLE_TARGET_PROJECT_UNRESOLVED"
                         ), ambiguous
@@ -99,26 +100,26 @@ public class CaseTest {
                     assert cold.get("passed"), cold
                     before = counter.read_bytes()
                     warm = await run(selected, "example.ReadyTest")
-                    assert warm.get("passed") and warm["tests"] == 2 and warm["compiled_source_count"] == 0, warm
+                    assert warm.get("passed") and warm["tests"] == 2 and warm["compiled"] == 0, warm
                     assert counter.read_bytes() == before
                     try:
-                        launch = await call_workflow(session, "java_application", launch_args)
+                        launch = await call_workflow(session, "app", launch_args)
                         assert launch.get("startup_state") == "ready", launch
                         assert response(port) == "A"
                         after_launch = counter.read_bytes()
                         main.write_text(main.read_text().replace("return Character.toString((char)s.read());", 'return "B";'))
                         failed = await run(selected)
-                        assert failed.get("failed_count") == 1, failed
+                        assert failed.get("failed") == 1, failed
                         skew.write_text(skew.read_text().replace('"A"', '"B"'))
                         changed = await run(selected)
-                        assert changed.get("passed") and changed["compiled_source_count"] == 1, changed
+                        assert changed.get("passed") and changed["compiled"] == 1, changed
                         assert counter.read_bytes() == after_launch
                         assert response(port) == "A"
-                        restart = await call_workflow(session, "java_application", dict(action="restart", hotswap=False))
+                        restart = await call_workflow(session, "app", dict(action="restart", hotswap=False))
                         assert restart.get("startup_state") == "ready", restart
                         assert response(port) == "B"
                         after_updates = counter.read_bytes()
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)

@@ -1,5 +1,6 @@
 """Cold native discovery must associate configuration content with its model."""
 
+from java_support import fixture_call
 import json
 import os
 from urllib.request import urlopen
@@ -141,7 +142,7 @@ def test_cold_discovered_configuration_edit_is_not_published(tmp_path, scenario,
             return response.read().decode("utf-8")
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(dict(tool=tool, arguments=args, result=result), ensure_ascii=False) + "\n")
         return result
@@ -151,15 +152,15 @@ def test_cold_discovered_configuration_edit_is_not_published(tmp_path, scenario,
             if kind == "test":
                 while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                     await anyio.sleep(.1)
-                    result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                    result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
             else:
                 while result.get("ok") and result.get("launch_phase") not in {"runtime_active", "failed", "cancelled"}:
                     await anyio.sleep(.1)
-                    result = await call(session, "java_status", dict(action="status", details=True))
+                    result = (await call(session, "java_status", dict(action="status", details=True)))["app"]
         return result
 
     async def run(session, kind):
-        tool = "java_fast_test" if kind == "test" else "java_application"
+        tool = "tests" if kind == "test" else "app"
         arguments = test if kind == "test" else launch if kind == "launch" else dict(action="restart", timeout=0)
         return await call(session, tool, {**arguments, "timeout": 0})
 
@@ -203,7 +204,7 @@ def test_cold_discovered_configuration_edit_is_not_published(tmp_path, scenario,
         error = result.get("launch_error", result)
         assert error.get("error_code") == "BUILD_CONFIGURATION_CHANGED", result
         assert error.get("retryable") is True, result
-        assert result.get("compiled_source_count", 0) == 0, result
+        assert result.get("compiled", 0) == 0, result
         assert {path: path.read_bytes() for path in unchanged} == unchanged
         return result
 
@@ -215,23 +216,23 @@ def test_cold_discovered_configuration_edit_is_not_published(tmp_path, scenario,
                     assert not list((tmp_path / "cache").rglob("build-world.json"))
                     await success(session, entry)
                     await success(session, "launch" if entry == "test" else "test")
-                    assert (await success(session, "test"))["compiled_source_count"] == 0
+                    assert (await success(session, "test"))["compiled"] == 0
                     await race(session, "restart")
                     await success(session, "restart")
                     assert (await success(session, "test"))["passed"]
-                    assert (await success(session, "test"))["compiled_source_count"] == 0
+                    assert (await success(session, "test"))["compiled"] == 0
                 finally:
                     if not (gate / "release").is_file():
                         (gate / "release").touch()
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
         with (tmp_path / "reopen.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await success(session, "test"))["compiled_source_count"] == 0
+                    assert (await success(session, "test"))["compiled"] == 0
                     launched = await success(session, "launch")
-                    assert launched.get("probe_cache_reused") is True, launched
-                    assert launched.get("jdt_bootstrap_reused") is True, launched
-                    assert launched.get("jdt_bootstrap_build_kind") is None, launched
+                    assert launched.get("environment",{}).get("probe_cache_reused") is True, launched
+                    assert launched.get("environment",{}).get("workspace_reused") is True, launched
+                    assert launched.get("environment", {}).get("build_kind") is None, launched
                 finally:
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
     anyio.run(scenario_run)

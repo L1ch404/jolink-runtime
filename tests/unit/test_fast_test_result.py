@@ -51,9 +51,9 @@ def test_status_stays_small_while_compile_failure_run_and_result_include_diagnos
         for _ in range(2):
             response = await boundary.call_tool("java_status", {"action": "status"})
             assert not response.isError
-            summary = response.structuredContent["fast_test"]
+            summary = response.structuredContent["test"]
             assert summary["error_count"] == 26
-            assert summary["compiled_source_count"] == 281
+            assert summary["compiled"] == 281
             assert summary["status"] == "compile_failed"
             assert not {"diagnostics", "compiled_source_units", "bootstrap_log_tail", "error"} & summary.keys()
             assert len(response.content[0].text) < 2000
@@ -126,11 +126,12 @@ def test_result_keeps_outcome_semantics_without_starting_work(
     monkeypatch.setattr(manager._runner, "run", unexpected)
 
     async def scenario():
-        response = await boundary.call_tool("java_fast_test", {"action": "result", "test_run_id": current.test_run_id})
+        response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": current.test_run_id})
         assert response.isError is expected_error
-        assert response.structuredContent["status"] == state
+        assert response.structuredContent.get("stage", response.structuredContent["status"]) == state
         for key, value in (result or {}).items():
-            assert response.structuredContent[key] == value
+            name = {"failed_count":"failed", "failed_tests":"failures"}.get(key,key)
+            assert response.structuredContent[name] == value
         summary = manager.status()
         assert current.run_response() == current.summary()
         assert "failed_tests" not in summary
@@ -159,8 +160,7 @@ def test_result_ignores_run_arguments_without_launch_parsing_or_execution(tmp_pa
 
     async def scenario():
         if surface == "mcp":
-            response = await boundary.call_tool("java_fast_test", {
-                "action": "result", "test_run_id": saved.test_run_id, **extra,
+            response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": saved.test_run_id, **extra,
             })
             payload = dict(response.structuredContent)
             assert payload.pop("ignored_arguments") == sorted(extra)
@@ -170,7 +170,10 @@ def test_result_ignores_run_arguments_without_launch_parsing_or_execution(tmp_pa
                     "action": "test_result" if surface == "legacy" else "result",
                     "test_run_id": saved.test_run_id, **extra,
                 })
-        assert payload == manager.result(saved.test_run_id)
+        if surface == "mcp":
+            assert payload == {"ok": True,"test_run_id":saved.test_run_id,"status":"completed","passed":True,"tests":3}
+        else:
+            assert payload == manager.result(saved.test_run_id)
         assert manager._last is saved and manager._active is None
     anyio.run(scenario)
 
@@ -183,11 +186,11 @@ def test_cancel_uses_only_the_explicit_run_id(tmp_path, product, monkeypatch):
     extra = {"project_path": "c:/unrelated", "tests": ["WrongTest"], "timeout": {}, "build_system": "not-used"}
 
     async def scenario():
-        wrong = await boundary.call_tool("java_fast_test", {"action": "cancel", "test_run_id": "other", **extra})
+        wrong = await boundary.call_tool("java_cancel_tests", { "test_run_id": "other", **extra})
         assert wrong.structuredContent["error_code"] == "TEST_RUN_NOT_FOUND"
         assert wrong.structuredContent["ignored_arguments"] == sorted(extra)
         assert not current.cancel_requested
-        right = await boundary.call_tool("java_fast_test", {"action": "cancel", "test_run_id": "active", **extra})
+        right = await boundary.call_tool("java_cancel_tests", { "test_run_id": "active", **extra})
         assert not right.isError and right.structuredContent["status"] == "cancel_requested"
         assert right.structuredContent["test_run_id"] == "active"
         assert right.structuredContent["ignored_arguments"] == sorted(extra)
@@ -203,11 +206,11 @@ def test_invalid_run_arguments_do_not_name_an_unrelated_tool(tmp_path, product, 
     monkeypatch.setattr(manager, "start", lambda **kw: pytest.fail("invalid run must not execute"))
 
     async def scenario():
-        result = await boundary.call_tool("java_fast_test", {
-            "project_path": str(tmp_path), "tests": ["Test"], "java_home": "", "extra": True,
+        result = await boundary.call_tool("java_run_tests", {
+            "project_path": str(tmp_path), "tests": ["Test"], "gradle_test_task": "", "extra": True,
         })
-        assert result.isError and result.structuredContent["argument"] == "java_home"
-        assert "java_application" not in result.structuredContent["suggested_next_step"]
+        assert result.isError and result.structuredContent["argument"] == "gradle_test_task"
+        assert "java_application" not in str(result.structuredContent)
         assert result.structuredContent["ignored_arguments"] == ["extra"]
     anyio.run(scenario)
 
@@ -220,12 +223,12 @@ def test_active_and_last_results_are_addressed_by_id_not_silently_replaced(tmp_p
     try:
         async def scenario():
             for expected in (previous, active):
-                response = await boundary.call_tool("java_fast_test", {"action": "result", "test_run_id": expected.test_run_id})
+                response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": expected.test_run_id})
                 assert response.structuredContent["test_run_id"] == expected.test_run_id
                 assert response.structuredContent["status"] == expected.state
             manager._last = active
             manager._active = None
-            missing = await boundary.call_tool("java_fast_test", {"action": "result", "test_run_id": previous.test_run_id})
+            missing = await boundary.call_tool("java_status", {"detail":True, "test_run_id": previous.test_run_id})
             assert missing.isError
             assert missing.structuredContent["error_code"] == "TEST_RUN_NOT_FOUND"
         anyio.run(scenario)
@@ -236,7 +239,7 @@ def test_active_and_last_results_are_addressed_by_id_not_silently_replaced(tmp_p
 def test_result_with_no_retained_attempt_reports_not_found(product):
     boundary, _ = product
     async def scenario():
-        response = await boundary.call_tool("java_fast_test", {"action": "result", "test_run_id": "missing"})
+        response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": "missing"})
         assert response.isError
         assert response.structuredContent["error_code"] == "TEST_RUN_NOT_FOUND"
     anyio.run(scenario)
@@ -252,8 +255,7 @@ def test_result_preserves_diagnostic_truncation_and_total_error_count(tmp_path, 
     async def scenario():
         summary = manager.status()
         assert summary["error_count"] == 300 and "diagnostics" not in summary
-        detail = await boundary.call_tool("java_fast_test", {
-            "action": "result", "test_run_id": summary["test_run_id"],
+        detail = await boundary.call_tool("java_status", {"detail":True, "test_run_id": summary["test_run_id"],
         })
         assert detail.structuredContent["error_count"] == 300
         assert len(detail.structuredContent["diagnostics"]) == 128
@@ -276,7 +278,7 @@ def test_synchronous_wait_returns_original_result_even_after_a_new_run(tmp_path,
     manager._active = attempt(tmp_path, "replacement")
     assert not waiter.pending()
     assert waiter.result()["test_run_id"] == "first"
-    assert "failed_tests" not in waiter.result()
+    assert waiter.result().get("failed_tests") == first.result.get("failed_tests")
     if compile_failed:
         assert waiter.result()["diagnostics"] == first.result["diagnostics"]
 
@@ -292,20 +294,39 @@ def test_background_compilation_failure_remains_available_via_result(tmp_path, p
     monkeypatch.setattr(manager, "start", start)
 
     async def scenario():
-        pending = await boundary.call_tool("java_fast_test", {
-            "project_path": str(tmp_path), "tests": ["example.Test"], "timeout": 0,
+        pending = await boundary.call_tool("java_run_tests", {
+            "project_path": str(tmp_path), "tests": ["example.Test"], "wait_seconds": 0,
         })
-        assert pending.structuredContent["status"] == "compiling"
+        assert pending.structuredContent["stage"] == "compiling"
         assert "diagnostics" not in pending.structuredContent
         current.state = "compile_failed"
         current.result = {"ok": False, "diagnostics": [{"resource": "Example.java", "line": 2, "message": "compile error"}]}
         current.done.set()
         assert "diagnostics" not in manager.status()
-        result = await boundary.call_tool("java_fast_test", {
-            "action": "result", "test_run_id": current.test_run_id,
+        result = await boundary.call_tool("java_status", {"detail":True, "test_run_id": current.test_run_id,
         })
         assert result.isError
         assert result.structuredContent["diagnostics"] == current.result["diagnostics"]
-        assert pending.structuredContent["status"] == "compiling"
+        assert pending.structuredContent["stage"] == "compiling"
 
+    anyio.run(scenario)
+
+
+@pytest.mark.parametrize("detail", [False, True])
+def test_only_the_overview_of_a_failed_test_suggests_the_exact_run(tmp_path, product, detail):
+    boundary, manager = product
+    current = attempt(tmp_path)
+    current.state = "completed"
+    current.result = {"ok":True, "passed":False, "tests":1, "failed_test_count":1,
+                      "failed_tests":[{"test":"example.Test", "message":"wrong value"}]}
+    manager._last = current
+    async def scenario():
+        summary = (await boundary.call_tool("java_status", {"detail":detail})).structuredContent["test"]
+        assert "failures" not in summary
+        hint = summary["next_action"]
+        assert hint == {"tool":"java_status","arguments":{"test_run_id":current.test_run_id}}
+        failed = (await boundary.call_tool(hint["tool"],hint["arguments"])).structuredContent
+        assert failed["failures"][0]["message"] == "wrong value" and "next_action" not in failed
+        current.result = {"ok":True, "passed":True, "tests":1}
+        assert "next_action" not in (await boundary.call_tool("java_status",{})).structuredContent["test"]
     anyio.run(scenario)

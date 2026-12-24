@@ -1,5 +1,6 @@
 """Unlocated processor errors must block both JDT consumers, including warm edits."""
 
+from java_support import fixture_call
 import os
 import subprocess
 import zipfile
@@ -103,14 +104,14 @@ public class ReadyTest {{
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def test():
-                    return await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    return await call("tests", **common, tests=["example.ReadyTest"])
 
                 async def launch():
-                    return await call("java_application", action="launch", **common, main_class="example.App",
+                    return await call("app", action="launch", **common, main_class="example.App",
                                       ready_port=port, jdwp_port=reserve_local_port())
 
                 async def restart():
-                    return await call("java_application", action="restart", timeout=30)
+                    return await call("app", action="restart", timeout=30)
 
                 try:
                     if phase == "reopen":
@@ -129,9 +130,9 @@ public class ReadyTest {{
                         return
                     if phase == "reuse":
                         result = await test()
-                        assert result.get("passed") and result["compiled_source_count"] == 0, result
+                        assert result.get("passed") and result["compiled"] == 0, result
                         app = await launch()
-                        assert app.get("jdt_bootstrap_reused") and http() == "D", app
+                        assert app.get("environment",{}).get("workspace_reused") and http() == "D", app
                         return
                     test_signal("error")
                     failed = await test()
@@ -144,7 +145,7 @@ public class ReadyTest {{
                     test_signal("ok")
                     edit("ok", "A")
                     assert (await test()).get("passed")
-                    assert (await test())["compiled_source_count"] == 0
+                    assert (await test())["compiled"] == 0
                     app = await launch()
                     assert app.get("startup_state") == "ready" and http() == "A", app
 
@@ -179,7 +180,7 @@ public class ReadyTest {{
                     assert (await restart()).get("error_code") == "JDT_COMPILE_FAILED"
                     assert http() == "C"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     for phase in ("cold", "reopen", "reuse"):
         anyio.run(run, phase)

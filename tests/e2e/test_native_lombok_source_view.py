@@ -1,4 +1,5 @@
 """Maven's private source replacements must not move Lombok's config origin."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 from shutil import which
@@ -79,27 +80,27 @@ public class App {
                         return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                     async def run():
-                        return await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                        return await call("tests", dict(common, tests=["example.AppTest"]))
 
                     cold = await run()
                     assert cold.get("passed") and cold["tests"] == 1, cold
                     if reopen:
-                        assert cold.get("compiled_source_count") == 0, cold
+                        assert cold.get("compiled") == 0, cold
                         continue
                     try:
-                        app = await call("java_application", dict(common, action="launch", main_class="example.App",
+                        app = await call("app", dict(common, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)]))
                         assert app.get("startup_state") == "ready" and http() == "setValue:Pojo", app
                         # No Java edit: both independent compiler sessions must notice the import.
                         package_config.write_text("lombok.accessors.fluent = true\n", encoding="utf-8")
                         observed = await run()
-                        assert observed.get("failed_count") == 1 and http() == "setValue:Pojo", observed
-                        updated = await call("java_application", dict(action="restart", hotswap=False, timeout=0))
+                        assert observed.get("failed") == 1 and http() == "setValue:Pojo", observed
+                        updated = await call("app", dict(action="restart", hotswap=False, timeout=0))
                         assert updated.get("startup_state") == "ready" and http() == "value:Pojo", updated
                         test.write_text(test.read_text().replace("setValue:Pojo", "value:Pojo"), encoding="utf-8")
                         assert (await run()).get("passed")
                     finally:
-                        await session.call_tool("java_application", dict(action="stop"))
+                        await fixture_call(session, "app", dict(action="stop"))
         assert (original.read_bytes(), original.stat().st_mtime_ns) == original_info
         assert "@type@" in java.read_text()
     anyio.run(scenario)

@@ -87,6 +87,7 @@ def parse_runtime_action(arguments: dict[str, Any]) -> RuntimeAction:
     if "java_home" in arguments:
         action.java_home = arguments["java_home"]
     if action.action == "restart":
+        action._project_overrides = arguments.get("_project_overrides", {})
         action._launch_overrides = tuple(
             name for name in ("app_args", "vm_args", "jdwp_port", "ready_port") if name in arguments
         )
@@ -238,6 +239,7 @@ def parse_project_launch_request(
             raise ProjectLaunchArgumentError(argument=name, message=f"{name} must be an array of strings.")
     return ProjectLaunchRequest(
         project_path=project_path,
+        app_defaults=arguments.get("_app_defaults", (None, 0)),
         launch_name=(
             raw_launch_name
             if isinstance(raw_launch_name, str)
@@ -346,6 +348,7 @@ class Dispatcher:
                 return discover_java_processes(
                     filter_text=args.get("filter"),
                     full=bool(args.get("full", False)),
+                    detail=bool(args.get("detail")),
                 )
             args["_product_status"] = True
             detailed = _bool_arg(args, "details")

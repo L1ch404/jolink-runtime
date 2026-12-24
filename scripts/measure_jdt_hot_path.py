@@ -88,14 +88,14 @@ public class App {
                                 raise RuntimeError(value)
                             return value
                         started = time.monotonic()
-                        await call("java_application", {
-                            "action": "launch", "project_path": str(project),
-                            "launch_name": "App", "jdwp_port": debug_port,
-                            "ready_port": app_port, "timeout": 10,
+                        await call("java_start_app", {
+                            "detail": True, "project_path": str(project),
+                            "launch_name": "App", "launch_options":{"jdwp_port":debug_port},
+                            "ready_port": app_port, "wait_seconds": 10,
                         })
                         with anyio.fail_after(240):
                             while True:
-                                state = await call("java_status", {"action": "status"})
+                                state = (await call("java_status", {"detail":True}))["app"]
                                 if state.get("launch_phase") == "failed":
                                     raise RuntimeError(state)
                                 if state.get("launch_phase") == "runtime_active":
@@ -103,9 +103,9 @@ public class App {
                                 await anyio.sleep(0.05)
                         report["launches"].append({
                             "wall_ms": round((time.monotonic() - started) * 1000, 1),
-                            "cache_reused": state.get("probe_cache_reused"),
-                            "build_kind": state.get("jdt_bootstrap_build_kind"),
-                            "timing_ms": state.get("product_timing_ms"),
+                            "cache_reused": state["environment"].get("probe_cache_reused"),
+                            "build_kind": state["environment"].get("build_kind"),
+                            "timing_ms": state.get("timing_ms"),
                         })
                         def read_value():
                             with socket.create_connection(("127.0.0.1", app_port), timeout=5) as client:
@@ -115,12 +115,12 @@ public class App {
                             for value in (2, 3, 1):
                                 edit(value)
                                 started = time.monotonic()
-                                accepted = await call("java_application", {
-                                    "action": "restart", "timeout": 0, "source_files": ["src/main/java/example/Helper.java"],
+                                accepted = await call("java_apply_changes", {
+                                    "detail": True, "wait_seconds": 0,
                                 })
                                 with anyio.fail_after(120):
                                     while True:
-                                        state = await call("java_status", {"action": "status"})
+                                        state = await call("java_status", {"detail":True})
                                         result = state.get("last_reload")
                                         if result and result.get("reload_id") == accepted["reload_id"]:
                                             break
@@ -132,12 +132,12 @@ public class App {
                                 })
                                 report["reloads"].append({
                                     "wall_ms": round((time.monotonic() - started) * 1000, 1),
-                                    **{key: result.get(key) for key in (
-                                        "compile_ms", "compile_total_ms", "jdt_build_ms", "diagnostics_ms",
-                                        "apply_ms", "total_ms", "compiled_source_count"
-                                    )},
+                                    "compile_ms":result["timing_ms"].get("compile"),
+                                    "apply_ms":result["timing_ms"].get("apply"),
+                                    "total_ms":result.get("elapsed_ms"),
+                                    "compiled_source_count":result.get("compiled"),
                                 })
-                        await call("java_application", {"action": "stop"})
+                        await call("java_stop_app", {})
         return report
 
 

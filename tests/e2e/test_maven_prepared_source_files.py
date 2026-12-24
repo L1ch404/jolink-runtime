@@ -1,4 +1,5 @@
 """A source generator may change runtime behavior, never the developer's checkout."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -60,16 +61,16 @@ s.createContext("/",e->{byte[] b=Value.value().getBytes("UTF-8"); e.sendResponse
             with (tmp_path/f"mcp-{reopened}.log").open("w") as log:
                 async with open_mcp_session(log,environment=env) as session:
                     async def run():
-                        r = await call_workflow(session,"java_fast_test",dict(common,tests=["example.ValueTest"]), tmp_path / "calls.jsonl")
+                        r = await call_workflow(session,"tests",dict(common,tests=["example.ValueTest"]), tmp_path / "calls.jsonl")
                         untouched()
                         return r
                     try:
                         value = await run()
                         assert value.get("passed") and value["tests"]==1, value
                         if reopened:
-                            assert value["compiled_source_count"]==0
+                            assert value["compiled"]==0
                             continue
-                        starting=await call_workflow(session,"java_application",dict(common,action="launch",main_class="example.App",
+                        starting=await call_workflow(session,"app",dict(common,action="launch",main_class="example.App",
                               ready_port=port,jdwp_port=reserve_local_port(),app_args=[str(port)]))
                         assert starting.get("startup_state")=="ready" and http()=="A",starting
                         untouched()
@@ -77,12 +78,12 @@ s.createContext("/",e->{byte[] b=Value.value().getBytes("UTF-8"); e.sendResponse
                         assert (await run()).get("error_code")=="MAVEN_NATIVE_COMPILE_FAILED"
                         assert http()=="A"
                         generated.write_text(template.replace("@word@", "B"),encoding="utf-8")
-                        assert (await run()).get("failed_count")==1
+                        assert (await run()).get("failed")==1
                         test.write_text(test.read_text().replace('"A"', '"B"'),encoding="utf-8")
                         assert (await run()).get("passed") and http()=="A"
-                        changed=await call_workflow(session,"java_application",dict(action="restart",timeout=0))
+                        changed=await call_workflow(session,"app",dict(action="restart",timeout=0))
                         assert changed.get("ok") and http()=="B",changed
                         untouched()
                     finally:
-                        await session.call_tool("java_application",dict(action="stop"))
+                        await fixture_call(session, "app",dict(action="stop"))
     anyio.run(scenario)

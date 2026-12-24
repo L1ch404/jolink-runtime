@@ -1,5 +1,6 @@
 """Regress the review gaps through native Maven, persistent Workers and MCP."""
 
+from java_support import fixture_call
 import json
 import os
 import sys
@@ -39,14 +40,14 @@ async def client(tmp_path, label, cache):
             await session.initialize()
 
             async def call(tool, args):
-                return dict((await session.call_tool(tool, args)).structuredContent)
+                return dict((await fixture_call(session, tool, args)).structuredContent)
 
             yield call
 
 
 async def run_test(call, root, selector):
     result = await call(
-        "java_fast_test",
+        "tests",
         {"action": "run", "project_path": str(root), "tests": [selector]},
     )
     with anyio.fail_after(120):
@@ -57,14 +58,14 @@ async def run_test(call, root, selector):
             "running",
         }:
             await anyio.sleep(0.1)
-            result = (await call("java_status", {"action": "status"}))["fast_test"]
+            result = (await call("java_status", {"action": "status"}))["test"]
     assert result.get("passed") is True, result
     return result
 
 
 async def launch(call, root, port):
     result = await call(
-        "java_application",
+        "app",
         {
             "action": "launch",
             "project_path": str(root),
@@ -80,7 +81,7 @@ async def wait_ready(call, result):
     with anyio.fail_after(120):
         while result.get("launch_phase") not in {"runtime_active", "failed"}:
             await anyio.sleep(0.1)
-            result = await call("java_status", {"action": "status"})
+            result = (await call("java_status", {"action": "status"}))["app"]
     assert result.get("startup_state") == "ready", result
     return result
 
@@ -130,12 +131,12 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
             await run_test(call, root, "example.ReadyTest")
             unchanged = await run_test(call, root, "example.ReadyTest")
             assert (
-                "freshness_ms" in unchanged and unchanged["compiled_source_count"] == 0
+                "freshness" in unchanged.get("timing_ms", {}) and unchanged["compiled"] == 0
             ), unchanged
             selected.write_text(settings("B"))
             oracle.write_text("B")
             refreshed = await run_test(call, root, "example.ReadyTest")
-            assert "bootstrap_ms" in refreshed, refreshed
+            assert "bootstrap" in refreshed.get("timing_ms", {}), refreshed
         raw = json.loads(
             next(
                 (cache / "jolink-runtime/fast-test").glob("*/build-world.json")
@@ -149,7 +150,7 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
         async with client(tmp_path, "reopened", cache) as call:
             await run_test(call, root, "example.ReadyTest")
             warm = await run_test(call, root, "example.ReadyTest")
-            assert "freshness_ms" in warm and warm["compiled_source_count"] == 0, warm
+            assert "freshness" in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
 
     anyio.run(scenario)
 
@@ -196,14 +197,14 @@ def test_profile_module_parent_change_updates_runtime_metadata(tmp_path):
                     "<maven.compiler.parameters>true",
                 )
             )
-            restarted = await call("java_application", {"action": "restart"})
-            assert restarted["ok"] and restarted["apply_method"] == "restart", restarted
+            restarted = await call("app", {"action": "restart"})
+            assert restarted["ok"] and restarted["method"] == "restart", restarted
             updated = await wait_ready(call, restarted)
             assert updated["pid"] != original["pid"], updated
             assert (
-                updated["probe_cache_reused"] is False and response(port) == "true"
+                updated["environment"]["probe_cache_reused"] is False and response(port) == "true"
             ), updated
-            await call("java_application", {"action": "stop"})
+            await call("app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -249,7 +250,7 @@ def test_two_live_mcps_do_not_confuse_shared_disk_model_with_their_own(tmp_path)
             client(tmp_path, "mcp-a", cache) as a,
             client(tmp_path, "mcp-b", cache) as b,
         ):
-            await run_test(a, root, "example.LeftTest")
+            left = await run_test(a, root, "example.LeftTest")
             model_file = next(
                 (cache / "jolink-runtime/fast-test").glob("*/build-world.json")
             )
@@ -268,17 +269,17 @@ def test_two_live_mcps_do_not_confuse_shared_disk_model_with_their_own(tmp_path)
                 Path(json.loads(model_file.read_text())["world"]["module_root"]).name
                 == "right"
             )
-            assert (await a("java_status", {"action": "status"}))["fast_test"][
-                "test_compile_ready"
-            ] is True
+            # Another process's model change does not replace our session's retained result.
+            retained = (await a("java_status", {"action": "status"}))["test"]
+            assert retained["test_run_id"] == left["test_run_id"] and retained["passed"]
             refreshed = await run_test(a, root, "example.LeftTest")
-            assert "bootstrap_ms" in refreshed, refreshed
+            assert "bootstrap" in refreshed.get("timing_ms", {}), refreshed
             assert (
                 Path(json.loads(model_file.read_text())["world"]["module_root"]).name
                 == "left"
             )
             # B remains valid even though A has now replaced the disk model.
             still_current = await run_test(b, root, "example.RightTest")
-            assert "freshness_ms" in still_current, still_current
+            assert "freshness" in still_current.get("timing_ms", {}), still_current
 
     anyio.run(scenario)

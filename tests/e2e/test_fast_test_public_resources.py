@@ -4,6 +4,7 @@ Point the environment variables at local checkouts; tests copy them without
 build outputs and never modify the originals or invoke mvn test/resources first.
 """
 
+from java_support import fixture_call
 import os
 import shutil
 
@@ -63,12 +64,12 @@ def test_cold_public_project_explicit_environment(tmp_path, project_key, module,
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def run_selected():
-                        result = dict((await session.call_tool("java_fast_test", options)).structuredContent)
+                        result = dict((await fixture_call(session, "tests", options)).structuredContent)
                         with anyio.fail_after(300):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.5)
-                                result = dict((await session.call_tool("java_fast_test", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
-                        details = dict((await session.call_tool("java_fast_test", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
+                                result = dict((await fixture_call(session, "tests", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
+                        details = dict((await fixture_call(session, "tests", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                         return result, details
 
                     for iteration in range(2):
@@ -77,10 +78,10 @@ def test_cold_public_project_explicit_environment(tmp_path, project_key, module,
                         if project_key == "JOLINK_TEST_MYBATIS":
                             assert any(":rewrite-maven-plugin:run@" in step for step in details.get("skipped_build_steps", ())), details
                         if project_key == "JOLINK_TEST_JSOUP":
-                            assert details["test_execution_ids"] == ["maven-surefire-plugin:default-test"]
+                            assert "test_execution_ids" not in details  # A single default run needs no grouping.
                             assert "not_applied_test_settings" not in details
                         if iteration:
-                            assert "bootstrap_ms" not in result and result["compiled_source_count"] == 0, result
+                            assert "bootstrap" not in result.get("timing_ms", {}) and result["compiled"] == 0, result
                     if project_key == "JOLINK_TEST_MYBATIS" and not cycle:
                         test = project / "src/test/java/org/apache/ibatis/submitted/record_type/RecordTypeTest.java"
                         original = test.read_text()
@@ -88,7 +89,7 @@ def test_cold_public_project_explicit_environment(tmp_path, project_key, module,
                         try:
                             test.write_text(original.replace('assertEquals("Val1!",', 'assertEquals("wrong-value",', 1))
                             _, failed = await run_selected()
-                            assert failed.get("failed_test_count") == 1
+                            assert failed.get("failed") == 1
                             test.write_text(original + "\ninvalid java source\n")
                             _, failed = await run_selected()
                             assert failed.get("error_count", 0) > 0 and not failed.get("passed"), failed

@@ -76,18 +76,18 @@ def test_jdt_package_info_matches_javac_always(tmp_path, javac_flag):
                     first = await check()
                     assert first.get("passed"), first
                     if cycle:
-                        assert first["compiled_source_count"] == 0, first
+                        assert first["compiled"] == 0, first
                         continue
                     source = main / "marked/package-info.java"
                     original = source.read_text()
                     source.write_text(original.replace("@Deprecated", ""))
-                    assert (await check())["failed_count"] == 1
+                    assert (await check())["failed"] == 1
                     source.write_text(original)
                     assert (await check())["passed"]
                     source = main / "empty/package-info.java"
                     original = source.read_text()
                     source.unlink()
-                    assert (await check())["failed_count"] == 1
+                    assert (await check())["failed"] == 1
                     source.write_text(original)
                     assert (await check())["passed"]
         assert not (project / "target").exists()

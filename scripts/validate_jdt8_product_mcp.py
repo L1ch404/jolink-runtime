@@ -131,8 +131,8 @@ async def _wait_status(
 ) -> dict[str, object]:
     deadline = time.monotonic() + timeout
     while True:
-        status = await _payload(session, "java_status", {"action": "status"})
-        if status.get("launch_phase") == "failed":
+        status = await _payload(session, "java_status", {"detail":True})
+        if status["app"].get("launch_phase") == "failed":
             raise RuntimeError(status)
         if predicate(status):
             return status
@@ -172,14 +172,14 @@ async def _run(
                 await session.initialize()
                 launch = await _payload(
                     session,
-                    "java_application",
+                    "java_start_app",
                     {
-                        "action": "launch",
+                        "detail": True,
                         "project_path": str(project),
                         "launch_name": "HotReloadApp",
-                        "jdwp_port": jdwp_port,
+                        "launch_options":{"jdwp_port":jdwp_port},
                         "ready_port": ready_port,
-                        "timeout": 10,
+                        "wait_seconds": 10,
                     },
                 )
                 if launch.get("ok") is not True:
@@ -187,15 +187,17 @@ async def _run(
                 status = await _wait_status(
                     session,
                     lambda value: (
-                        value.get("compile_ready") is True
-                        and value.get("launch_phase") == "runtime_active"
-                        and value.get("startup_state") == "ready"
+                        value["app"].get("compile_ready") is True
+                        and value["app"].get("launch_phase") == "runtime_active"
+                        and value["app"].get("startup_state") == "ready"
                     ),
                 )
-                status = await _payload(session, "java_status", {"action": "status", "details": True})
-                worker = status.get("jdt_worker", {})
-                if (worker.get("java_major", 0) < 17 or worker.get("data_model") != 64
-                        or status.get("fast_update", {}).get("target_level") != 8):
+                status = await _payload(session, "java_status", {"detail":True})
+                from jolink_runtime.launch.jdt_compile_session import JdtCandidate
+                java = JdtCandidate.load_product().select_worker_java()
+                worker = {"java_major":java.major, "data_model":java.data_model}
+                env = status["app"]["environment"]
+                if java.major < 17 or java.data_model != 64 or env["main"]["target"] != 8 or env["backend"] != "jdt":
                     raise RuntimeError(status)
                 if _message(ready_port) != "before":
                     raise RuntimeError("initial behavior mismatch")
@@ -208,16 +210,13 @@ async def _run(
                 )
                 hot = await _payload(
                     session,
-                    "java_application",
+                    "java_apply_changes",
                     {
-                        "action": "restart", "timeout": 0,
-                        "source_files": [
-                            "src/main/java/example/HotReloadApp.java"
-                        ],
+                        "detail": True, "wait_seconds": 0,
                     },
                 )
                 hot_id = hot.get("reload_id")
-                if hot.get("status") != "restart_started" or not hot_id:
+                if hot.get("status") != "updating" or not hot_id:
                     raise RuntimeError(hot)
                 hot_status = await _wait_status(
                     session,
@@ -225,26 +224,26 @@ async def _run(
                     and value.get("last_reload", {}).get("reload_id") == hot_id,
                 )
                 hot = hot_status["last_reload"]
-                if hot.get("ok") is not True or hot.get("apply_method") != "hotswap":
+                if hot.get("ok") is not True or hot.get("method") != "hotswap":
                     raise RuntimeError(hot_status)
                 if _message(ready_port) != "after":
                     raise RuntimeError("HotSwap behavior mismatch")
-                status = await _payload(session, "java_status", {"action": "status", "details": True})
-                hot_generation = status["generation"]
-                old_pid = status["pid"]
+                status = await _payload(session, "java_status", {"detail":True})
+                hot_attempt = status["app"]["attempt_id"]
+                old_pid = status["app"]["pid"]
 
                 restart = await _payload(
-                    session, "java_application", {"action": "restart"}
+                    session, "java_restart_app", {"detail":True}
                 )
                 if restart.get("ok") is not True:
                     raise RuntimeError(restart)
                 status = await _wait_status(
                     session,
-                    lambda value: value.get("launch_phase") == "runtime_active"
-                    and value.get("pid") != old_pid,
+                    lambda value: value["app"].get("launch_phase") == "runtime_active"
+                    and value["app"].get("pid") != old_pid,
                 )
-                status = await _payload(session, "java_status", {"action": "status", "details": True})
-                if status.get("generation") != hot_generation:
+                status = await _payload(session, "java_status", {"detail":True})
+                if status["app"].get("attempt_id") != hot_attempt:
                     raise RuntimeError(status)
                 if _message(ready_port) != "after":
                     raise RuntimeError("restart did not load current JDT output")
@@ -259,19 +258,16 @@ async def _run(
                     .replace('return "after";', "return VERSION;"),
                     encoding="utf-8",
                 )
-                old_pid = status["pid"]
+                old_pid = status["app"]["pid"]
                 structural = await _payload(
                     session,
-                    "java_application",
+                    "java_apply_changes",
                     {
-                        "action": "restart", "timeout": 0,
-                        "source_files": [
-                            "src/main/java/example/HotReloadApp.java"
-                        ],
+                        "detail": True, "wait_seconds": 0,
                     },
                 )
                 structural_id = structural.get("reload_id")
-                if structural.get("status") != "restart_started" or not structural_id:
+                if structural.get("status") != "updating" or not structural_id:
                     raise RuntimeError(structural)
                 status = await _wait_status(
                     session,
@@ -281,17 +277,17 @@ async def _run(
                 )
                 last = status.get("last_reload", {})
                 if (
-                    last.get("apply_method") != "restart"
+                    last.get("method") != "restart"
                     or last.get("applied") is not True
-                    or status.get("pid") == old_pid
+                    or status["app"].get("pid") == old_pid
                 ):
                     raise RuntimeError(status)
                 if _message(ready_port) != "structural":
                     raise RuntimeError("restart did not apply structural output")
-                await _payload(session, "java_application", {"action": "stop"})
+                await _payload(session, "java_stop_app", {})
                 return {
                     "worker": worker,
-                    "hot_reload_ms": hot.get("compile_ms"),
+                    "hot_reload_ms": hot.get("timing_ms", {}).get("compile"),
                     "restart_uses_current_jdt_output": True,
                     "structural_restart_applied": True,
                 }

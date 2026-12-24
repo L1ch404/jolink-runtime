@@ -1,6 +1,7 @@
 """Java edge values survive both real MCP representations without data loss."""
 from __future__ import annotations
 
+from java_support import fixture_call
 import base64
 import json
 import math
@@ -106,7 +107,7 @@ def test_evaluate_and_variables_preserve_nonfinite_and_utf16(tmp_path: Path, jav
             async with open_mcp_session(stderr, environment=environment) as session:
                 suspension = None
                 async def debug(arguments):
-                    result = await session.call_tool("java_debugger", arguments)
+                    result = await fixture_call(session, "java_debugger", arguments)
                     payload = result.structuredContent
                     assert payload is not None
                     # Reject non-JSON NaN tokens, and assert actual transport

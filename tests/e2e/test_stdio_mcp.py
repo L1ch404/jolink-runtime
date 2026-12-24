@@ -43,7 +43,7 @@ def test_stdio_start_refreshes_only_managed_hooks(tmp_path: Path) -> None:
                 assert custom.read_bytes() == edited
                 assert settings.read_bytes() == config_before
                 assert not (hooks / "gemini").exists()
-                assert not (await session.call_tool("java_status", {"action": "status"})).isError
+                assert not (await session.call_tool("java_status", {})).isError
 
     anyio.run(scenario)
 
@@ -76,21 +76,17 @@ def test_real_stdio_subprocess_initialize_list_status_and_shutdown(
                     assert initialized.serverInfo.version == __version__
 
                     listed = await session.list_tools()
-                    assert [tool.name for tool in listed.tools] == [
-                        "java_application",
-                        "java_fast_test",
-                        "java_status",
-                        "java_debugger",
-                    ]
+                    names = {tool.name for tool in listed.tools}
+                    assert {"java_start_app", "java_run_tests", "java_status", "java_debugger"} <= names
 
                     result = await session.call_tool(
                         "java_status",
-                        {"action": "status"},
+                        {},
                     )
                     assert result.isError is False
                     assert result.structuredContent is not None
                     assert result.structuredContent["ok"] is True
-                    assert result.structuredContent["process_state"] == "absent"
+                    assert result.structuredContent["app"]["status"] == "idle"
                     assert result.structuredContent["debug_state"] == "detached"
                     assert "server_diagnostics" not in result.structuredContent
                     assert (tmp_path / "jolink-runtime/logs/mcp.log").is_file()

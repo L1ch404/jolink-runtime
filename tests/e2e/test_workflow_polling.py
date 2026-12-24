@@ -17,36 +17,15 @@ class Session:
         return SimpleNamespace(structuredContent=next(self.responses))
 
 
-@pytest.mark.parametrize("phase", ["runtime_active", "failed", "cancelled", "stopped"])
-def test_wait_for_original_launch_when_status_snapshot_only_has_phase(phase):
-    terminal = {"ok": True, "attempt_id": "L", "launch_phase": phase}
-    session = Session([
-        {"ok": True, "status": "project_launch_started", "attempt_id": "L"},
-        {"ok": True, "attempt_id": "old", "launch_phase": "runtime_active"},
-        {"ok": True, "attempt_id": "L", "launch_phase": "resolving_runtime",
-         "last_reload": {"reload_id": "old", "stage": "succeeded"}},
-        {"ok": True, "attempt_id": "L", "launch_phase": "starting_jvm"},
-        terminal,
-    ])
-    observed = anyio.run(call_workflow, session, "java_application", {"action": "launch"})
-    assert observed == {**terminal, "ok": phase == "runtime_active"}
-    assert [t for t, _ in session.calls] == ["java_application"] + ["java_status"] * 4
-
-
-@pytest.mark.parametrize("stage", ["succeeded", "failed"])
-def test_restart_does_not_consume_old_reload_or_current_app_readiness(stage):
-    terminal = {"reload_id": "R", "stage": stage}
-    session = Session([
-        {"ok": True, "status": "restart_started", "reload_id": "R"},
-        {"ok": True, "launch_phase": "runtime_active", "last_reload": {"reload_id": "old", "stage": "succeeded"}},
-        {"ok": True, "launch_phase": "runtime_active", "active_operation": {"reload_id": "R"}},
-        {"ok": True, "last_reload": terminal},
-    ])
-    assert anyio.run(call_workflow, session, "java_application", {"action": "restart"}) == terminal
-
-
-def test_fast_test_polling_keeps_its_id_and_reports_compile_failure():
-    terminal = {"ok": False, "status": "compile_failed", "test_run_id": "T"}
-    session = Session([{"status": "starting", "test_run_id": "T"}, {"status": "compiling", "test_run_id": "T"}, terminal])
-    assert anyio.run(call_workflow, session, "java_fast_test", {"tests": ["Foo"]}) == terminal
-    assert session.calls[1:] == [("java_fast_test", {"action": "result", "test_run_id": "T"})] * 2
+@pytest.mark.parametrize("tool,fields,kind,status", [
+    ("app", {"action":"launch"}, "attempt_id", "starting"),
+    ("app", {"action":"restart"}, "reload_id", "updating"),
+    ("tests", {"tests":["Foo"]}, "test_run_id", "running"),
+])
+@pytest.mark.parametrize("successful", [True,False])
+def test_poll_exact_id_without_repeating_side_effects(tool, fields, kind, status, successful):
+    pending = {"status":status, kind:"example", "next_action":{"tool":"java_status","arguments":{kind:"example"}}}
+    terminal = {"ok":successful, "status":"completed" if successful else "failed",kind:"example"}
+    session = Session([pending,pending,terminal])
+    assert anyio.run(call_workflow, session, tool, fields) == terminal
+    assert session.calls[1:] == [("java_status",{kind:"example","detail":True})] * 2

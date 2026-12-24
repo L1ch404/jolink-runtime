@@ -1,4 +1,5 @@
 """Composite dependencies: real native oracle, MCP tests, and live JVM isolation."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -138,17 +139,17 @@ tasks.configureEach { if (name.startsWith('jolinkExportBuildWorld_')) {
                 async with open_mcp_session(stderr,environment=env) as session:
                     async def call(tool, args):
                         result=await call_workflow(session,tool,args,tmp_path/"calls.jsonl")
-                        if tool=="java_fast_test" and not result.get("passed"):
-                            result=dict((await session.call_tool(tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
+                        if tool=="tests" and not result.get("passed"):
+                            result=dict((await fixture_call(session, tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
                         return result
-                    async def tests(): return await call("java_fast_test",dict(base,tests=["example.AppTest"]))
+                    async def tests(): return await call("tests",dict(base,tests=["example.AppTest"]))
                     async def launch():
-                        result=await call("java_application",dict(base,action="launch",main_class="example.App",ready_port=port,
+                        result=await call("app",dict(base,action="launch",main_class="example.App",ready_port=port,
                                                                  jdwp_port=reserve_local_port(),app_args=[str(port)]))
                         assert result.get("startup_state")=="ready",repr(result)
                         assert http()==live_value()
                     async def restart():
-                        result=await call("java_application",dict(action="restart",hotswap=False,timeout=30))
+                        result=await call("app",dict(action="restart",hotswap=False,timeout=30))
                         assert result.get("startup_state")=="ready",result
                         assert http()==live_value()
                     try:
@@ -157,9 +158,9 @@ tasks.configureEach { if (name.startsWith('jolinkExportBuildWorld_')) {
                             assert not list(foreign.rglob("*.class"))
                         cold=await tests()
                         assert cold.get("passed"),repr(cold)
-                        assert cold.get("compile_backend")=="gradle_native",cold
-                        assert (await tests()).get("compiled_source_count")==0
-                        if reopened: assert cold.get("compiled_source_count")==0,cold
+                        assert cold.get("environment", {}).get("backend")=="gradle_native",cold
+                        assert (await tests()).get("compiled")==0
+                        if reopened: assert cold.get("compiled")==0,cold
                         if not test_only or reopened: await launch()
                         if reopened: continue
                         old=http()
@@ -183,13 +184,13 @@ tasks.configureEach { if (name.startsWith('jolinkExportBuildWorld_')) {
                         assert http()==live_value()
                         original=lib.read_text(); lib.write_text(original+" broken java")
                         failed=await tests(); assert failed.get("error_code")=="GRADLE_NATIVE_COMPILE_FAILED",repr(failed)
-                        failed=await call("java_application",dict(action="restart",hotswap=False,timeout=30))
+                        failed=await call("app",dict(action="restart",hotswap=False,timeout=30))
                         assert failed.get("ok") is test_only,failed
                         assert http()==live_value()
                         lib.write_text(original)
                         assert (await tests()).get("passed")
                         await restart()
-                        assert (await tests()).get("compiled_source_count")==0
+                        assert (await tests()).get("compiled")==0
                         # Configuration of another build must invalidate the
                         # model, not just its Java/source input baseline.
                         build = foreign / "lib/build.gradle"
@@ -200,5 +201,5 @@ tasks.configureEach { if (name.startsWith('jolinkExportBuildWorld_')) {
                         assert (await tests()).get("passed")
                         assert http()==old
                         await restart()
-                    finally: await session.call_tool("java_application",{"action":"stop"})
+                    finally: await fixture_call(session, "app",{"action":"stop"})
     anyio.run(run)

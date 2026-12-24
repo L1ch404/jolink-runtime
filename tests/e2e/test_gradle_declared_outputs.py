@@ -1,4 +1,5 @@
 """MCP must consume the bytes of declared Gradle outputs, not just create their directories."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -203,7 +204,7 @@ package fixture; public class PayloadTest {
             with (tmp_path / f"mcp-{reopened}.log").open("w") as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def check():
-                        result = await call(session, "java_fast_test", run)
+                        result = await call(session, "tests", run)
                         assert result.get("passed") and result.get("tests") == 1, result
                         return result
                     try:
@@ -212,27 +213,27 @@ package fixture; public class PayloadTest {
                             # Cold Fast Test without an application's prior build.
                             cold = await check()
                             if layout == "fixture-joint":
-                                assert cold.get("compile_backend") == "gradle_native", cold
+                                assert cold.get("environment", {}).get("backend") == "gradle_native", cold
                             if variant and not reopened:
                                 assert (owner / "staging/metadata/archive-only.txt").read_text() == "packaged"
                                 assert marker.read_text().splitlines() == ["requested"]
-                        started = await call(session, "java_application", launch)
+                        started = await call(session, "app", launch)
                         assert started.get("startup_state") == "ready", started
                         assert http() == ("absent" if test_only else expected.read_text())
                         if test_only:
-                            assert started["fast_update"]["strategy"] == "jdt_incremental"
+                            assert started["environment"]["backend"] == "jdt"
                         await check()
                         assert marker.is_file()
                         after = marker.read_bytes()
                         if reopened:
                             assert before == after
-                        assert (await check())["compiled_source_count"] == 0 and marker.read_bytes() == after
+                        assert (await check())["compiled"] == 0 and marker.read_bytes() == after
                         if reopened:
                             continue
                         # The declared copy tree was empty during the Probe. Its
                         # filter matters as much as discovery of a newly matching file.
                         write(owner / "optional-inputs/ignored.bin", "not a producer input")
-                        assert (await check())["compiled_source_count"] == 0 and marker.read_bytes() == after
+                        assert (await check())["compiled"] == 0 and marker.read_bytes() == after
                         for value in ("wire-version-B:r1", "wire-version-B:r2", "wire-version-B:r2:fresh",
                                       "wire-version-B:missing:fresh"):
                             previous = expected.read_text()
@@ -248,8 +249,8 @@ package fixture; public class PayloadTest {
                             await check()
                             assert http() == ("absent" if test_only else previous), "Fast Test must not update the live JVM"
                             if not test_only:
-                                updated = await call(session, "java_application", {"action":"restart","timeout":30})
-                                assert updated.get("ok") and updated.get("apply_method")=="restart", updated
+                                updated = await call(session, "app", {"action":"restart","timeout":30})
+                                assert updated.get("ok") and updated.get("method")=="restart", updated
                                 assert http() == value
                         if variant:
                             previous = expected.read_text()
@@ -258,8 +259,8 @@ package fixture; public class PayloadTest {
                             await check()
                             assert http() == ("absent" if test_only else previous)
                             if not test_only:
-                                updated = await call(session, "java_application", {"action":"restart","timeout":0})
+                                updated = await call(session, "app", {"action":"restart","timeout":0})
                                 assert updated.get("ok") and http() == "jar-updated", updated
                     finally:
-                        await session.call_tool("java_application", {"action":"stop"})
+                        await fixture_call(session, "app", {"action":"stop"})
     anyio.run(scenario)

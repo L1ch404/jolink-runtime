@@ -1,0 +1,547 @@
+{
+  "tools": [
+    {
+      "name": "java_start_app",
+      "description": "Start a local Java app by project_path, jar_path or main_class with classpath.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "main_class": {
+            "type": "string"
+          },
+          "launch_name": {
+            "type": "string",
+            "description": "Exact IDE run configuration name."
+          },
+          "ready_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "TCP readiness. Omit without a saved port: unverified."
+          },
+          "jar_path": {
+            "type": "string"
+          },
+          "classpath": {
+            "type": "string"
+          },
+          "launch_options": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "app_jdk_home": {
+                "type": "string"
+              },
+              "jdwp_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "vm_args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "app_args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_stop_app",
+      "description": "Stop the current joLink-launched app.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_restart_app",
+      "description": "Recompile project edits and start a new JVM. Direct launches reuse binaries.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "ready_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "TCP readiness. Omit without a saved port: unverified."
+          },
+          "launch_options": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "app_jdk_home": {
+                "type": "string"
+              },
+              "jdwp_port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "vm_args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "app_args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_apply_changes",
+      "description": "Apply project edits via HotSwap when possible; may restart the JVM. No edits: no action.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_run_tests",
+      "description": "Run selected Maven/Gradle tests incrementally without changing the app. Check passed, not just ok.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "description": "Fully qualified Class or Class#method."
+          },
+          "gradle_test_task": {
+            "type": "string"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "project_path",
+          "tests"
+        ]
+      }
+    },
+    {
+      "name": "java_cancel_tests",
+      "description": "Cancel one running test run by ID.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "test_run_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "test_run_id"
+        ]
+      }
+    },
+    {
+      "name": "java_status",
+      "description": "Current state or result for one ID. detail expands evidence; never reruns work.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "test_run_id": {
+            "type": "string"
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "reload_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_logs",
+      "description": "Read log tails. Test logs default to the current or latest run in this session.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "application",
+              "build",
+              "test"
+            ],
+            "default": "application"
+          },
+          "test_run_id": {
+            "type": "string"
+          },
+          "tail": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_list_processes",
+      "description": "Find local Java processes by PID or name.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "filter": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "java_project_config",
+      "description": "Read by path. Set fields to save defaults (scope=session for temporary settings), or reset keys. Not needed before every call.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "project",
+              "session"
+            ],
+            "default": "project"
+          },
+          "build_system": {
+            "type": "string",
+            "enum": [
+              "maven",
+              "gradle"
+            ]
+          },
+          "build_jdk_home": {
+            "type": "string"
+          },
+          "maven_home": {
+            "type": "string"
+          },
+          "maven_settings": {
+            "type": "string",
+            "description": "Path to settings.xml."
+          },
+          "app_jdk_home": {
+            "type": "string"
+          },
+          "test_jdk_home": {
+            "type": "string"
+          },
+          "main_class": {
+            "type": "string"
+          },
+          "launch_name": {
+            "type": "string",
+            "description": "Exact IDE run configuration name."
+          },
+          "ready_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "gradle_test_task": {
+            "type": "string"
+          },
+          "reset": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "build_system",
+                "build_jdk_home",
+                "maven_home",
+                "maven_settings",
+                "app_jdk_home",
+                "test_jdk_home",
+                "main_class",
+                "launch_name",
+                "ready_port",
+                "gradle_test_task",
+                "all"
+              ]
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "project_path"
+        ]
+      }
+    },
+    {
+      "name": "java_debugger",
+      "description": "Debug a local JVM. Use the hit suspension_id, then resume or cleanup. Evaluation may have side effects; never retry on timeout.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "attach",
+              "detach",
+              "set_breakpoint",
+              "remove_breakpoint",
+              "list_breakpoints",
+              "watch_exception",
+              "remove_exception",
+              "list_exceptions",
+              "wait_event",
+              "threads",
+              "stack",
+              "variables",
+              "evaluate",
+              "resume",
+              "cleanup"
+            ]
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "jdwp_port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535
+          },
+          "class_name": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "breakpoint_id": {
+            "type": "string"
+          },
+          "include_proxy": {
+            "type": "boolean",
+            "default": false
+          },
+          "include_generated": {
+            "type": "boolean",
+            "default": false
+          },
+          "exception_class": {
+            "type": "string"
+          },
+          "exception_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "break_on": {
+            "type": "string",
+            "enum": [
+              "caught",
+              "uncaught",
+              "both"
+            ],
+            "default": "both"
+          },
+          "allow_broad_caught": {
+            "type": "boolean",
+            "default": false
+          },
+          "wait_mode": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "arm",
+              "await"
+            ],
+            "default": "blocking",
+            "description": "Arm before external trigger, then await by wait_handle."
+          },
+          "wait_handle": {
+            "type": "string"
+          },
+          "http_trigger": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "After arming, send once to loopback; never resend.",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "http://127.0.0.1 URL only."
+              },
+              "headers": {
+                "type": "object",
+                "maxProperties": 32,
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "json_body": {},
+              "timeout_seconds": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 120,
+                "default": 30
+              }
+            },
+            "required": [
+              "method",
+              "url"
+            ]
+          },
+          "suspension_id": {
+            "type": "string"
+          },
+          "thread_name": {
+            "type": "string",
+            "description": "Omit for the event thread."
+          },
+          "frame_index": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 300,
+            "default": 30
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  ]
+}

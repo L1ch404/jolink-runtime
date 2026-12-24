@@ -1,4 +1,5 @@
 """Legacy Lombok annotations retain their project configuration under the Worker agent."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -74,16 +75,16 @@ public class App {
                             output.write(json.dumps(dict(tool=tool,result=result))+"\n")
                         return result
                     async def run():
-                        return await call("java_fast_test",dict(common,tests=["example.AppTest"]))
+                        return await call("tests",dict(common,tests=["example.AppTest"]))
                     first = await run()
-                    assert first.get("passed") and not first.get("compile_backend"), first
-                    details = await call("java_fast_test",dict(action="result",test_run_id=first["test_run_id"]))
-                    assert details["compile_details"]["lombok"]["project_versions"] == [version]
+                    assert first.get("passed") and first["environment"]["backend"] == "jdt", first
+                    details = await call("tests",dict(action="result",test_run_id=first["test_run_id"]))
+                    assert details["environment"]["lombok"]["project_versions"] == [version]
                     if reopened:
-                        assert first.get("compiled_source_count") == 0, first
-                    assert (await run()).get("compiled_source_count") == 0
+                        assert first.get("compiled") == 0, first
+                    assert (await run()).get("compiled") == 0
                     try:
-                        launched = await call("java_application",dict(common,action="launch",main_class="example.App",
+                        launched = await call("app",dict(common,action="launch",main_class="example.App",
                                              app_args=[str(port)],jdwp_port=reserve_local_port(),ready_port=port))
                         assert launched.get("startup_state") == "ready", launched
                         assert value() == ("example.Bean" if reopened else "void")
@@ -91,12 +92,12 @@ public class App {
                             source_before = (bean.read_bytes(), bean.stat().st_mtime_ns)
                             config.write_text("lombok.accessors.chain = true\n")
                             failed = await run()
-                            assert failed.get("tests") == failed.get("failed_count") == 1, failed
+                            assert failed.get("tests") == failed.get("failed") == 1, failed
                             assert (bean.read_bytes(), bean.stat().st_mtime_ns) == source_before
                             test.write_text(test_source.replace('"void"','"example.Bean"'))
                             assert (await run()).get("passed")
                             assert value() == "void"
-                        restarted = await call("java_application",dict(action="restart",timeout=30))
+                        restarted = await call("app",dict(action="restart",timeout=30))
                         assert restarted.get("ok") and value() == "example.Bean", restarted
                         if not reopened:
                             original = bean.read_text()
@@ -106,5 +107,5 @@ public class App {
                             bean.write_text(original)
                             assert (await run()).get("passed")
                     finally:
-                        await session.call_tool("java_application",{"action":"stop"})
+                        await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)

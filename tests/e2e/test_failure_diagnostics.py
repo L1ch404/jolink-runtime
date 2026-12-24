@@ -1,4 +1,5 @@
 """Actual stdio MCP, offline builds and JVMs. A status read must never consume a failure."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -67,79 +68,77 @@ def test_diagnostic_lifecycle(tmp_path, system):
 
                 try:
                     config.write_text(missing)
-                    failed = await call("java_fast_test", **selection)
+                    failed = await call("tests", **selection)
                     assert not failed.get("passed"), failed
-                    assert "suggested_next_step" not in await call("java_fast_test", action="result", test_run_id=failed["test_run_id"])
+                    assert "suggested_next_step" not in await call("tests", action="result", test_run_id=failed["test_run_id"])
                     verify(failed["diagnostic"], "probe", failed["test_run_id"], "unavailable-test-lib")
-                    app = await call("java_application", **launch)
+                    app = await call("app", **launch)
                     assert not app["ok"], app
-                    assert "suggested_next_step" not in app and "suggested_next_step" not in app["launch_error"]
-                    verify(app["launch_error"]["diagnostic"], "probe", app["attempt_id"], "unavailable-test-lib")
+                    assert "suggested_next_step" not in app and "launch_error" not in app
+                    verify(app["diagnostic"], "probe", app["attempt_id"], "unavailable-test-lib")
                     config.write_text(valid)
                     test.write_text(suite.replace("org.junit.Assert.assertEquals",
                         'System.err.println("Authorization: Bearer private-value");'
                         'System.err.println("runner-stopping");System.exit(23);org.junit.Assert.assertEquals'))
-                    submit = (await session.call_tool("java_fast_test", dict(selection, timeout=0))).structuredContent
+                    submit = (await fixture_call(session, "tests", dict(selection, timeout=0))).structuredContent
                     key = submit["test_run_id"]
-                    latest = await wait(lambda r: r["fast_test"].get("test_run_id") == key
-                                        and r["fast_test"].get("status") == "failed")
-                    item = latest["fast_test"]
-                    assert item["diagnostic"] == (await status())["fast_test"]["diagnostic"]
-                    detail = await call("java_fast_test", action="result", test_run_id=key)
+                    latest = await wait(lambda r: r["test"].get("test_run_id") == key
+                                        and r["test"].get("status") == "failed")
+                    item = latest["test"]
+                    assert item["diagnostic"] == (await status())["test"]["diagnostic"]
+                    detail = await call("tests", action="result", test_run_id=key)
                     assert detail["return_code"] == 23, detail
                     verify(detail["diagnostic"], "test_runner", key, "runner-stopping")
                     assert "private-value" not in str(detail["diagnostic"])
                     test.write_text(suite.replace("App.value()", '"wrong"'))
-                    assertion = await call("java_fast_test", **selection)
-                    assert assertion["failed_count"] == 1 and "diagnostic" not in assertion, assertion
+                    assertion = await call("tests", **selection)
+                    assert assertion["failed"] == 1 and "diagnostic" not in assertion, assertion
                     assert assertion["ok"] and not assertion["passed"]
-                    action = assertion["next_action"]
-                    assert action["arguments"] == {"action": "result", "test_run_id": assertion["test_run_id"]}
-                    detail = await call(action["tool"], **action["arguments"])
-                    assert detail["failed_tests"] and "suggested_next_step" not in detail
-                    failure = detail["failed_tests"][0]
+                    assert assertion["failures"] and "next_action" not in assertion
+                    detail = await call("java_status", test_run_id=assertion["test_run_id"], details=True)
+                    assert detail["failures"] and "suggested_next_step" not in detail
+                    failure = detail["failures"][0]
                     assert failure["exception"] == "org.junit.ComparisonFailure"
                     assert "wrong" in failure["message"] and "ReadyTest.resource" in failure["trace"]
                     test.write_text(suite)
-                    assert (await call("java_fast_test", **selection))["passed"]
-                    assert "diagnostic" not in (await status())["fast_test"]
+                    assert (await call("tests", **selection))["passed"]
+                    assert "diagnostic" not in (await status())["test"]
 
                     # Throw before binding the port, so even a fast port check cannot observe success.
                     crash = original.replace("  com.sun.net.httpserver.HttpServer s=",
                         '  if(args.length == 0) throw new IllegalStateException("app-stopping");\n'
                         '  com.sun.net.httpserver.HttpServer s=')
                     source.write_text(crash)
-                    app = await call("java_application", **launch)
+                    app = await call("app", **launch)
                     assert not app["ok"], app
-                    verify(app["launch_error"]["diagnostic"], "app_launch", app["attempt_id"], "app-stopping")
+                    verify(app["diagnostic"], "app_launch", app["attempt_id"], "app-stopping")
                     source.write_text(original)
-                    assert (await call("java_application", **launch))["startup_state"] == "ready"
+                    assert (await call("app", **launch))["startup_state"] == "ready"
                     source.write_text(crash)
-                    submitted = (await session.call_tool("java_application",
+                    submitted = (await fixture_call(session, "app",
                         dict(action="restart", hotswap=False, timeout=0))).structuredContent
                     latest = await wait(lambda r: (r.get("last_reload") or {}).get("stage") == "failed")
                     restart = latest["last_reload"]
                     assert restart["reload_id"] == submitted["reload_id"]
                     assert restart["diagnostic"] == (await status())["last_reload"]["diagnostic"]
-                    verify(restart["diagnostic"], "app_launch", latest["attempt_id"], "app-stopping")
+                    verify(restart["diagnostic"], "app_launch", latest["app"]["attempt_id"], "app-stopping")
                     source.write_text(original)
-                    assert (await call("java_application", **launch))["startup_state"] == "ready"
+                    assert (await call("app", **launch))["startup_state"] == "ready"
                     source.write_text(original.replace("return Character.toString((char)s.read());", 'return "B";'))
-                    assert (await call("java_application", action="restart", hotswap=False))["applied"]
+                    assert (await call("app", action="restart", hotswap=False))["applied"]
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
                         assert reply.read() == b"B"
                     assert "diagnostic" not in (await status())["last_reload"]
-                    before = (await status())["pid"]
-                    refused = await call("java_application", action="restart", project_path=str(tmp_path))
+                    before = (await status())["app"]["pid"]
+                    refused = await call("app", action="restart", project_path=str(tmp_path))
                     assert refused["error_code"] == "INVALID_ARGUMENT" and refused["argument"] == "project_path"
-                    assert (await status())["pid"] == before
+                    assert (await status())["app"]["pid"] == before
                     assert all(p.read_bytes() == saved for p, saved in files.items())
                     assert set(cache.rglob("summary.json")) == {p for p in files if p.name == "summary.json"}
 
                     # A bad line is a correctable request. The application stays live; it is
                     # not a JDWP transport failure and should not create another archive.
-                    invalid = await call("java_debugger", action="breakpoint", bp_action="set",
-                                         class_pattern="example.App", line=9999)
+                    invalid = await call("java_debugger", action="set_breakpoint", class_name="example.App", line=9999)
                     assert invalid["error_code"] == "NO_EXECUTABLE_LOCATION_AT_LINE", invalid
                     assert invalid["diagnostic"]["category"] == "request"
                     assert "possible_causes" not in invalid and "suggested_next_step" not in invalid
@@ -150,7 +149,7 @@ def test_diagnostic_lifecycle(tmp_path, system):
                         assert reply.read() == b"B"
                     source.write_text(source.read_text().replace('return "B";', 'return "C";')
                                       .replace("class App {", "class App { public static int added;"))
-                    updated = await call("java_application", action="restart", timeout=30,
+                    updated = await call("app", action="restart", timeout=30,
                                          project_path=str(root / "src" / ".."))
                     assert updated["restart_reason"] == "HOT_SWAP_REJECTED" and updated["applied"], updated
                     assert updated["jdwp_error_name"] == "SCHEMA_CHANGE_NOT_IMPLEMENTED"
@@ -169,16 +168,16 @@ def test_diagnostic_lifecycle(tmp_path, system):
                     ):
                         source.write_text(baseline.replace("class App {", "class App { " + method)
                                           .replace('return "C";', f'return "{value}";'))
-                        change = await call("java_application", action="restart", project_path=str(root))
+                        change = await call("app", action="restart", project_path=str(root))
                         assert change["applied"] and change["jdwp_error_code"] == number, change
-                        assert change["jdwp_error_name"] == name and change["apply_method"] == "restart"
+                        assert change["jdwp_error_name"] == name and change["method"] == "restart"
                         with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
                             assert reply.read() == value.encode()
                 finally:
                     config.write_text(valid)
                     source.write_text(original)
                     test.write_text(suite)
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -205,8 +204,8 @@ def test_rejected_hotswap_then_jvm_crash_keeps_launch_evidence(tmp_path, system,
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 try:
-                    assert (await call("java_fast_test", **common, tests=["example.ReadyTest"]))["passed"]
-                    app = await call("java_application", **common, action="launch", main_class="example.App",
+                    assert (await call("tests", **common, tests=["example.ReadyTest"]))["passed"]
+                    app = await call("app", **common, action="launch", main_class="example.App",
                                      ready_port=port, jdwp_port=reserve_local_port())
                     assert app["startup_state"] == "ready", app
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
@@ -215,10 +214,10 @@ def test_rejected_hotswap_then_jvm_crash_keeps_launch_evidence(tmp_path, system,
                         .replace("  com.sun.net.httpserver.HttpServer s=",
                                  '  if(args.length == 0) throw new IllegalStateException("replacement-crashed");\n'
                                  '  com.sun.net.httpserver.HttpServer s='))
-                    submitted = (await session.call_tool("java_application",
+                    submitted = (await fixture_call(session, "app",
                         dict(action="restart", timeout=timeout, project_path=str(root)))).structuredContent
                     if not timeout:
-                        assert submitted["status"] == "restart_started", submitted
+                        assert submitted["status"] == "updating", submitted
                     else:
                         prefix = json.dumps(submitted)[:1500]
                         assert "SCHEMA_CHANGE_NOT_IMPLEMENTED" in prefix and "replacement-crashed" in prefix
@@ -230,24 +229,24 @@ def test_rejected_hotswap_then_jvm_crash_keeps_launch_evidence(tmp_path, system,
                                 break
                             await anyio.sleep(.2)
                     full = await call("java_status", action="status", details=True)
-                    diagnostic = full["launch_error"]["diagnostic"]
+                    diagnostic = full["app"]["diagnostic"]
                     assert diagnostic["stage"] == "app_launch" and "replacement-crashed" in diagnostic["first_error"]
-                    assert last["diagnostic"] == state["launch_error"]["diagnostic"]
+                    assert last["diagnostic"] == state["app"]["diagnostic"]
                     for result in (last, full["last_reload"], *([submitted] if timeout else [])):
                         assert result["error_code"] == "JVM_START_FAILED" and result["applied"] is False
                         assert result["restart_reason"] == "HOT_SWAP_REJECTED" and result["jdwp_error_code"]
                         assert result["jdwp_error_name"] == "SCHEMA_CHANGE_NOT_IMPLEMENTED"
                         assert "schema" in result["jdwp_error_reason"]
-                        primary = result.get("diagnostic") or result["launch_error"]["diagnostic"]
+                        primary = result["diagnostic"]
                         assert primary["diagnostic_file"] == diagnostic["diagnostic_file"]
                     path = Path(diagnostic["diagnostic_file"])
                     report = json.loads(path.read_text(encoding="utf-8"))
-                    assert report["operation_id"] == state["attempt_id"] and report["error_code"] == "JVM_START_FAILED"
+                    assert report["operation_id"] == state["app"]["attempt_id"] and report["error_code"] == "JVM_START_FAILED"
                     assert "replacement-crashed" in (path.parent / "application.log").read_text(encoding="utf-8")
                     assert list(cache.rglob("summary.json")) == [path]
                 finally:
                     source.write_text(original)
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -270,11 +269,11 @@ def test_worker_override_is_distinct_from_project_jdks(tmp_path, system):
             for override in (java8, ""):
                 async with open_mcp_session(log, environment=dict(env, JOLINK_WORKER_JAVA_HOME=override)) as session:
                     try:
-                        tested = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
-                        app = await call_workflow(session, "java_application", dict(common, action="launch",
+                        tested = await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]))
+                        app = await call_workflow(session, "app", dict(common, action="launch",
                             main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
                         if override:
-                            for result in (tested, app["launch_error"]):
+                            for result in (tested, app):
                                 assert result["error_code"] == "JDT_WORKER_JDK_IDENTITY_MISMATCH", result
                                 d = result["diagnostic"]
                                 assert d["environment"]["build_jdk"]["major"] == 17
@@ -282,19 +281,20 @@ def test_worker_override_is_distinct_from_project_jdks(tmp_path, system):
                                 assert worker["source"] == "JOLINK_WORKER_JAVA_HOME"
                                 assert worker["major"] == 8 < worker["required_minimum"]
                                 assert "Unset JOLINK_WORKER_JAVA_HOME" in d["suggested_next_step"]
-                                assert "build_java_home" in d["suggested_next_step"]
+                                assert "build_jdk_home" in d["suggested_next_step"]
+                                assert "build_java_home" not in d["suggested_next_step"]
                                 archived = json.loads(Path(d["diagnostic_file"]).read_text(encoding="utf-8"))
                                 assert archived["diagnostic"]["environment"] == {"worker_java": worker}
                             assert not tested["diagnostic"]["environment"]["test_jvm"]["started"]
                             continue
                         assert tested["passed"] and app["startup_state"] == "ready"
-                        restart = await call_workflow(session, "java_application",
+                        restart = await call_workflow(session, "app",
                             dict(action="restart", project_path=str(root), hotswap=False))
-                        assert restart["applied"] and restart["compiled_source_count"] == 0
+                        assert restart["applied"] and restart["compiled"] == 0
                         with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
                             assert reply.read() == b"A"
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -327,12 +327,12 @@ exit 31
         with (tmp_path / "stderr.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 for name, options in (
-                    ("java_fast_test", dict(tests=["example.ReadyTest"])),
-                    ("java_application", dict(action="launch", main_class="example.App", ready_port=port,
+                    ("tests", dict(tests=["example.ReadyTest"])),
+                    ("app", dict(action="launch", main_class="example.App", ready_port=port,
                                               jdwp_port=reserve_local_port())),
                 ):
                     result = await call_workflow(session, name, dict(common, **options), tmp_path / "calls.jsonl")
-                    diagnostic = result.get("launch_error", result)["diagnostic"]
+                    diagnostic = result["diagnostic"]
                     assert diagnostic["stage"] == "worker" and "worker-launch-stopped" in str(diagnostic)
                     archive = Path(diagnostic["diagnostic_file"]).parent
                     assert "worker-launch-stopped" in (archive / "worker.stderr.log").read_text()

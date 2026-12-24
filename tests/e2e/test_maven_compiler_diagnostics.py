@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import re
@@ -86,7 +87,7 @@ def environment(tmp_path):
 
 async def run(session, project, java, transcript, *, passed=True):
     async def call(arguments):
-        result = dict((await session.call_tool("java_fast_test", arguments)).structuredContent)
+        result = dict((await fixture_call(session, "tests", arguments)).structuredContent)
         with transcript.open("a", encoding="utf-8") as output:
             output.write(json.dumps({"arguments": arguments, "result": result}, ensure_ascii=False) + "\n")
         return result
@@ -145,7 +146,7 @@ def test_probe_uses_maven_runtime_and_legacy_resource_scanner(tmp_path):
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 await run(session, project, java, tmp_path / "calls.jsonl")
-                assert (await run(session, project, java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
+                assert (await run(session, project, java, tmp_path / "calls.jsonl"))["compiled"] == 0
     anyio.run(scenario)
 
 
@@ -170,10 +171,10 @@ def test_standard_options_keep_development_debug_information(tmp_path, configura
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 first = await run(session, project, java, tmp_path / "calls.jsonl")
-                assert first["compiled_source_count"] > 0, first
+                assert first["compiled"] > 0, first
                 outputs = debug_outputs(tmp_path, java)
                 second = await run(session, project, java, tmp_path / "calls.jsonl")
-                assert second["compiled_source_count"] == 0 and "bootstrap_ms" not in second, second
+                assert second["compiled"] == 0 and "bootstrap" not in second.get("timing_ms", {}), second
                 assert debug_outputs(tmp_path, java) == outputs
     anyio.run(scenario)
 
@@ -192,7 +193,7 @@ def test_debug_diagnostic_policy_survives_config_change_error_and_reopen(tmp_pat
                 outputs = debug_outputs(tmp_path, java)
                 pom.write_text(pom.read_text(encoding="utf-8").replace(DISABLED, ENABLED), encoding="utf-8")
                 refreshed = await run(session, project, java, transcript)
-                assert refreshed["compiled_source_count"] == 0, refreshed
+                assert refreshed["compiled"] == 0, refreshed
                 assert debug_outputs(tmp_path, java) == outputs
                 for source in (main, test):
                     original = source.read_text(encoding="utf-8")
@@ -206,11 +207,11 @@ def test_debug_diagnostic_policy_survives_config_change_error_and_reopen(tmp_pat
                     finally:
                         source.write_text(original, encoding="utf-8")
                     recovered = await run(session, project, java, transcript)
-                    assert recovered["compiled_source_count"] > 0, recovered
+                    assert recovered["compiled"] > 0, recovered
                     debug_outputs(tmp_path, java)
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 reopened = await run(session, project, java, transcript)
-                assert reopened["compiled_source_count"] == 0, reopened
+                assert reopened["compiled"] == 0, reopened
                 debug_outputs(tmp_path, java)
     anyio.run(scenario)

@@ -1,4 +1,5 @@
 """A native Maven no-op must not let old test classes hide a removed Java type."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -71,16 +72,16 @@ def test_maven_compiler_rechecks_dependents_of_removed_java(tmp_path, layout):
         with (tmp_path / "mcp.log").open("w") as stderr:
             async with open_mcp_session(stderr, environment=env) as s:
                 async def test():
-                    r = await call_workflow(s, "java_fast_test", dict(args, tests=["example.UsesTest"]), tmp_path / "calls.jsonl")
+                    r = await call_workflow(s, "tests", dict(args, tests=["example.UsesTest"]), tmp_path / "calls.jsonl")
                     if not r.get("passed") and "test_run_id" in r:
-                        return await call_workflow(s, "java_fast_test", {"action":"result","test_run_id":r["test_run_id"]}, tmp_path / "calls.jsonl")
+                        return await call_workflow(s, "tests", {"action":"result","test_run_id":r["test_run_id"]}, tmp_path / "calls.jsonl")
                     return r
                 try:
                     first = await test()
-                    assert first.get("passed") and first.get("compile_backend") == "maven_native", first
-                    assert (await test())["compiled_source_count"] == 0
+                    assert first.get("passed") and first.get("environment", {}).get("backend") == "maven_native", first
+                    assert (await test())["compiled"] == 0
                     if multi:
-                        start = await call_workflow(s, "java_application", dict(args, action="launch", main_class="example.App",
+                        start = await call_workflow(s, "app", dict(args, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)], timeout=0))
                         assert start.get("startup_state") == "ready" and live() == "A", start
                     gone.unlink()
@@ -101,7 +102,7 @@ def test_maven_compiler_rechecks_dependents_of_removed_java(tmp_path, layout):
                     assert rejected.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", rejected
                     assert "Gone" in str(rejected.get("diagnostics")), rejected
                     if multi:
-                        failed = await call_workflow(s, "java_application", {"action":"restart","timeout":0})
+                        failed = await call_workflow(s, "app", {"action":"restart","timeout":0})
                         assert failed.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED" and live() == "A", failed
                         main.write_text(main.read_text().replace("Gone.value()", "Replacement.value()"))
                     else:
@@ -110,10 +111,10 @@ def test_maven_compiler_rechecks_dependents_of_removed_java(tmp_path, layout):
                     assert (await test()).get("passed")
                     if multi:
                         assert live() == "A"
-                        update = await call_workflow(s, "java_application", {"action":"restart","timeout":0})
+                        update = await call_workflow(s, "app", {"action":"restart","timeout":0})
                         assert update.get("ok") and live() == "B", update
-                    assert (await test())["compiled_source_count"] == 0
+                    assert (await test())["compiled"] == 0
                 finally:
                     if multi:
-                        await s.call_tool("java_application", {"action":"stop"})
+                        await fixture_call(s, "app", {"action":"stop"})
     anyio.run(scenario)

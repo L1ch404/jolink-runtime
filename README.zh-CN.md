@@ -76,95 +76,57 @@ MCP 通过 `uvx jolink-runtime@latest` 提供执行能力。
 不要求每个问题都使用调试器。先选择最便宜且有用的证据：所选测试、应用状态、日志或
 实际响应；需要时再检查断点、异常、调用栈和变量。
 
-## 四个 MCP 工具
+## MCP 工具
 
-| 工具 | 用途 |
+V2 直接按意图选择工具。升级后请重新连接 MCP，刷新客户端缓存的工具列表。旧的四工具调用方式不再提供。
+
+| 目的 | 工具 |
 |---|---|
-| `java_fast_test` | 运行所选 Java 测试、读取结果详情、取消任务；不要求先启动业务应用 |
-| `java_application` | 启动、增量编译后 HotSwap/重启、停止、attach/detach |
-| `java_status` | 查看进程、精简状态、按需详情和日志 |
-| `java_debugger` | 断点、异常监听、等待事件、调用栈、变量、恢复执行 |
-
-工具描述和参数 schema 是当前接口依据；宿主可能给工具名添加 MCP 服务前缀。
+| 跑选测、取消指定测试 | `java_run_tests`、`java_cancel_tests` |
+| 启动、应用改动、强制换 JVM、停止 | `java_start_app`、`java_apply_changes`、`java_restart_app`、`java_stop_app` |
+| 查状态和结果、看日志、查本机进程 | `java_status`、`java_logs`、`java_list_processes` |
+| 查看、修改或清除项目默认值 | `java_project_config` |
+| 连接本机 JVM、断点、异常监听、变量与表达式求值 | `java_debugger` |
 
 ### Fast Test
 
-示例工具：`java_fast_test`，将项目路径和测试选择器替换为实际值：
+调用 `java_run_tests`，不需要先启动应用，也不需要列出改过的文件：
 
 ```json
-{
-  "action": "run",
-  "project_path": "/path/to/project",
-  "tests": ["example.ServiceTest#works"]
-}
+{"project_path":"/path/to/project","tests":["example.ServiceTest#works"]}
 ```
 
-`action` 默认 `run`，也可省略。构建系统通过 Probe 导出模型；普通 Java 工程由 JDT 增量编译。
-如果选中的 Gradle 源码集需要混编、声明了额外输出，或定制了 Java 编译任务的动作，则由 Gradle 构建，
-测试与运行中的应用各用一份产物。
-两种路径都由独立 Test Runner 执行所选 JUnit 3/4/5 或 TestNG 测试。它不是 `mvn test` 或
-`gradle test` 的简单包装。
-
-冷准备可能需要较长时间；之后复用模型和编译缓存，只处理变化。main/test 的语言级别、
-依赖、Processor 和参数分别表达。多模块使用同一个 Worker 管理多个 JDT 工程，
-上游变化及依赖传播交给 JavaBuilder，不通过旧本地仓库 JAR 代替工作区输出。
-
-`passed=false` 表示测试运行后发现失败，与编译失败或工具基础设施错误不同。
-只报告实际运行的测试，不把所选测试通过等同于整个项目构建通过。
-
-`java_status(status).fast_test` 保持精简。如果 `run` 回复时已经编译失败，直接返回
-编译诊断，无需追加调用。超时返回后才发生的错误、测试失败堆栈等详情，跟随摘要中的
-`next_action`，或调用
-`java_fast_test(action="result", test_run_id=...)`，不会重新运行测试。
-结果只保留当前 MCP 会话中的活动任务和最近完成任务；已不保留的 ID 返回 `TEST_RUN_NOT_FOUND`。
-
-取消时调用 `java_fast_test(action="cancel", test_run_id=...)`。
-详见 [Fast Test 流程与边界](docs/fast-test-v0.1.zh-CN.md)。
+检查 `passed`。测试已执行但断言失败时，`ok` 可以为 true，失败用例和关键信息随结果返回。
+用 `java_logs({"source":"test"})` 读本会话当前或最近一次输出。取消必须给 `java_cancel_tests` 指定 `test_run_id`。
 
 ### 启动与更新应用
 
-项目启动可直接提供 `project_path + main_class`，也可读取已有 IDEA Application/Spring Boot
-启动配置；`java_home` 可指定应用 JDK。通过 Maven/Gradle Probe
-获得模型，在 JVM 启动前完成必要的编译，不要求先打 fat JAR。也支持直接启动
-已有 JAR/classpath，或 attach 到本机已有 JVM。
-
-修改受管项目后调用 `java_application`：
+调用 `java_start_app`。入口明确时可以只给项目路径；没有 IDEA 配置也可以指定主类：
 
 ```json
-{"action":"restart"}
+{"project_path":"/path/to/project","main_class":"example.App","ready_port":8080}
 ```
 
-restart 自动发现目标和所需上游模块的源码变化，增量编译后优先 HotSwap。不能热更新时，
-使用刚编好的产物真正重启，不再编译一次。返回 `apply_method=hotswap/restart` 表示
-实际采用的方式。公开 `reload` 已合入该入口。
+改完调用 `java_apply_changes({})`，无改动不重启，优先 HotSwap，必要时重启。
+必须重新初始化框架时用 `java_restart_app({})`。直接运行的 JAR 或 classpath 重启时复用原产物。
 
-需要重新初始化应用、重新读取启动/框架配置时：
-
-```json
-{"action":"restart","hotswap":false}
-```
-
-编译结果保存在应用的持久输出目录，HotSwap 不只是内存中的临时更新。
-无源码变化不编译；无待应用的 class 变化时 restart 仍会真实重启 JVM。
-普通源码编译失败会返回诊断，不主动停止旧 JVM；构建配置变化或会话不可用时，复用
-现有完整 launch 流程，该路径先停止旧实例，不提供 Candidate/rollback。
-
-HotSwap 不重新执行构造器、静态初始化或 Spring 容器启动流程。应用后发起新请求验证，
-不能只凭“已应用”宣布业务问题已修复。直接 JAR/classpath 启动没有源码模型，restart
-只重启对应产物。详见 [Restart 流程](docs/project-restart.zh-CN.md)。
+按 `issues` 补齐缺少的信息；不必先调配置工具。需要固定选项时用 `java_project_config`，
+例如保存 `build_jdk_home`，或单独设置 `app_jdk_home`、`test_jdk_home`。
+`scope:"session"` 仅覆盖当前会话；`reset:["test_jdk_home"]` 清除单项。
+共享缓存不保存临时 JVM 和应用参数。
 
 ### 等待与 readiness
 
-launch、restart、Fast Test 的 `timeout` 默认最多等待 30 秒；传入更大的数也只等
+启动、更新、重启和选测的 `wait_seconds` 默认最多等待 30 秒；传入更大的数也只等
 30 秒，0 表示提交后立即返回。超过回复预算后原任务继续运行，不等于任务失败。
-保留返回的任务 ID，按当前阶段选择等待时间，再通过 `java_status(action="status")`
+保留返回的任务 ID，按当前阶段选择等待时间，再通过 `java_status({})`
 观察，不要快速轮询或重复提交。
 
 Fast Test 的 Runner 另有内部 300 秒执行上限，不包含前面的完整编译准备时间。
 
 HTTP 应用启动时提供真实业务 `ready_port`。`starting` 表示仍在启动，`unverified`
 表示未配置就绪验证；`ready` 只证明本机 TCP 端口接受连接，不等于所有业务依赖健康。
-直接 JAR/classpath 的初始进程创建/JDWP 握手仍有同步部分，`timeout=0` 不是取消它。
+直接 JAR/classpath 的初始进程创建/JDWP 握手仍有同步部分，`wait_seconds=0` 不是取消它。
 
 ### 深入调试
 
@@ -178,7 +140,7 @@ HTTP 应用启动时提供真实业务 `ready_port`。`starting` 表示仍在启
 请求，随后等待事件。需要用户点击页面等外部动作时，使用 `arm → 外部操作 → await`。
 
 使用返回的 `suspension_id` 检查调用栈或变量。完成观察后始终 `resume` 或
-`cleanup_debug_state`。HotSwap 后相关旧断点会标记 stale，应按当前源码重新设置。
+`cleanup`。HotSwap 后相关旧断点会标记 stale，应按当前源码重新设置。
 终态会消费 wait handle，它不是查询 HTTP 响应完成状态的接口。
 
 ## 示例
@@ -195,7 +157,7 @@ HTTP 应用启动时提供真实业务 `ready_port`。`starting` 表示仍在启
 
 ### 1. 启动应用，检查实际响应
 
-Agent 使用 `java_application` 启动应用，通过 `java_status` 确认就绪，然后向示例风险评分
+Agent 使用 `java_start_app` 启动应用，通过 `java_status` 确认就绪，然后向示例风险评分
 接口发送 HTTP 请求。
 
 当 `score=80` 时，预期分类是“高风险”，实际返回却是“中风险”。Agent 又检查了其他边界值，
@@ -249,12 +211,12 @@ macOS/Linux: $XDG_CACHE_HOME/jolink-runtime/logs/mcp.log
              或 ~/.cache/jolink-runtime/logs/mcp.log
 ```
 
-`status`（包括 `details=true`）不再返回 `mcp.log` 路径或日志配置；排查 joLink 自身问题时按上面的
+`status`（包括 `detail=true`）不再返回 `mcp.log` 路径或日志配置；排查 joLink 自身问题时按上面的
 本地路径读取，文件仍照常写入。`JOLINK_LOG_LEVEL`
 默认 `WARNING`；`INFO` 增加编译/缓存/生命周期摘要，`DEBUG` 更详细，`OFF` 关闭。
 日志分享前检查并脱敏，尤其是公司项目路径、配置和应用输出。
 
-失败时先看返回的 `diagnostic`。后台任务可在 `java_status(action=status)` 查看对应操作的摘要；
+失败时先看返回的 `diagnostic`。后台任务可在 `java_status({})` 查看对应操作的摘要；
 如果 `outcome=unknown`，操作可能已经执行，先核对实际行为，不要自动重复求值或热替换。
 出现 `diagnostic_file` 时，它指向独立保存的本地 `summary.json`。不要直接公开原始归档。
 
@@ -267,13 +229,9 @@ uvx --from . jolink-diagnostics "/path/to/summary.json" --output issue.md
 命令只读取指定的摘要，按选定字段生成 Markdown，不附带原始日志、源码、求值表达式或本机路径，
 也不会上传。省略 `--output` 可直接预览。分享前请检查内容，补充复现步骤和预期结果。
 
-`java_status(action=status)` 默认只返回就绪状态、进程/调试状态、当前操作和最近更新/测试摘要。
-`java_status(action=status, details=true)` 按需读取当前启动错误、完整 `last_reload`、编译缓存和内部耗时。
-`launch/restart` 在同步等待内完成时，本身就返回本次详细结果；可选字段主要用于超时转后台后读取结果。
-两者都不读取或附带构建日志正文。读取构建日志用 `java_status(action=logs, source=build)`；
-省略 `source` 默认读取应用日志，两者都支持 `tail`。最近更新摘要附带指向详情的 `next_action`。
+`java_status({})` 返回会话概览。后台操作按 `next_action` 里的 ID 查询；`detail:true` 展开配置、环境和计时，不重新执行。用 `java_logs({"source":"build"})` 看构建日志；省略 `source` 看应用输出。
 
-`launch/restart` 返回 `previous_startup_ms`：本次操作开始前，同一启动配置上一次成功的
+等待中或详情里的 `previous_startup_ms` 表示本次操作开始前，同一启动配置上一次成功的
 JVM 启动耗时（毫秒），不包含 Probe/JDT 编译。有 `ready_port` 时计到 TCP 就绪；
 未配置时仅表示 JVM/JDWP 启动，不代表业务就绪。HotSwap 或启动失败不覆盖此记录。
 启动成功时立即写入 joLink 本地缓存下的 `startup-timings/` 小型 JSON 文件，
@@ -313,7 +271,7 @@ JOLINK_RUN_MCP_JAVA_E2E=1 uv run pytest -q -m mcp_java_e2e tests/e2e/test_stdio_
 ## 更多文档
 
 - [中文安装说明](https://github.com/L1ch404/jolink-runtime/blob/main/INSTALL.zh-CN.md)
-- [MCP 接口](docs/mcp-contract-v0.1.md)
+- [MCP V2 接口](docs/mcp-interaction-design-v2.zh-CN.md)
 - [Fast Test](docs/fast-test-v0.1.zh-CN.md)
 - [Restart](docs/project-restart.zh-CN.md)
 - [兼容性与待处理项](docs/java-compatibility-followup-2026-09.md)

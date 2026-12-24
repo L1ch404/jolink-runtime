@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -205,7 +206,7 @@ def test_source_target_8_vs_release_8_under_jdk17(tmp_path, system):
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool, args):
                     res = await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-                    if tool == "java_fast_test" and not res.get("passed") and res.get("test_run_id"):
+                    if tool == "tests" and not res.get("passed") and res.get("test_run_id"):
                         return await call_workflow(
                             session, tool, dict(action="result", test_run_id=res["test_run_id"]), tmp_path / "calls.jsonl"
                         )
@@ -213,30 +214,30 @@ def test_source_target_8_vs_release_8_under_jdk17(tmp_path, system):
 
                 try:
                     # 2. Cold Fast Test under JDT (no JDK 8 required) compiles Provider(3 Strings) -> major 52.
-                    cold = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    cold = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert cold.get("passed"), cold
-                    assert cold.get("compile_backend") not in {"maven_native", "gradle_native"}, cold
-                    assert cold.get("compiled_source_count", 0) >= 2, cold
+                    assert cold.get("environment", {}).get("backend") not in {"maven_native", "gradle_native"}, cold
+                    assert cold.get("compiled", 0) >= 2, cold
 
                     # Warm reuse: zero compilation, no re-bootstrap.
-                    warm = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
-                    assert warm.get("passed") and warm.get("compiled_source_count") == 0, warm
-                    assert "bootstrap_ms" not in warm, warm
+                    warm = await call("tests", dict(common, tests=["example.AppTest"]))
+                    assert warm.get("passed") and warm.get("compiled") == 0, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}), warm
 
                     # Adjacent counterexample: source=8 syntax is still enforced (Java 10 `var` fails).
                     orig_app = app_file.read_text(encoding="utf-8")
                     app_file.write_text(
                         orig_app.replace("Provider p =", "var p ="), encoding="utf-8"
                     )
-                    bad_syntax = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    bad_syntax = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert bad_syntax.get("ok") is False, bad_syntax
                     app_file.write_text(orig_app, encoding="utf-8")
-                    recovered = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
-                    assert recovered.get("passed") and recovered.get("compiled_source_count") == 1, recovered
+                    recovered = await call("tests", dict(common, tests=["example.AppTest"]))
+                    assert recovered.get("passed") and recovered.get("compiled") == 1, recovered
 
                     # 3. Launch application, HotSwap edit, and forced restart.
                     launched = await call(
-                        "java_application",
+                        "app",
                         dict(
                             common,
                             action="launch",
@@ -251,56 +252,56 @@ def test_source_target_8_vs_release_8_under_jdk17(tmp_path, system):
 
                     _write(app_file, _app_source(jdk9_provider_v2))
                     _write(test_file, _test_source("v2:52"))
-                    edited_test = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
-                    assert edited_test.get("passed") and edited_test.get("compiled_source_count", 0) >= 1, edited_test
+                    edited_test = await call("tests", dict(common, tests=["example.AppTest"]))
+                    assert edited_test.get("passed") and edited_test.get("compiled", 0) >= 1, edited_test
                     assert http_body() == "v1:52"
 
-                    reloaded = await call("java_application", dict(action="restart", timeout=30))
-                    assert reloaded.get("ok") and reloaded.get("apply_method") == "hotswap", reloaded
+                    reloaded = await call("app", dict(action="restart", timeout=30))
+                    assert reloaded.get("ok") and reloaded.get("method") == "hotswap", reloaded
                     assert http_body() == "v2:52"
 
-                    before_pid = (await session.call_tool("java_status", {"action": "status"})).structuredContent["pid"]
-                    restarted = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                    before_pid = (await fixture_call(session, "java_status", {"action": "status"})).structuredContent["pid"]
+                    restarted = await call("app", dict(action="restart", hotswap=False, timeout=30))
                     assert restarted.get("startup_state") == "ready" and restarted["pid"] != before_pid, restarted
                     assert http_body() == "v2:52"
 
                     # 4. Switch to explicit --release 8 (still JDK 17 only, ct.sym enforces Java 8 API).
                     _write_build_config(project, system, source=8, target=8, release=8)
-                    rejected = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    rejected = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert rejected.get("ok") is False, rejected
 
                     # Fix code to Java 8 Provider(String, double, String): both Fast Test and restart pass.
                     _write(app_file, _app_source(jdk8_provider_v2))
-                    rel_ok = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    rel_ok = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert rel_ok.get("passed"), rel_ok
-                    assert rel_ok.get("compile_backend") not in {"maven_native", "gradle_native"}, rel_ok
+                    assert rel_ok.get("environment", {}).get("backend") not in {"maven_native", "gradle_native"}, rel_ok
 
-                    rel_restart = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                    rel_restart = await call("app", dict(action="restart", hotswap=False, timeout=30))
                     assert rel_restart.get("startup_state") == "ready", rel_restart
                     assert http_body() == "v2:52"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
         # 5. Reopen new MCP session under --release 8: cache reused and ct.sym still rejects JDK 9+ API.
         with (tmp_path / "mcp-2.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool, args):
                     res = await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-                    if tool == "java_fast_test" and not res.get("passed") and res.get("test_run_id"):
+                    if tool == "tests" and not res.get("passed") and res.get("test_run_id"):
                         return await call_workflow(
                             session, tool, dict(action="result", test_run_id=res["test_run_id"]), tmp_path / "calls.jsonl"
                         )
                     return res
 
-                reopened = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
-                assert reopened.get("passed") and reopened.get("compiled_source_count") == 0, reopened
+                reopened = await call("tests", dict(common, tests=["example.AppTest"]))
+                assert reopened.get("passed") and reopened.get("compiled") == 0, reopened
 
                 saved = app_file.read_text(encoding="utf-8")
                 app_file.write_text(saved.replace("p.getInfo()", 'java.util.List.of("v2").get(0)'), encoding="utf-8")
-                reopen_rejected = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                reopen_rejected = await call("tests", dict(common, tests=["example.AppTest"]))
                 assert reopen_rejected.get("ok") is False, reopen_rejected
                 app_file.write_text(saved, encoding="utf-8")
-                assert (await call("java_fast_test", dict(common, tests=["example.AppTest"]))).get("passed")
+                assert (await call("tests", dict(common, tests=["example.AppTest"]))).get("passed")
 
                 # 6. Cross-JDK runtime check if JDK 8 is installed: JDK 9+ API compiled at source/target=8
                 # passes on JDK 17 runner and throws NoSuchMethodError on JDK 8 runner (exact JVM semantics).
@@ -309,9 +310,9 @@ def test_source_target_8_vs_release_8_under_jdk17(tmp_path, system):
                     _write_build_config(project, system, source=8, target=8, release=None)
                     _write(app_file, _app_source(jdk9_provider_v1))
                     _write(test_file, _test_source("v1:52"))
-                    on_17 = await call("java_fast_test", dict(common, java_home=java17, tests=["example.AppTest"]))
+                    on_17 = await call("tests", dict(common, java_home=java17, tests=["example.AppTest"]))
                     assert on_17.get("passed"), on_17
-                    on_8 = await call("java_fast_test", dict(common, java_home=java8, tests=["example.AppTest"]))
+                    on_8 = await call("tests", dict(common, java_home=java8, tests=["example.AppTest"]))
                     assert on_8.get("ok") is True and on_8.get("passed") is False, on_8
                     assert "NoSuchMethodError" in json.dumps(on_8), on_8
 
@@ -354,27 +355,27 @@ def test_distinct_source_8_and_target_11_under_jdk17(tmp_path, system):
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool, args):
                     res = await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-                    if tool == "java_fast_test" and not res.get("passed") and res.get("test_run_id"):
+                    if tool == "tests" and not res.get("passed") and res.get("test_run_id"):
                         return await call_workflow(
                             session, tool, dict(action="result", test_run_id=res["test_run_id"]), tmp_path / "calls.jsonl"
                         )
                     return res
 
                 try:
-                    cold = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    cold = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert cold.get("passed"), cold
-                    assert cold.get("compile_backend") not in {"maven_native", "gradle_native"}, cold
+                    assert cold.get("environment", {}).get("backend") not in {"maven_native", "gradle_native"}, cold
 
                     # source=8 syntax still rejected even though target=11 emits major 55.
                     saved = app_file.read_text(encoding="utf-8")
                     app_file.write_text(saved.replace("Provider p =", "var p ="), encoding="utf-8")
-                    bad = await call("java_fast_test", dict(common, tests=["example.AppTest"]))
+                    bad = await call("tests", dict(common, tests=["example.AppTest"]))
                     assert bad.get("ok") is False, bad
                     app_file.write_text(saved, encoding="utf-8")
-                    assert (await call("java_fast_test", dict(common, tests=["example.AppTest"]))).get("passed")
+                    assert (await call("tests", dict(common, tests=["example.AppTest"]))).get("passed")
 
                     launched = await call(
-                        "java_application",
+                        "app",
                         dict(
                             common,
                             action="launch",
@@ -389,13 +390,13 @@ def test_distinct_source_8_and_target_11_under_jdk17(tmp_path, system):
 
                     _write(app_file, _app_source('new Provider("dilithium", "2.0", "updated") {}'))
                     _write(test_file, _test_source("updated:55"))
-                    assert (await call("java_fast_test", dict(common, tests=["example.AppTest"]))).get("passed")
+                    assert (await call("tests", dict(common, tests=["example.AppTest"]))).get("passed")
                     assert http_body() == "s8t11:55"
 
-                    reloaded = await call("java_application", dict(action="restart", timeout=30))
-                    assert reloaded.get("ok") and reloaded.get("apply_method") == "hotswap", reloaded
+                    reloaded = await call("app", dict(action="restart", timeout=30))
+                    assert reloaded.get("ok") and reloaded.get("method") == "hotswap", reloaded
                     assert http_body() == "updated:55"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)

@@ -5,6 +5,7 @@ native outcome and both MCP response representations under pytest's tmp_path.
 """
 from __future__ import annotations
 
+from java_support import fixture_call
 import base64
 import json
 import math
@@ -235,7 +236,7 @@ def test_seeded_expression_differential(tmp_path: Path, java_major: int):
                         try:
                             for index, case in enumerate(cases):
                                 started = time.monotonic()
-                                reply = await session.call_tool("java_debugger", {"action":"evaluate", "expression":case["expression"], "suspension_id":suspension, "timeout":3})
+                                reply = await fixture_call(session, "java_debugger", {"action":"evaluate", "expression":case["expression"], "suspension_id":suspension, "timeout":3})
                                 actual = dict(reply.structuredContent or {})
                                 text = json.loads(reply.content[0].text)
                                 difference = mismatch(expected[index], actual)

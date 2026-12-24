@@ -1,5 +1,6 @@
 """Real Probe/MCP/JDT/HTTP coverage for configuration-only cache invalidation."""
 
+from java_support import fixture_call
 import shutil
 import http.client
 import os
@@ -76,18 +77,18 @@ public class ReadyTest {
             options = dict(project_path=str(root), tests=["example.ReadyTest"], build_system=system, java_home=homes[8])
             if system == "maven":
                 options["maven_settings"] = str(settings)
-            value = dict((await session.call_tool("java_fast_test", options)).structuredContent)
+            value = dict((await fixture_call(session, "tests", options)).structuredContent)
             with anyio.fail_after(180):
                 while value.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                     await anyio.sleep(.1)
-                    value = dict((await session.call_tool("java_fast_test", {
+                    value = dict((await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": value["test_run_id"],
                     })).structuredContent)
             assert value.get("passed") is True, value
             return value
 
         async def launch(session, expected):
-            value = await call(session, "java_application", action="launch", **args)
+            value = await call(session, "app", action="launch", **args)
             assert value.get("ok") and value.get("startup_state") == "ready", value
             assert response(port) == expected
             return value
@@ -96,36 +97,36 @@ public class ReadyTest {
             async with open_mcp_session(log, environment=env) as session:
                 try:
                     initial = await launch(session, "A|v1|false")
-                    assert initial["jdt_bootstrap_build_kind"] == "FULL"
-                    assert (await fast_test(session))["compiled_source_count"] > 0
-                    await call(session, "java_application", action="stop")
+                    assert initial.get("environment", {}).get("build_kind") == "FULL"
+                    assert (await fast_test(session))["compiled"] > 0
+                    await call(session, "app", action="stop")
                     original_classes = classes()
                     assert original_classes
                     # Parent/build-script comments invalidate Probe, not JavaBuilder state.
                     comment(config)
                     unchanged = await launch(session, "A|v1|false")
                     assert not unchanged.get("probe_cache_reused", False), unchanged
-                    assert unchanged["jdt_bootstrap_reused"] and unchanged["jdt_bootstrap_build_kind"] is None, unchanged
-                    assert (await fast_test(session))["compiled_source_count"] == 0
+                    assert unchanged["environment"]["workspace_reused"] and unchanged.get("environment", {}).get("build_kind") is None, unchanged
+                    assert (await fast_test(session))["compiled"] == 0
                     assert classes() == original_classes
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                     if system == "maven":
                         comment(settings)
                         unchanged = await launch(session, "A|v1|false")
                         assert not unchanged.get("probe_cache_reused", False), unchanged
-                        assert (await fast_test(session))["compiled_source_count"] == 0
-                        assert unchanged["jdt_bootstrap_reused"] and classes() == original_classes
-                        await call(session, "java_application", action="stop")
+                        assert (await fast_test(session))["compiled"] == 0
+                        assert unchanged["environment"]["workspace_reused"] and classes() == original_classes
+                        await call(session, "app", action="stop")
 
                     # New Probe + real edit still uses the same workspace incrementally.
                     source.write_text(source.read_text().replace('"v1"', '"v2"'))
                     oracle.write_text("v2|false|one")
                     comment(config)
                     changed = await launch(session, "A|v2|false")
-                    assert changed["jdt_bootstrap_reused"] and changed["jdt_bootstrap_build_kind"] == "INCREMENTAL", changed
-                    assert (await fast_test(session))["compiled_source_count"] == 1
+                    assert changed["environment"]["workspace_reused"] and changed.get("environment", {}).get("build_kind") == "INCREMENTAL", changed
+                    assert (await fast_test(session))["compiled"] == 1
                     assert_full_counts(1)
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
                     # A real compiler setting must reach bytecode, not just a report.
                     if system == "maven":
@@ -135,11 +136,11 @@ public class ReadyTest {
                         actual_config.write_text(actual_config.read_text() + "\ntasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-parameters'] }\n")
                     oracle.write_text("v2|true|one")
                     reconfigured = await launch(session, "A|v2|true")
-                    assert not reconfigured["jdt_bootstrap_reused"] and reconfigured["jdt_bootstrap_build_kind"] == "FULL", reconfigured
-                    assert (await fast_test(session))["compiled_source_count"] > 1
+                    assert not reconfigured["environment"]["workspace_reused"] and reconfigured.get("environment", {}).get("build_kind") == "FULL", reconfigured
+                    assert (await fast_test(session))["compiled"] > 1
                     assert_full_counts(2)
                     assert "method_parameters" in logs()
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                     saved_classes = classes()
 
                     # Runner-only configuration must change test behavior without compiling.
@@ -148,32 +149,32 @@ public class ReadyTest {
                         "<reuse.label>two</reuse.label>" if system == "maven" else "'reuseLabel','two'"))
                     oracle.write_text("v2|true|two")
                     runtime_only = await launch(session, "A|v2|true")
-                    assert runtime_only["jdt_bootstrap_reused"] and runtime_only["jdt_bootstrap_build_kind"] is None
-                    assert (await fast_test(session))["compiled_source_count"] == 0
+                    assert runtime_only["environment"]["workspace_reused"] and runtime_only.get("environment", {}).get("build_kind") is None
+                    assert (await fast_test(session))["compiled"] == 0
                     assert classes() == saved_classes
                     assert_full_counts(2)
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                 finally:
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
         # A different MCP process must restore the persisted compiler settings.
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
                     reopened = await launch(session, "A|v2|true")
-                    assert reopened["probe_cache_reused"] and reopened["jdt_bootstrap_reused"], reopened
-                    assert reopened["jdt_bootstrap_build_kind"] is None and classes() == saved_classes
-                    assert (await fast_test(session))["compiled_source_count"] == 0
-                    await call(session, "java_application", action="stop")
+                    assert reopened["environment"]["probe_cache_reused"] and reopened["environment"]["workspace_reused"], reopened
+                    assert reopened.get("environment", {}).get("build_kind") is None and classes() == saved_classes
+                    assert (await fast_test(session))["compiled"] == 0
+                    await call(session, "app", action="stop")
                     comment(config)
                     source.write_text(source.read_text().replace('"v2"', '"v3"'))
                     oracle.write_text("v3|true|two")
                     changed = await launch(session, "A|v3|true")
-                    assert changed["jdt_bootstrap_reused"] and changed["jdt_bootstrap_build_kind"] == "INCREMENTAL", changed
-                    assert (await fast_test(session))["compiled_source_count"] == 1
+                    assert changed["environment"]["workspace_reused"] and changed.get("environment", {}).get("build_kind") == "INCREMENTAL", changed
+                    assert (await fast_test(session))["compiled"] == 1
                     assert_full_counts(2)
                 finally:
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
     anyio.run(scenario)
 
@@ -222,14 +223,14 @@ public class ReuseTest {
             connection.close()
 
     async def run_test(session):
-        value = dict((await session.call_tool("java_fast_test", {
+        value = dict((await fixture_call(session, "tests", {
             "project_path": str(project), "tests": ["com.example.rjany.ReuseTest"],
             "build_java_home": java, "java_home": java,
         })).structuredContent)
         with anyio.fail_after(180):
             while value.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.2)
-                value = dict((await session.call_tool("java_fast_test", {
+                value = dict((await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": value["test_run_id"],
                 })).structuredContent)
         assert value.get("passed") is True, value
@@ -240,21 +241,21 @@ public class ReuseTest {
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     try:
-                        launched = await call(session, "java_application", action="launch", **args)
+                        launched = await call(session, "app", action="launch", **args)
                         assert launched.get("ok") and launched.get("startup_state") == "ready", launched
                         assert get("/student") == "[]"
                         assert get("/jolink-reuse") == oracle.read_text()
-                        assert launched["jdt_bootstrap_build_kind"] == ["FULL", "INCREMENTAL", None][cycle]
-                        assert launched["jdt_bootstrap_reused"] is bool(cycle)
+                        assert launched.get("environment", {}).get("build_kind") == ["FULL", "INCREMENTAL", None][cycle]
+                        assert launched["environment"]["workspace_reused"] is bool(cycle)
                         if cycle == 1:
                             assert not launched.get("probe_cache_reused", False)
                         if cycle == 2:
-                            assert launched["probe_cache_reused"]
+                            assert launched["environment"]["probe_cache_reused"]
                         result = await run_test(session)
                         if cycle == 2:
-                            assert result["compiled_source_count"] == 0
+                            assert result["compiled"] == 0
                     finally:
-                        await call(session, "java_application", action="stop")
+                        await call(session, "app", action="stop")
             if cycle == 0:
                 pom = project / "pom.xml"
                 pom.write_text(pom.read_text() + "\n<!-- documentation changed -->\n")

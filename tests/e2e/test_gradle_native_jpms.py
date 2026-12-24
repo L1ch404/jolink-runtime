@@ -46,28 +46,28 @@ configurations.compileClasspath.attributes {
             with (tmp_path / f"server-{reopened}.log").open("w") as out:
                 async with open_mcp_session(out, environment=env) as session:
                     async def app_call(args):
-                        return await call_workflow(session, "java_application", args, tmp_path / "calls.jsonl")
+                        return await call_workflow(session, "app", args, tmp_path / "calls.jsonl")
                     async def check():
-                        result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ModuleTest"]), tmp_path / "calls.jsonl")
-                        assert result.get("passed") and result["tests"] == 1 and result["compile_backend"] == "gradle_native", result
+                        result = await call_workflow(session, "tests", dict(common, tests=["example.ModuleTest"]), tmp_path / "calls.jsonl")
+                        assert result.get("passed") and result["tests"] == 1 and result["environment"]["backend"] == "gradle_native", result
                         return result
                     try:
                         cold = await check()
                         if reopened:
-                            assert cold["compiled_source_count"] == 0
+                            assert cold["compiled"] == 0
                         started = await app_call(launch)
                         assert started.get("startup_state") == "ready", started
                         assert _http(port) == body("v2" if reopened else "v1")
-                        assert (await check())["compiled_source_count"] == 0
+                        assert (await check())["compiled"] == 0
                         if not reopened:
                             source.write_text(source.read_text().replace('return "v1";', 'return "v2";'))
-                            red = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ModuleTest"]))
-                            assert red.get("failed_count") == 1, red
+                            red = await call_workflow(session, "tests", dict(common, tests=["example.ModuleTest"]))
+                            assert red.get("failed") == 1, red
                             expected_file.write_text("v2")
                             await check()
                             assert _http(port) == body("v1")
                             updated = await app_call(dict(action="restart", timeout=30))
-                            assert updated.get("apply_method") == "hotswap" and _http(port) == body("v2"), updated
+                            assert updated.get("method") == "hotswap" and _http(port) == body("v2"), updated
                         else:
                             # Named modules cannot acquire a previously unknown
                             # package by putting files in an existing JVM's output.
@@ -76,7 +76,7 @@ configurations.compileClasspath.attributes {
                             new_class.write_text('package fresh; public class Next {public static String id(){return "v3";}}')
                             source.write_text(source.read_text().replace('return "v2";', 'return fresh.Next.id();'))
                             updated = await app_call(dict(action="restart", timeout=30))
-                            assert updated.get("apply_method") == "restart" and updated.get("pid") != started["pid"], updated
+                            assert updated.get("method") == "restart" and updated.get("pid") != started["pid"], updated
                             assert _http(port) == body("v3")
                     finally:
                         await app_call(dict(action="stop"))

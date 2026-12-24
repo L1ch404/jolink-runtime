@@ -269,31 +269,24 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                     if mode == "project":
                         assert compiler_pids, "Project launch must have initialized its JDT compiler"
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "EvaluationFixture",
+                        "action": "set_breakpoint", "class_name": "EvaluationFixture",
                         "line": source_line(SOURCE, "// evaluation breakpoint"),
                     }))
                     # These logical requests must not stop an invoked evaluator
                     # inside another method or while it catches an exception.
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "EvaluationFixture",
+                        "action": "set_breakpoint", "class_name": "EvaluationFixture",
                         "line": source_line(SOURCE, "// nested evaluation breakpoint"),
                     }))
                     assert_ok(await call_payload(session, {
-                        "action": "exception",
-                        "exception_class": "java.lang.IllegalStateException",
-                        "caught": True,
-                        "uncaught": True,
+                        "action": "watch_exception", "exception_class": "java.lang.IllegalStateException", "break_on":"both",
                     }))
 
                     for iteration in range(2):
                         response: dict[str, str] = {}
                         suspension: str | None = None
                         armed = assert_ok(await call_payload(session, {
-                            "action": "wait_event", "wait_mode": "arm", "timeout": 20,
+                            "action": "wait_event", "wait_mode": "arm", "timeout_seconds": 20,
                         }))
                         assert armed["status"] == "armed", armed
 
@@ -304,7 +297,7 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                             task_group.start_soon(request)
                             hit = assert_ok(await call_payload(session, {
                                 "action": "wait_event", "wait_mode": "await",
-                                "wait_handle": armed["wait_handle"], "timeout": 20,
+                                "wait_handle": armed["wait_handle"], "timeout_seconds": 20,
                             }))
                             assert hit["status"] == "breakpoint_hit", hit
                             suspension = hit["suspension_id"]
@@ -320,7 +313,7 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                             async def value(expression: str) -> Any:
                                 result = assert_ok(await evaluate(expression))
                                 assert result["status"] == "evaluated", result
-                                assert result["expression"] == expression, result
+                                assert "expression" not in result and result["suspension_id"] == suspension, result
                                 assert result["result"]["type"], result
                                 return result["result"]["value"]
 
@@ -434,7 +427,7 @@ def test_evaluate_live_frame_and_keep_debugging(tmp_path: Path, java_major: int,
                     if mode == "project":
                         assert _compiler_pids(started["pid"]) == compiler_pids
                 finally:
-                    await call_payload(session, {"action": "cleanup_debug_state"})
+                    await call_payload(session, {"action": "cleanup"})
                     await call_payload(session, {"action": "detach" if mode == "attach" else "stop"})
 
     if mode != "attach":
@@ -481,13 +474,12 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                         "ready_port": port, "jdwp_port": reserve_local_port(),
                     }))
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint", "bp_action": "set",
-                        "class_pattern": "EvaluationFixture",
+                        "action": "set_breakpoint", "class_name": "EvaluationFixture",
                         "line": source_line(SOURCE, "// evaluation breakpoint"),
                     }))
                     response: dict[str, str] = {}
                     armed = assert_ok(await call_payload(session, {
-                        "action": "wait_event", "wait_mode": "arm", "timeout": 20,
+                        "action": "wait_event", "wait_mode": "arm", "timeout_seconds": 20,
                     }))
                     assert armed["status"] == "armed", armed
 
@@ -498,7 +490,7 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                         task_group.start_soon(request)
                         hit = assert_ok(await call_payload(session, {
                             "action": "wait_event", "wait_mode": "await",
-                            "wait_handle": armed["wait_handle"], "timeout": 20,
+                            "wait_handle": armed["wait_handle"], "timeout_seconds": 20,
                         }))
                         assert hit["status"] == "breakpoint_hit", hit
                         args = {"action": "evaluate", "suspension_id": hit["suspension_id"]}
@@ -507,7 +499,7 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                             # tiny timeout observes target execution, not startup.
                             assert_ok(await call_payload(session, {**args, "expression": "count"}))
                             timed_out = await call_payload(session, {
-                                **args, "expression": "slow()", "timeout": 0.1,
+                                **args, "expression": "slow()", "timeout_seconds": 0.1,
                             })
                             assert timed_out.get("ok") is False, timed_out
                             assert timed_out["error_code"] == "EVALUATION_OUTCOME_UNKNOWN", timed_out
@@ -520,13 +512,13 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                             # original invocation; never submit the expression again.
                             await anyio.sleep(1)
                         finally:
-                            assert_ok(await call_payload(session, {"action": "cleanup_debug_state"}))
+                            assert_ok(await call_payload(session, {"action": "cleanup"}))
                     assert response["body"] == "4|5|alice|7", response
                     assert await anyio.to_thread.run_sync(_http_get, port, "/stats") == "1"
                     assert await anyio.to_thread.run_sync(_http_get, port) == "4|5|alice|7"
                     assert await anyio.to_thread.run_sync(_http_get, port, "/stats") == "1"
                 finally:
-                    await call_payload(session, {"action": "cleanup_debug_state"})
+                    await call_payload(session, {"action": "cleanup"})
                     await call_payload(session, {"action": "stop"})
 
     anyio.run(scenario)

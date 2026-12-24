@@ -1,4 +1,5 @@
 """Exercise the actual JUnit 3.8 runtime, not JUnit 4's compatibility classes."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -39,14 +40,14 @@ public class SuiteTest extends junit.framework.TestCase { public static junit.fr
                     args = dict(project_path=str(root), tests=list(selectors), java_home=str(java),
                                 build_java_home=str(java), timeout=30)
                     if settings: args["maven_settings"]=settings
-                    result = await call_workflow(session,"java_fast_test",args)
+                    result = await call_workflow(session,"tests",args)
                     assert result.get("test_run_id"),result
-                    return dict((await session.call_tool("java_fast_test",dict(action="result", test_run_id=result["test_run_id"]))).structuredContent)
+                    return dict((await fixture_call(session, "tests",dict(action="result", test_run_id=result["test_run_id"]))).structuredContent)
                 for sel in ("repro.SuiteTest", "repro.SmokeTest#testPass"):
                     result = await run(sel)
                     assert result.get("passed") and result["framework"]=="junit3" and result["tests"]==1,result
                 red = await run("repro.SmokeTest")
-                assert not red.get("passed") and (red["tests"],red["passed_count"],red["failed_count"])==(3,1,2), red
-                assert {f["exception"] for f in red["failed_tests"]}=={"junit.framework.AssertionFailedError","java.lang.IllegalStateException"},red
+                assert not red.get("passed") and (red["tests"],red["passed_count"],red["failed"])==(3,1,2), red
+                assert {f["exception"] for f in red["failures"]}=={"junit.framework.AssertionFailedError","java.lang.IllegalStateException"},red
                 assert not (await run("repro.SmokeTest#helper")).get("passed")
     anyio.run(check)

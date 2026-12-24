@@ -44,11 +44,7 @@ from jolink_runtime.launch.gradle_probe import (
     gradle_configuration_environment_names,
     gradle_configuration_inputs,
 )
-from jolink_runtime.server.tool_schema import (
-    JAVA_APPLICATION_INPUT_SCHEMA,
-    JAVA_DEBUGGER_INPUT_SCHEMA,
-    JAVA_FAST_TEST_INPUT_SCHEMA,
-)
+from jolink_runtime.server.tool_schema import SCHEMAS
 
 
 def test_fast_test_assets_are_locked_java8_bytecode() -> None:
@@ -517,21 +513,11 @@ def test_fast_test_accepts_shared_test_compile_source_target_encoding() -> None:
 
 
 def test_fast_test_schema_exposes_independent_test_intent() -> None:
-    actions = JAVA_FAST_TEST_INPUT_SCHEMA["properties"]["action"]["enum"]
-    assert actions == ["run", "cancel", "result"]
-    assert "test" not in JAVA_APPLICATION_INPUT_SCHEMA["properties"]["action"]["enum"]
-    assert "tests" not in JAVA_APPLICATION_INPUT_SCHEMA["properties"]
-    assert "tests" in JAVA_FAST_TEST_INPUT_SCHEMA["properties"]
-    assert JAVA_FAST_TEST_INPUT_SCHEMA["properties"]["build_system"][
-        "enum"
-    ] == ["maven", "gradle"]
-    assert "build_system" not in JAVA_DEBUGGER_INPUT_SCHEMA["properties"]
-    assert "test_run_id" in JAVA_FAST_TEST_INPUT_SCHEMA["properties"]
-    assert "test_run_id" not in JAVA_DEBUGGER_INPUT_SCHEMA["properties"]
-    description = JAVA_FAST_TEST_INPUT_SCHEMA["properties"]["project_path"][
-        "description"
-    ]
-    assert "Gradle Wrapper" in description
+    assert "tests" in SCHEMAS["java_run_tests"]["required"]
+    assert "tests" not in SCHEMAS["java_start_app"]["properties"]
+    assert "build_system" in SCHEMAS["java_project_config"]["properties"]
+    assert "test_run_id" in SCHEMAS["java_cancel_tests"]["required"]
+    assert "test_run_id" not in SCHEMAS["java_debugger"]["properties"]
 
 
 def test_runtime_status_exposes_headless_fast_test_state() -> None:

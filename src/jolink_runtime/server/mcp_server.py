@@ -14,31 +14,24 @@ from typing import Any, Protocol
 import anyio
 import mcp.types as types
 from anyio.lowlevel import checkpoint_if_cancelled
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import ValidationError
 from mcp.server.lowlevel import Server
 
 from .. import __version__
 from ..core.dispatcher import Dispatcher, runtime_operation
 from ..core.json_values import json_values
 from ..core.wait_state import WaitControl
-from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload, explicit_jdk_failure
+from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload
 from ..launch.application_wait import WAIT_NEXT_STEP
 from .http_trigger import (
     HTTPTriggerControl,
     HTTPTriggerValidationError,
     parse_http_trigger,
 )
-from .tool_schema import (
-    JAVA_APPLICATION_INPUT_SCHEMA,
-    JAVA_DEBUGGER_INPUT_SCHEMA,
-    JAVA_FAST_TEST_INPUT_SCHEMA,
-    JAVA_PROCESSES_INPUT_SCHEMA,
-    JAVA_RUNTIME_INPUT_SCHEMA,
-    JAVA_STATUS_INPUT_SCHEMA,
-    get_mcp_tools,
-    ignored_arguments,
-)
+from ..launch.fast_test_manager import FastTestManagerError
+from ..launch.project_config import ProjectConfigError, ProjectSettings, entry
+from .requests import Request, START, RESTART, RUN, APPLY, STOP
+from .responses import present, missing, take, application, pending
+from .tool_schema import SCHEMAS, get_mcp_tools
 
 
 logger = logging.getLogger(__name__)
@@ -52,30 +45,7 @@ _NO_ACTIVE_SUSPENSION_NEXT_STEP = (
     "status='armed', then call wait_event with wait_mode='await' using the "
     "returned wait_handle."
 )
-SERVER_INSTRUCTIONS = (
-    "Use java_fast_test for selected Java tests without an application launch; "
-    "use java_application for application lifecycle and compile-aware restart, and "
-    "java_status for process, test, "
-    "state, and log observations, and java_debugger for breakpoints and runtime inspection. "
-    "Before applying edited code to a running application, prefer an explicit "
-    "Fast Test for supported Maven/Gradle projects and JUnit/TestNG tests. "
-    "After inspecting a suspension, always call resume or cleanup_debug_state."
-)
-
-_TOOL_INPUT_SCHEMAS = {
-    "java_application": JAVA_APPLICATION_INPUT_SCHEMA,
-    "java_fast_test": JAVA_FAST_TEST_INPUT_SCHEMA,
-    "java_status": JAVA_STATUS_INPUT_SCHEMA,
-    "java_debugger": JAVA_DEBUGGER_INPUT_SCHEMA,
-    # Hidden lineage aliases remain accepted by the Python boundary and
-    # differential tests, but tools/list exposes only the product surface.
-    "java_runtime": JAVA_RUNTIME_INPUT_SCHEMA,
-    "java_processes": JAVA_PROCESSES_INPUT_SCHEMA,
-}
-_TOOL_VALIDATORS = {
-    name: Draft202012Validator(schema)
-    for name, schema in _TOOL_INPUT_SCHEMAS.items()
-}
+SERVER_INSTRUCTIONS = "For verification, prefer java_run_tests when tests cover the change. Use detail for more evidence. Resume or clean up every suspension. Do not resubmit pending or uncertain operations."
 
 
 def _is_runtime_tool(name: str) -> bool:
@@ -128,66 +98,6 @@ class DispatchesRuntimeTools(Protocol):
         timeout: float | None = None,
     ) -> bool:
         ...
-
-
-def _validation_argument(
-    error: ValidationError,
-    arguments: dict[str, Any],
-) -> str | None:
-    path = [str(part) for part in error.absolute_path]
-    if error.validator == "required":
-        container: Any = arguments
-        for part in path:
-            if not isinstance(container, dict):
-                break
-            container = container.get(part)
-        missing = [
-            name
-            for name in error.validator_value
-            if not isinstance(container, dict) or name not in container
-        ]
-        if missing:
-            path.append(str(missing[0]))
-    if not path:
-        return None
-    # Header names are user-controlled.  The field location is enough to
-    # correct a type error without copying a potentially sensitive name.
-    if len(path) > 2 and path[:2] == ["http_trigger", "headers"]:
-        path = ["http_trigger", "headers", "<header>"]
-    return ".".join(path)
-
-
-def _invalid_argument_payload(
-    error: ValidationError,
-    arguments: dict[str, Any],
-) -> dict[str, Any]:
-    argument = _validation_argument(error, arguments)
-    payload: dict[str, Any] = {
-        "ok": False,
-        "error": (
-            f"Invalid value for {argument}."
-            if argument is not None
-            else "Invalid tool arguments."
-        ),
-        "error_code": "INVALID_ARGUMENT",
-        "retryable": True,
-    }
-    if argument is not None:
-        payload["argument"] = argument
-    payload["validation_rule"] = str(error.validator)
-    if error.validator in {
-        "type",
-        "minimum",
-        "maximum",
-        "minLength",
-        "maxLength",
-        "minItems",
-        "maxItems",
-        "minProperties",
-        "maxProperties",
-    }:
-        payload["expected"] = error.validator_value
-    return payload
 
 
 def _argument_parsing_error_payload(_error: Exception) -> dict[str, Any]:
@@ -246,7 +156,7 @@ def _active_waiter_payload(control: WaitControl) -> dict[str, Any]:
         "wait_phase": control.phase,
         "suggested_next_step": (
             "Call wait_event with wait_mode='await' and this wait_handle, "
-            "or call cleanup_debug_state to cancel it safely."
+            "or call java_debugger(action='cleanup') to cancel it safely."
         ),
     }
     if control.armed_at is not None:
@@ -310,7 +220,7 @@ def _trigger_failed_payload(
         "suggested_next_step": (
             (
                 "The request was not sent. The application may still be starting; "
-                "keep the JVM running and call status to check startup_state. "
+                "keep the JVM running and call java_status to check startup_state. "
                 "If readiness is unverified, verify the service port and "
                 "configure ready_port on a future run/restart. "
                 "After startup_state is ready, start a new wait_event "
@@ -349,11 +259,11 @@ def _application_not_ready_payload(
         "http_trigger_sent": False,
         "next_action": "status",
         "suggested_next_step": (
-            "Call status until the project launch has produced a running "
+            "Call java_status until the project launch has produced a running "
             "application, then retry the wait_event observation."
             if not has_process
             else (
-                "Keep the application running and call status until "
+                "Keep the application running and call java_status until "
                 "startup_state is ready, then retry the wait_event observation."
             )
         ),
@@ -462,6 +372,8 @@ class RuntimeMCPBoundary:
     ) -> None:
         self.dispatcher = dispatcher if dispatcher is not None else Dispatcher()
         self.session_key = session_key
+        self._settings = ProjectSettings()
+        self._operations = {}
         self._call_lock = anyio.Lock()
         self._shutdown_lock = anyio.Lock()
         self._state_lock = threading.Lock()
@@ -525,28 +437,119 @@ class RuntimeMCPBoundary:
         *,
         request_id: str | None = None,
     ) -> types.CallToolResult:
-        """Ignore unused top-level fields and annotate this call's response only."""
-        args = dict(arguments or {})
-        schema = _TOOL_INPUT_SCHEMAS.get(name)
-        if schema is None:
+        """Only V2 is advertised and accepted; dispatch existing internal runtime actions."""
+        if name not in SCHEMAS:
             raise ValueError(f"Unknown tool: {name}")
-        ignored = ignored_arguments(name, args, schema)
-        for key in ignored:
-            args.pop(key)
+        request = Request(name, dict(arguments or {}))
         try:
-            result = await self._call_tool(name, args, request_id=request_id)
+            payload = await self._invoke(request, request_id)
+        except FastTestManagerError as error:
+            payload = {"ok": False, "error_code": error.error_code, "error": str(error), **error.context}
+        except ProjectConfigError:
+            payload = {
+                "ok": False, "error_code": "PROJECT_CONFIG_UNAVAILABLE",
+                "error": "The saved project settings are malformed.",
+                "suggested_next_step": (
+                    'Restore the project settings or use java_project_config with the same project_path, '
+                    'scope="project" and reset=["all"] to discard saved settings and remembered defaults.'
+                ),
+            }
+        except (OSError, json.JSONDecodeError) as error:
+            payload = {"ok": False, "error_code": "PROJECT_CONFIG_UNAVAILABLE", "error": str(error)}
         except Exception as error:
-            result = _call_tool_result(_execution_error_payload(error, name))
-        debug_failure = result.isError and (name == "java_debugger" or (
-            name == "java_application" and args.get("action") in ("attach", "detach")))
-        if not ignored and not debug_failure:
-            return result
-        payload = dict(result.structuredContent or {})
-        if debug_failure:
-            payload = debugger_failure(args.get("action"), payload)
-        if ignored:
-            payload["ignored_arguments"] = ignored
+            payload = _execution_error_payload(error, name)
+        if request.ignored:
+            payload["ignored_arguments"] = request.ignored
         return _call_tool_result(payload)
+
+    def _current_runtime(self):
+        sessions = getattr(self.dispatcher, "sessions", None)
+        return sessions.get_existing_runtime(self.session_key) if sessions is not None else None
+
+    async def _invoke(self, request, request_id):
+        name, args = request.name, request.args
+        if self._closing:
+            return _closing_payload()
+        async with self._call_lock:
+            runtime = self._current_runtime()
+            command = await anyio.to_thread.run_sync(request.prepare, self._settings, runtime)
+            if isinstance(command, dict):
+                return command
+            if name == "java_status" and (rid := args.get("reload_id")):
+                waiter = runtime and runtime._jdt_reload_service.restart_waiter({"reload_id": rid})
+                if not waiter:
+                    return missing("reload")
+                if waiter.pending():
+                    return pending(dict(ok=True, status="updating", reload_id=rid), reload_id=rid)
+                data = waiter.result()
+                self._restore_request(request, data)
+                return application(data, request)
+            if ((name == "java_status" and "test_run_id" in args) or
+                    (name == "java_logs" and args.get("source") == "test")):
+                if runtime is None:
+                    return missing("test_run")
+                logs = name == "java_logs"
+                data = await anyio.to_thread.run_sync(lambda: runtime._fast_tests.result(
+                    args.get("test_run_id"), output=logs, tail=args.get("tail", 50)))
+                if logs:
+                    data = {"ok":True, **take(data,"test_run_id","output","output_truncated",
+                                              "output_unavailable","log_files","project_path","status")}
+                self._restore_request(request, data)
+                return present(data, request)
+        internal, params = command
+        raw = await self._call_tool(internal, params, request_id=request_id, request=request)
+        data = dict(raw.structuredContent or {})
+        if name == "java_debugger" and raw.isError:
+            data = debugger_failure(params.get("action"), data)
+        if name in (START, RUN, RESTART, APPLY) and request.root:
+            # Only keep the options used for successful project defaults, never the payload.
+            request.args = take(args, "ready_port","gradle_test_task")
+            request.target = None
+            for key in ("test_run_id", "reload_id", "attempt_id"):
+                if ident := data.get(key):
+                    self._operations[key] = (ident, request)
+                    break
+            self._remember(request, data)
+        if name == "java_status":
+            self._restore_request(request, data)
+            if test := data.get("fast_test"):
+                self._restore_request(request, test)
+        return present(data, request)
+
+    def _restore_request(self, request, data):
+        for key, (ident, owner) in self._operations.items():
+            if data.get(key) != ident:
+                continue
+            self._remember(owner, data)
+            if request.args.get(key) == ident:
+                request.config, request.sources = owner.config, owner.sources
+
+    def _remember(self, request, data):
+        if request.remembered or not data.get("ok", True):
+            return
+        if request.name == RUN and data.get("passed"):
+            fields = take(request.args, "gradle_test_task")
+        elif request.name in (START, RESTART) and data.get("startup_state") in ("ready", "unverified"):
+            target = entry(request.config)
+            fields = {k: v for k, v in target.items() if request.name == START and request.sources.get(k) in ("request", "idea")}
+            if data["startup_state"] == "ready":
+                fields.update(take(request.args, "ready_port"))
+            if any(request.sources.get(k) == "session" for k in target):
+                return
+        else:
+            return
+        request.remembered = True
+        if not fields or request.sources.get("build_system") == "session":
+            return
+        try:
+            # A restart inherits its entry; it cannot choose a new project default.
+            if request.name == RESTART:
+                saved, _ = self._settings.effective(request.root, scope="project")
+                if entry(saved) != target:
+                    return
+            self._settings.change(request.root, fields, remember=True)
+        except (ValueError, OSError):
+            logger.warning("project_config.remember_failed")
 
     async def _call_tool(
         self,
@@ -554,6 +557,7 @@ class RuntimeMCPBoundary:
         arguments: dict[str, Any] | None,
         *,
         request_id: str | None = None,
+        request: Request | None = None,
     ) -> types.CallToolResult:
         call_started = time.monotonic()
         application_wait = None
@@ -561,29 +565,11 @@ class RuntimeMCPBoundary:
             if self._closing:
                 return _call_tool_result(_closing_payload())
 
-        validator = _TOOL_VALIDATORS.get(name)
-        if validator is None:
-            raise ValueError(f"Unknown tool: {name}")
-
         args = dict(arguments or {})
-        validation_errors = sorted(
-            validator.iter_errors(args),
-            key=lambda item: tuple(str(part) for part in item.absolute_path),
-        )
-        if validation_errors:
-            return _call_tool_result(
-                _invalid_argument_payload(validation_errors[0], args)
-            )
-
         operation = runtime_operation(name, args)
         wait_for_application = (
             name in {"java_application", "java_fast_test"} and operation in {"run", "restart", "test"}
         )
-        if wait_for_application and ("java_home" in args or "build_java_home" in args):
-            failure = await anyio.to_thread.run_sync(explicit_jdk_failure, name, args)
-            if failure:
-                return _call_tool_result(failure)
-
         if (
             _is_debugger_tool(name)
             and args.get("http_trigger") is not None
@@ -610,6 +596,10 @@ class RuntimeMCPBoundary:
                     if self._closing or self._closed:
                         return _call_tool_result(_closing_payload())
 
+                if request and request.name in (STOP, APPLY, RESTART) and request.root:
+                    if getattr(self._current_runtime(), "_last_project_request", None) is not request.target:
+                        request.issue("project_path","conflict","The active project changed before dispatch.")
+                        return _call_tool_result(request.error())
                 if _is_runtime_tool(name):
                     active = self._active_background_waiter()
                     action = operation
@@ -700,16 +690,17 @@ class RuntimeMCPBoundary:
         except (TypeError, ValueError) as error:
             payload = _argument_parsing_error_payload(error)
         except Exception as error:
-            payload = _execution_error_payload(error, name)
+            payload = _execution_error_payload(error, request.name if request else name)
 
         payload = _normalize_mcp_payload(name, args, payload)
         if name == "java_application":
-            payload.pop("compile_details", None)  # Available on java_status(details=true).
             if failure := payload.get("launch_error"):
                 failure = dict(failure)
-                failure.pop("compile_details", None)
+                if not request or not request.detail:
+                    failure.pop("compile_details", None)
                 if diagnostic := failure.get("diagnostic"):
-                    failure.pop("native_failure", None)
+                    if not request or not request.detail:
+                        failure.pop("native_failure", None)
                     failure.pop("bootstrap_log_tail", None)
                     failure = {"diagnostic": diagnostic, **failure}
                 payload["launch_error"] = failure
@@ -1576,7 +1567,7 @@ class RuntimeMCPBoundary:
                         "wait_phase": control.phase,
                         "suggested_next_step": (
                             "Call wait_event with wait_mode='await' and the same "
-                            "wait_handle again, or call cleanup_debug_state to cancel it."
+                            "wait_handle again, or call java_debugger(action='cleanup') to cancel it."
                         ),
                     }
                     return _call_tool_result(

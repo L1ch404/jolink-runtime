@@ -133,9 +133,10 @@ def test_fast_test_keeps_runner_error_without_requesting_upstream_tests(tmp_path
 
     class FailedRunner:
         async def call_tool(self, tool, args):
-            if args.get("action") != "result":
+            if tool == "java_run_tests":
                 assert args["tests"] == [case.test]
-                return SimpleNamespace(structuredContent={"test_run_id": "test_1"})
+                return SimpleNamespace(structuredContent={"test_run_id": "test_1", "status":"running"})
+            assert tool == "java_status" and args == {"detail":True, "test_run_id":"test_1"}
             return SimpleNamespace(structuredContent={
                 "status": "failed", "error_code": "TEST_RUNNER_FAILED",
                 "error_type": "java.lang.ClassNotFoundException", "message": "pkg.Missing",
@@ -152,8 +153,8 @@ def test_outer_timeout_preserves_current_gradle_stage_without_overriding_test_ja
     log.write_text("gradle.phase operation=old stage=settings\n")
     class Slow:
         async def call_tool(self, tool, args):
-            assert args["test_task"] == "testJava25" and "java_home" not in args
-            assert args["build_java_home"] == str(tmp_path)
+            assert args["gradle_test_task"] == "testJava25" and "java_home" not in args
+            assert tool == "java_run_tests" and "build_jdk_home" not in args
             with log.open("a") as f:
                 f.write("gradle.phase operation=gradle_fast_test_bootstrap stage=dependency_resolution\n")
             await asyncio.Event().wait()
@@ -350,3 +351,22 @@ def test_resume_retries_only_failures_and_reports_each_project_once(tmp_path, mo
     assert json.loads(next((tmp_path / "previous").rglob("result.json")).read_text())["status"] == "blocked"
     with pytest.raises(SystemExit):
         cli.main(cmd + ["--resume", "--rounds", "1"])
+
+
+def test_release_metrics_keep_historical_columns_from_compact_evidence(tmp_path):
+    log = tmp_path / "mcp.log"
+    log.touch()
+    class Session:
+        async def call_tool(self, tool, args):
+            assert tool == "java_run_tests" and args["detail"]
+            return SimpleNamespace(structuredContent={
+                "status":"completed","passed":True,"passed_count":3,"tests":4,"failed":0,
+                "skipped":1,"elapsed_ms":40,"compiled":0,"environment":{"backend":"jdt"},
+                "timing_ms":{"bootstrap":12,"test":7,"runner":17},
+            })
+    row = asyncio.run(fast_test(Session(), example(), tmp_path, tmp_path,
+                             SimpleNamespace(pid=os.getpid()), log, SimpleNamespace(timeout=5)))
+    assert row["passed"] and row["compile_backend"]=="jdt" and row["compiled_source_count"]==0
+    assert (row["skipped_count"], row["failed_count"]) == (1,0)
+    assert (row["total_ms"],row["bootstrap_ms"],row["runner_ms"],row["test_ms"]) == (40,12,17,7)
+    assert "compile_ms" not in row

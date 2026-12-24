@@ -58,7 +58,7 @@ class LaunchPipelineFailure(RuntimeError):
         return cls(LaunchErrorCode.JVM_START_FAILED,
                    str(error) if error else "The application exited before readiness was observed.",
                    retryable=True, context=details,
-                   suggested_next_step="Cleanup is unsettled. Call stop before launching again."
+                   suggested_next_step="Cleanup is unsettled. Call java_stop_app before launching again."
                    if details.get("cleanup_settled") is False else None)
 
 
@@ -185,7 +185,7 @@ class LaunchContext:
                 "The supervised build process tree did not settle.",
                 retryable=True,
                 suggested_next_step=(
-                    "Call stop to retry exact process-tree cleanup. Retry "
+                    "Call java_stop_app to retry exact process-tree cleanup. Retry "
                     "run only after status no longer reports a running build."
                 ),
                 context={
@@ -267,8 +267,8 @@ class LaunchController:
                     error_code = LaunchErrorCode.RUNTIME_ALREADY_RUNNING
                     error = "A managed Runtime is already running."
                     next_step = (
-                        "Call status to inspect the current Runtime, or call "
-                        "restart to replace it explicitly."
+                        "Call java_status to inspect the current Runtime, or call "
+                        "java_restart_app to replace it explicitly."
                     )
                 else:
                     error_code = (
@@ -276,8 +276,8 @@ class LaunchController:
                     )
                     error = "A project launch is already in progress."
                     next_step = (
-                        "Call status to observe the current attempt, or call "
-                        "restart to replace it explicitly."
+                        "Call java_status to observe the current attempt, or call "
+                        "java_restart_app to replace it explicitly."
                     )
                 raise LaunchControlError(
                     launch_rejection(
@@ -334,7 +334,7 @@ class LaunchController:
                     ),
                     retryable=True,
                     suggested_next_step=(
-                        "Call stop again or restart the Runtime server before "
+                        "Call java_stop_app again or restart the Runtime server before "
                         "starting another project launch."
                     ),
                     context={

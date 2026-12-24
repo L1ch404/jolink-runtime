@@ -44,9 +44,9 @@ def _text_payload(result: types.CallToolResult) -> dict[str, Any]:
 
 
 def test_server_instructions_cover_tools_and_suspension_cleanup() -> None:
-    for tool in ("java_application", "java_fast_test", "java_debugger", "java_status"):
-        assert tool in SERVER_INSTRUCTIONS
-    assert "resume" in SERVER_INSTRUCTIONS and "cleanup_debug_state" in SERVER_INSTRUCTIONS
+    assert "java_run_tests" in SERVER_INSTRUCTIONS
+    assert "suspension" in SERVER_INSTRUCTIONS
+    assert "java_application" not in SERVER_INSTRUCTIONS
 
 
 def test_success_returns_json_text_and_structured_content() -> None:
@@ -55,7 +55,7 @@ def test_success_returns_json_text_and_structured_content() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> types.CallToolResult:
-        return await boundary.call_tool("java_runtime", {"action": "status"})
+        return await boundary._call_tool("java_runtime", {"action": "status"})
 
     result = anyio.run(scenario)
 
@@ -77,7 +77,7 @@ def test_runtime_ok_false_maps_to_mcp_is_error_true() -> None:
     boundary = RuntimeMCPBoundary(_FakeDispatcher(payload))
 
     async def scenario() -> types.CallToolResult:
-        return await boundary.call_tool(
+        return await boundary._call_tool(
             "java_runtime",
             {"action": "resume", "suspension_id": "susp_missing"},
         )
@@ -99,7 +99,7 @@ def test_partial_or_unavailable_observation_is_not_a_tool_error() -> None:
         boundary = RuntimeMCPBoundary(_FakeDispatcher(payload))
 
         async def scenario() -> types.CallToolResult:
-            return await boundary.call_tool(
+            return await boundary._call_tool(
                 "java_runtime",
                 {"action": "variables"},
             )
@@ -121,7 +121,7 @@ def test_no_active_suspension_gets_two_phase_mcp_guidance() -> None:
     async def scenario(action: str) -> types.CallToolResult:
         return await RuntimeMCPBoundary(
             _FakeDispatcher(lineage_payload)
-        ).call_tool("java_runtime", {"action": action})
+        )._call_tool("java_runtime", {"action": action})
 
     for action in ("variables", "resume"):
         result = anyio.run(scenario, action)
@@ -190,7 +190,7 @@ def test_variables_observation_state_is_derived_from_value_states() -> None:
     ) -> types.CallToolResult:
         return await RuntimeMCPBoundary(
             _FakeDispatcher(payload)
-        ).call_tool("java_runtime", {"action": "variables"})
+        )._call_tool("java_runtime", {"action": "variables"})
 
     for payload, expected in cases:
         result = anyio.run(scenario, payload)
@@ -219,7 +219,7 @@ def test_empty_variables_are_complete_only_when_runtime_read_succeeded() -> None
     ) -> types.CallToolResult:
         return await RuntimeMCPBoundary(
             _FakeDispatcher(payload)
-        ).call_tool("java_runtime", {"action": "variables"})
+        )._call_tool("java_runtime", {"action": "variables"})
 
     complete_result = anyio.run(scenario, complete)
     unavailable_result = anyio.run(scenario, incomplete)
@@ -236,7 +236,7 @@ def test_java_processes_payload_without_ok_remains_successful() -> None:
     boundary = RuntimeMCPBoundary(_FakeDispatcher(payload))
 
     async def scenario() -> types.CallToolResult:
-        return await boundary.call_tool("java_processes", {})
+        return await boundary._call_tool("java_processes", {})
 
     result = anyio.run(scenario)
 
@@ -249,11 +249,8 @@ def test_schema_validation_returns_structured_invalid_argument_error() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> tuple[types.CallToolResult, types.CallToolResult]:
-        missing = await boundary.call_tool("java_runtime", {})
-        wrong_type = await boundary.call_tool(
-            "java_runtime",
-            {"action": "status", "max_value_depth": "deep"},
-        )
+        missing = await boundary.call_tool("java_debugger", {})
+        wrong_type = await boundary.call_tool("java_status", {"detail": "deep"})
         return missing, wrong_type
 
     missing, wrong_type = anyio.run(scenario)
@@ -263,7 +260,7 @@ def test_schema_validation_returns_structured_invalid_argument_error() -> None:
     assert missing.structuredContent["argument"] == "action"
     assert wrong_type.isError is True
     assert wrong_type.structuredContent["error_code"] == "INVALID_ARGUMENT"
-    assert wrong_type.structuredContent["argument"] == "max_value_depth"
+    assert wrong_type.structuredContent["argument"] == "detail"
     assert dispatcher.calls == []
 
 
@@ -273,7 +270,7 @@ def test_dispatcher_argument_parse_errors_are_structured() -> None:
     )
 
     async def scenario() -> types.CallToolResult:
-        return await boundary.call_tool("java_runtime", {"action": "status"})
+        return await boundary._call_tool("java_runtime", {"action": "status"})
 
     result = anyio.run(scenario)
 
@@ -288,7 +285,7 @@ def test_unexpected_dispatcher_errors_are_structured() -> None:
     )
 
     async def scenario() -> types.CallToolResult:
-        return await boundary.call_tool("java_runtime", {"action": "status"})
+        return await boundary._call_tool("java_runtime", {"action": "status"})
 
     result = anyio.run(scenario)
 

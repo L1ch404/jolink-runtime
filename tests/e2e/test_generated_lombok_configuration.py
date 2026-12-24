@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -185,18 +186,18 @@ def test_generated_config_crosses_test_launch_restart_and_reopen(tmp_path, syste
 
     async def application(session, arguments, *, ok=True):
         async def call(tool, args):
-            value = dict((await session.call_tool(tool, args)).structuredContent)
+            value = dict((await fixture_call(session, tool, args)).structuredContent)
             with transcript.open("a", encoding="utf-8") as output:
                 output.write(json.dumps(dict(tool=tool, arguments=args, result=value)) + "\n")
             return value
-        result = await call("java_application", arguments)
+        result = await call("app", arguments)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 status = await call("java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok") is ok, result
         return result
 
@@ -208,16 +209,16 @@ def test_generated_config_crosses_test_launch_restart_and_reopen(tmp_path, syste
                          java_home=str(java), build_java_home=str(java), timeout=30)
         if "maven_settings" in launch:
             arguments["maven_settings"] = launch["maven_settings"]
-        result = dict((await session.call_tool("java_fast_test", arguments)).structuredContent)
+        result = dict((await fixture_call(session, "tests", arguments)).structuredContent)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = dict((await session.call_tool("java_fast_test", dict(
+                result = dict((await fixture_call(session, "tests", dict(
                     action="result", test_run_id=result["test_run_id"]))).structuredContent)
-        result = dict((await session.call_tool("java_fast_test", dict(
+        result = dict((await fixture_call(session, "tests", dict(
             action="result", test_run_id=result["test_run_id"]))).structuredContent)
         with transcript.open("a", encoding="utf-8") as output:
-            output.write(json.dumps(dict(tool="java_fast_test", arguments=arguments, result=result)) + "\n")
+            output.write(json.dumps(dict(tool="tests", arguments=arguments, result=result)) + "\n")
         assert result.get("ok") is False and result.get("error_code") == "JDT_TEST_COMPILE_FAILED", result
         assert result.get("error_count", 0) > 0 and result.get("diagnostics"), result
 
@@ -225,33 +226,33 @@ def test_generated_config_crosses_test_launch_restart_and_reopen(tmp_path, syste
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] > 0
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] > 0
+                    assert (await tests(session))["compiled"] == 0
                     await application(session, launch)
                     assert _http(port) == "generated.Bean|before"
                     source.write_text(INPUT.replace('"before"', '"after"'), encoding="utf-8")
                     expected.write_text("generated.Bean|after\nvoid", encoding="utf-8")
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert (await tests(session))["compiled"] > 0
                     assert _http(port) == "generated.Bean|before", "Fast Test must not publish to the running app"
                     changed = await application(session, dict(action="restart", timeout=30))
-                    assert changed["apply_method"] == "hotswap", changed
+                    assert changed["method"] == "hotswap", changed
                     assert _http(port) == "generated.Bean|after"
 
                     # Only generated-source configuration changes; all Java stays identical.
                     java_before = {str(p): p.read_bytes() for p in (project / "src").rglob("*.java")}
                     main_config.write_text("lombok.accessors.chain=false\n", encoding="utf-8")
                     expected.write_text("void|after\nvoid", encoding="utf-8")
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert (await tests(session))["compiled"] > 0
                     assert _http(port) == "generated.Bean|after"
                     changed = await application(session, dict(action="restart", timeout=30))
-                    assert changed["apply_method"] == "restart", changed
-                    assert changed["compiled_source_count"] > 0
+                    assert changed["method"] == "restart", changed
+                    assert changed["compiled"] > 0
                     assert _http(port) == "void|after"
                     test_config.write_text("lombok.accessors.chain=true\n", encoding="utf-8")
                     expected.write_text("void|after\ngenerated.TestBean", encoding="utf-8")
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert (await tests(session))["compiled"] > 0
                     assert _http(port) == "void|after"
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     if system == "maven" and layout == "custom":
                         main_config.write_text("lombok.accessors.chain=false\nlombok.accessors.fluent=true\n", encoding="utf-8")
                         await rejected_tests(session)
@@ -259,7 +260,7 @@ def test_generated_config_crosses_test_launch_restart_and_reopen(tmp_path, syste
                         assert broken.get("error_code") == "JDT_COMPILE_FAILED" and broken.get("applied") is False, broken
                         assert _http(port) == "void|after", "Compile failure must not publish problem classes"
                         main_config.write_text("lombok.accessors.chain=false\n", encoding="utf-8")
-                        assert (await tests(session))["compiled_source_count"] > 0
+                        assert (await tests(session))["compiled"] > 0
                         await application(session, dict(action="restart", timeout=30))
                         assert _http(port) == "void|after"
                     assert {str(p): p.read_bytes() for p in (project / "src").rglob("*.java")} == java_before
@@ -273,10 +274,10 @@ def test_generated_config_crosses_test_launch_restart_and_reopen(tmp_path, syste
                 async with open_mcp_session(log, environment=env) as session:
                     try:
                         result = await tests(session)
-                        assert (result["compiled_source_count"] == 0) is (phase == "unchanged"), result
+                        assert (result["compiled"] == 0) is (phase == "unchanged"), result
                         started = await application(session, launch)
-                        assert started["jdt_bootstrap_reused"] is True, started
-                        assert started["jdt_bootstrap_build_kind"] == (None if phase == "unchanged" else "INCREMENTAL"), started
+                        assert started["environment"]["workspace_reused"] is True, started
+                        assert started.get("environment", {}).get("build_kind") == (None if phase == "unchanged" else "INCREMENTAL"), started
                         assert _http(port) == ("void|after" if phase == "unchanged" else "generated.Bean|after")
                     finally:
                         await application(session, dict(action="stop"))
@@ -309,22 +310,22 @@ def test_gradle_default_generated_directories_use_project_configuration(tmp_path
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] > 0
-                    assert (await tests(session))["compiled_source_count"] == 0
-                    started = await application_call(session, "java_application", action="launch", project_path=str(project),
+                    assert (await tests(session))["compiled"] > 0
+                    assert (await tests(session))["compiled"] == 0
+                    started = await application_call(session, "app", action="launch", project_path=str(project),
                         main_class="example.App", java_home=str(java), build_java_home=str(java), app_args=[str(port)],
                         ready_port=port, jdwp_port=reserve_local_port(), timeout=30)
                     assert started.get("ok") and started.get("startup_state") == "ready", started
                     assert _http(port) == "generated.Bean|before"
                     source.write_text(INPUT.replace('"before"', '"after"'))
                     expected.write_text("generated.Bean|after\ngenerated.TestBean")
-                    assert (await tests(session))["compiled_source_count"] > 0
+                    assert (await tests(session))["compiled"] > 0
                     assert _http(port) == "generated.Bean|before"
-                    updated = await application_call(session, "java_application", action="restart", timeout=30)
-                    assert updated.get("ok") and updated.get("apply_method") == "hotswap", updated
+                    updated = await application_call(session, "app", action="restart", timeout=30)
+                    assert updated.get("ok") and updated.get("method") == "hotswap", updated
                     assert _http(port) == "generated.Bean|after"
                 finally:
-                    await application_call(session, "java_application", action="stop")
+                    await application_call(session, "app", action="stop")
         assert not [p for root in generated_roots for p in root.rglob("*.java")]
 
     anyio.run(scenario)

@@ -1,4 +1,5 @@
 """Attachments must not turn a plain reactor library into a native artifact producer."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -89,21 +90,21 @@ public class Library {
                 async with open_mcp_session(log,environment=env) as s:
                     async def call(tool,**args):
                         result=await call_workflow(s,tool,args,tmp_path/"calls.jsonl")
-                        if tool=="java_fast_test" and result.get("test_run_id"):
-                            result=dict((await s.call_tool(tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
+                        if tool=="tests" and result.get("test_run_id"):
+                            result=dict((await fixture_call(s, tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
                         return result
                     async def test():
-                        result=await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                        result=await call("tests",**common,tests=["example.ReadyTest"])
                         assert result.get("passed") and result["tests"]==1,result
                         # The upstream attachment can need Maven without
                         # forcing the consumer off the incremental JDT path.
-                        assert result.get("compile_backend") is None,result
+                        assert result["environment"]["backend"] == "jdt",result
                         return result
                     try:
                         first=await test()
-                        if not reopened: assert first["compiled_source_count"]>0,first
+                        if not reopened: assert first["compiled"]>0,first
                         warm=await test()
-                        assert warm.get("compiled_source_count")==0 and "bootstrap_ms" not in warm,warm
+                        assert warm.get("compiled")==0 and "bootstrap" not in warm.get("timing_ms", {}),warm
                         archives=list((lib/"target").glob("*-javadoc.jar"))+list((lib/"target").glob("*-sources.jar"))
                         assert bool(archives) is execute,archives
                         if execute:
@@ -112,15 +113,15 @@ public class Library {
                             deps = json.loads(world.read_text())["world"]["main_dependencies"]
                             assert any(Path(p).name == "lib-1.jar" and Path(p).is_relative_to(cache)
                                        and Path(p).is_file() for p in deps), deps
-                        launch=await call("java_application",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
+                        launch=await call("app",**common,action="launch",main_class="example.App",ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get("ok") and http()==("B" if reopened else "A"),launch
-                        assert launch["fast_update"]["strategy"]=="jdt_incremental",launch
+                        assert launch["environment"]["backend"]=="jdt",launch
                         if not reopened:
                             producer.write_text(producer.read_text().replace('return "A";','return "B";'));expected.write_text("B")
                             await test();assert http()=="A"
-                            restarted=await call("java_application",action="restart",timeout=30)
+                            restarted=await call("app",action="restart",timeout=30)
                             assert restarted.get("ok") and http()=="B",restarted
-                        restarted=await call("java_application",action="restart",hotswap=False,timeout=30)
+                        restarted=await call("app",action="restart",hotswap=False,timeout=30)
                         assert restarted.get("ok") and http()=="B",restarted
-                    finally:await s.call_tool("java_application",{"action":"stop"})
+                    finally:await fixture_call(s, "app",{"action":"stop"})
     anyio.run(scenario)

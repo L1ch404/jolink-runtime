@@ -146,7 +146,7 @@ def _classify(code, data):
     return "probe", "unknown"
 
 
-def _environment(details):
+def environment_summary(details):
     env = details.get("environment", {})
     result = {name: {k: value[k] for k in ("major", "source", "started", "required_minimum") if k in value}
               for name, value in env.items() if name in
@@ -177,7 +177,7 @@ class Evidence:
             # The preparation future is shared; never mix one project's JDK into another's report.
             details.setdefault("environment", {})["worker_java"] = worker
             if diagnostic := data.get("diagnostic"):
-                data["diagnostic"] = {**diagnostic, "environment": _environment(details)}
+                data["diagnostic"] = {**diagnostic, "environment": environment_summary(details)}
         if not code or code.endswith("CANCELLED") or data.get("diagnostic"):
             return
         # Editable Java errors already have located diagnostics; no archive on each typo.
@@ -251,7 +251,7 @@ class Evidence:
         elif "first_error" not in diagnostic and (tail := snippet.get("tail")):
             # Unstructured console output is not necessarily an error.
             diagnostic["last_output"] = tail[-1]
-        if env := _environment(details):
+        if env := environment_summary(details):
             diagnostic["environment"] = env
         if snippet:
             diagnostic[section] = snippet

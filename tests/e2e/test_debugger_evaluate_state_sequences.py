@@ -204,8 +204,7 @@ def test_seeded_state_sequences_match_native_java(tmp_path: Path, java_major: in
                         "java_home": str(java_home), "app_args": [str(port)],
                         "ready_port": port, "jdwp_port": reserve_local_port()}))
                     assert launch["startup_state"] == "ready", launch
-                    assert_ok(await call_payload(session, {"action": "breakpoint", "bp_action": "set",
-                        "class_pattern": "StateSequenceFixture",
+                    assert_ok(await call_payload(session, {"action": "set_breakpoint", "class_name": "StateSequenceFixture",
                         "line": source_line(text, "// state-sequence breakpoint")}))
                     for round_, steps in enumerate(rounds):
                         response = {}
@@ -257,7 +256,7 @@ def test_seeded_state_sequences_match_native_java(tmp_path: Path, java_major: in
                                                    "actual": observed, "expected": wanted})
                         save()
                 finally:
-                    await call_payload(session, {"action": "cleanup_debug_state"})
+                    await call_payload(session, {"action": "cleanup"})
                     await call_payload(session, {"action": "stop"})
 
     anyio.run(scenario)

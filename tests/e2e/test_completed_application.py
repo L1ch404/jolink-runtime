@@ -1,5 +1,6 @@
 """A successful Java command is not a failed service (real MCP/JVMs)."""
 
+from java_support import fixture_call
 import json
 import os
 import subprocess
@@ -49,22 +50,22 @@ def test_completed_command_crosses_launch_test_restart_and_failure(tmp_path, mod
         with temporary_stderr() as err, (tmp_path / "calls.jsonl").open("w") as evidence:
             async with open_mcp_session(err, environment=env) as client:
                 async def call(tool, **args):
-                    reply = dict((await client.call_tool(tool, args)).structuredContent)
+                    reply = dict((await fixture_call(client, tool, args)).structuredContent)
                     evidence.write(json.dumps([tool, args, reply])+"\n"); evidence.flush()
                     return reply
                 async def appcall(**args):
-                    result = await call("java_application", **args)
+                    result = await call("app", **args)
                     with anyio.fail_after(180):
-                        while result.get("ok") and result.get("launch_phase") not in {"completed", "failed", "runtime_active"} and result.get("status") not in {"completed", "failed", "process_started"}:
+                        while result.get("ok") and result.get("launch_phase") not in {"completed", "failed", "runtime_active"} and result.get("status") not in {"completed", "failed", "unverified"}:
                             await anyio.sleep(.2)
-                            result = await call("java_status", action="status", details=True)
+                            result = (await call("java_status", action="status", details=True))["app"]
                     return result
                 async def testcall():
-                    result = await call("java_fast_test", **base, tests=["example.ReadyTest"], timeout=30)
+                    result = await call("tests", **base, tests=["example.ReadyTest"], timeout=30)
                     with anyio.fail_after(180):
                         while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                             await anyio.sleep(.2)
-                            result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                            result = await call("tests", action="result", test_run_id=result["test_run_id"])
                     assert result["passed"], result
                 if mode not in {"direct", "jar"}: await testcall()
                 request = dict(action="launch", **base, main_class="example.App", jdwp_port=reserve_local_port(), timeout=30)
@@ -74,7 +75,7 @@ def test_completed_command_crosses_launch_test_restart_and_failure(tmp_path, mod
                 assert not first["running"] and first["startup_state"] != "ready", first
                 assert "command=one" in first.get("output", ""), first
                 status = await call("java_status", action="status")
-                assert status["exit_code"] == 0 and not status["running"], status
+                assert status["app"]["exit_code"] == 0 and not status["app"]["running"], status
                 source.write_text(JAVA.replace('"one"', '"two"'))
                 test.write_text(test.read_text().replace('"one"', '"two"'))
                 if mode in {"direct", "jar"}: compile_direct()
@@ -86,8 +87,8 @@ def test_completed_command_crosses_launch_test_restart_and_failure(tmp_path, mod
                 await appcall(**{**request, "app_args": ["slow"]})
                 await anyio.sleep(4)
                 status = await call("java_status", action="status", details=True)
-                assert status.get("status") == "completed" and status.get("exit_code") == 0, status
-                assert status.get("startup_state") == "completed", status
+                assert status["app"].get("status") == "completed" and status["app"].get("exit_code") == 0, status
+                assert status["app"].get("startup_state") == "completed", status
                 background = await appcall(**{**request, "timeout": 0})
                 assert background.get("status") == "completed" and background.get("exit_code") == 0, background
                 bad = await appcall(**{**request, "app_args": ["fail"]})
@@ -95,5 +96,5 @@ def test_completed_command_crosses_launch_test_restart_and_failure(tmp_path, mod
                 required = await appcall(**{**request, "ready_port": reserve_local_port()})
                 assert not required["ok"], required
                 assert required.get("status") != "completed", required
-                await call("java_application", action="stop")
+                await call("app", action="stop")
     anyio.run(run)

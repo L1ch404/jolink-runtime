@@ -1,4 +1,5 @@
 """Another consumer may rewrite a preparation goal's output without changing any bytes."""
+from java_support import fixture_call
 import os
 from urllib.request import urlopen
 
@@ -29,30 +30,30 @@ def test_restart_only_refreshes_preparation_for_changed_output_bytes(tmp_path):
                 async def call(tool, **args):
                     return await call_workflow(session, tool, args, tmp_path/"calls.jsonl")
                 try:
-                    launch = await call("java_application", **options, action="launch", main_class="example.App",
+                    launch = await call("app", **options, action="launch", main_class="example.App",
                                         ready_port=port, jdwp_port=reserve_local_port(), timeout=0)
                     assert launch.get("startup_state") == "ready" and http() == "A", launch
                     initial = product.stat()
-                    assert (await call("java_fast_test", **options, tests=["example.ReadyTest"])).get("passed")
+                    assert (await call("tests", **options, tests=["example.ReadyTest"])).get("passed")
                     assert product.read_text() == "stable" and product.stat().st_mtime_ns != initial.st_mtime_ns
                     rewritten = product.stat().st_mtime_ns
                     old = java.read_text()
                     java.write_text(old.replace("return Character.toString", 'return "B"+Character.toString'))
-                    hot = await call("java_application", action="restart", timeout=0)
-                    assert hot.get("apply_method") == "hotswap" and http() == "BA", hot
+                    hot = await call("app", action="restart", timeout=0)
+                    assert hot.get("method") == "hotswap" and http() == "BA", hot
                     assert product.stat().st_mtime_ns == rewritten
-                    assert (await call("java_status", action="status"))["pid"] == launch["pid"]
+                    assert (await call("java_status", action="status"))["app"]["pid"] == launch["pid"]
                     replacement = product.with_suffix(".new")
                     replacement.write_bytes(b"broken")  # same size as the saved baseline
                     replacement.replace(product)
                     os.utime(product, ns=(initial.st_atime_ns, initial.st_mtime_ns))
                     java.write_text(old)
-                    refreshed = await call("java_application", action="restart", timeout=0)
+                    refreshed = await call("app", action="restart", timeout=0)
                     # Preparation must fix the damaged file. With an unchanged
                     # classpath and compiler configuration the JVM stays live.
-                    assert refreshed.get("apply_method") == "hotswap", refreshed
-                    assert (await call("java_status", action="status"))["pid"] == launch["pid"]
+                    assert refreshed.get("method") == "hotswap", refreshed
+                    assert (await call("java_status", action="status"))["app"]["pid"] == launch["pid"]
                     assert product.read_text() == "stable" and http() == "A"
                 finally:
-                    await session.call_tool("java_application", {"action":"stop"})
+                    await fixture_call(session, "app", {"action":"stop"})
     anyio.run(run)

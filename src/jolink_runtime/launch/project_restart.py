@@ -23,7 +23,7 @@ from .toolchain import JavaToolchainCandidate, java_executable_path
 
 def restart_request(request, action):
     """Apply caller overrides before choosing reuse or a fresh project launch."""
-    changes = {}
+    changes = dict(getattr(action, "_project_overrides", {}))
     home = getattr(action, "java_home", None)
     if home is not None:
         changes["java_home"] = Path(home).expanduser().resolve(strict=False)

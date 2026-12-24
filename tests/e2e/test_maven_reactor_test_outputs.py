@@ -1,5 +1,6 @@
 """Exercise both the Maven producer cache and the JDT test consumer over stdio."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -127,26 +128,26 @@ public class AppTest {
                     async def call(tool, **args):
                         return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
                     async def test():
-                        result = await call("java_fast_test", **common, tests=["app.AppTest"])
-                        assert result.get("passed") and not result.get("compile_backend"), result
+                        result = await call("tests", **common, tests=["app.AppTest"])
+                        assert result.get("passed") and result["environment"]["backend"] == "jdt", result
                         return result
                     first = await test()
                     if reopen:
-                        assert first["compiled_source_count"] == 0
+                        assert first["compiled"] == 0
                         assert count.read_text() == "xx"
                         return
-                    assert (await test())["compiled_source_count"] == 0
+                    assert (await test())["compiled"] == 0
                     assert count.read_text() == "x"
                     try:
-                        started = await call("java_application", **common, action="launch", main_class="app.App",
+                        started = await call("app", **common, action="launch", main_class="app.App",
                                              app_args=[str(port)], ready_port=port, jdwp_port=reserve_local_port())
                         assert started.get("ok") and http() == "prod-A", started
                         app.write_text(app.read_text().replace("-A", "-B"))
                         edited = await test()
-                        assert edited["compiled_source_count"] == 1 and "bootstrap_ms" not in edited
+                        assert edited["compiled"] == 1 and "bootstrap" not in edited.get("timing_ms", {})
                         assert http() == "prod-A"
-                        updated = await call("java_application", action="restart", timeout=30)
-                        assert updated.get("apply_method") == "hotswap" and http() == "prod-B", updated
+                        updated = await call("app", action="restart", timeout=30)
+                        assert updated.get("method") == "hotswap" and http() == "prod-B", updated
                         helper.write_text(helper.read_text().replace("-one-", "-two-"))
                         expected.write_text("prod-two-X")
                         await test()
@@ -155,7 +156,7 @@ public class AppTest {
                         await test()
                         saved = helper.read_text()
                         helper.unlink()
-                        failed = await call("java_fast_test", **common, tests=["app.AppTest"])
+                        failed = await call("tests", **common, tests=["app.AppTest"])
                         assert not failed["ok"] and http() == "prod-B", failed
                         helper.write_text(saved)
                         await test()
@@ -163,11 +164,11 @@ public class AppTest {
                         library.write_text(library.read_text().replace("prod", "next"))
                         expected.write_text("next-two-Y")
                         await test()
-                        restarted = await call("java_application", action="restart", hotswap=False, timeout=30)
+                        restarted = await call("app", action="restart", hotswap=False, timeout=30)
                         assert restarted.get("ok") and http() == "next-B", restarted
                         assert count.read_text() == "xx"
-                        assert (await test())["compiled_source_count"] == 0
+                        assert (await test())["compiled"] == 0
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)

@@ -1,5 +1,6 @@
 """Test selection chooses runtime settings without changing the compiled Build World."""
 
+from java_support import fixture_call, read_test_evidence
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ async def run(session, project, selectors, **options):
     args = {"project_path": str(project), "tests": selectors, **options}
     if os.environ.get("JOLINK_TEST_MAVEN_SETTINGS"):
         args["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
-    result = dict((await session.call_tool("java_fast_test", args)).structuredContent)
+    result = dict((await fixture_call(session, "tests", args)).structuredContent)
     with anyio.fail_after(180):
         while result.get("status") in {
             "starting",
@@ -66,20 +67,13 @@ async def run(session, project, selectors, **options):
             await anyio.sleep(0.2)
             result = dict(
                 (
-                    await session.call_tool(
-                        "java_fast_test",
+                    await fixture_call(session,
+                        "tests",
                         {"action": "result", "test_run_id": result["test_run_id"]},
                     )
                 ).structuredContent
             )
-    return dict(
-        (
-            await session.call_tool(
-                "java_fast_test",
-                {"action": "result", "test_run_id": result["test_run_id"]},
-            )
-        ).structuredContent
-    )
+    return await read_test_evidence(session, result["test_run_id"])
 
 
 @pytest.mark.mcp_java_e2e
@@ -210,7 +204,7 @@ public class CLASS {
                         ]
                         if baseline is not None:
                             assert (
-                                result["compiled_source_count"] == 0
+                                result["compiled"] == 0
                                 and stamps() == baseline
                             )
                         baseline = stamps()
@@ -242,7 +236,7 @@ public class CLASS {
                             properties_before.replace("present", "changed")
                         )
                         failed = await run(session, root, ["example.UnitEnvTest"])
-                        assert failed.get("failed_test_count") == 1, failed
+                        assert failed.get("failed") == 1, failed
                         expected_file.write_text(properties_before)
                         assert (await run(session, root, ["example.UnitEnvTest"]))[
                             "passed"

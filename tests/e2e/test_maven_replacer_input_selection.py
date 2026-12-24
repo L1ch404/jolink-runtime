@@ -1,4 +1,5 @@
 """A preparation selector is an input even if it first matches after the Probe."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import urlopen
@@ -49,16 +50,16 @@ public class MarkerTest {@org.junit.Test public void check() throws Exception {
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool,args):
-                    return dict((await session.call_tool(tool,args)).structuredContent)
+                    return dict((await fixture_call(session, tool,args)).structuredContent)
                 async def check(*, reused):
-                    r=await call("java_fast_test",dict(project_path=str(root),tests=["example.MarkerTest"],timeout=30,**opts))
+                    r=await call("tests",dict(project_path=str(root),tests=["example.MarkerTest"],timeout=30,**opts))
                     with anyio.fail_after(120):
                         while r.get("status") in {"starting","bootstrapping","compiling","running"}:
                             await anyio.sleep(.2)
-                            r=await call("java_fast_test",dict(action="result",test_run_id=r["test_run_id"]))
+                            r=await call("tests",dict(action="result",test_run_id=r["test_run_id"]))
                     assert r.get("passed") and r.get("tests")==1,r
-                    assert ("freshness_ms" in r) == reused,r
-                    if reused: assert r.get("compiled_source_count")==0,r
+                    assert ("freshness" in r.get("timing_ms", {})) == reused,r
+                    if reused: assert r.get("compiled")==0,r
                 await check(reused=False)
                 write(target/"classes/unrelated.class","unrelated")
                 ignored=write(target/"extras/ignored/m.txt","TOKEN")
@@ -78,14 +79,14 @@ public class MarkerTest {@org.junit.Test public void check() throws Exception {
                         marker.write_text("TOKEN-"+action)
                         args=(dict(project_path=str(root),main_class="example.App",jdwp_port=reserve_local_port(),ready_port=port,
                             app_args=[str(port)],**opts) if action=="launch" else dict(hotswap=False))
-                        result=await call("java_application",dict(action=action,timeout=30,**args))
+                        result=await call("app",dict(action=action,timeout=30,**args))
                         with anyio.fail_after(120):
                             while result.get("ok", True) and result.get("startup_state")!="ready":
                                 await anyio.sleep(.2)
                                 state=await call("java_status",dict(action="status",details=True))
-                                result=state.get("last_reload") or state if action=="restart" else state
+                                result=state.get("last_reload") or state if action=="restart" else state["app"]
                         assert result.get("startup_state")=="ready",result
                         with urlopen(f"http://127.0.0.1:{port}/",timeout=5) as resp:
                             assert resp.read().decode()=="READY-"+action
-                finally: await call("java_application",dict(action="stop"))
+                finally: await call("app",dict(action="stop"))
     anyio.run(scenario)

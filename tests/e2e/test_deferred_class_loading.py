@@ -1,5 +1,6 @@
 """Real MCP updates loaded classes and leaves new bytecode for first loading."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -149,44 +150,44 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
             return response.read().decode("utf-8")
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(dict(tool=tool, arguments=args, result=result), ensure_ascii=False) + "\n")
         return result
 
     async def tests(session, succeeds=True):
-        result = await call(session, "java_fast_test", test_args)
+        result = await call(session, "tests", test_args)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.2)
-                result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         assert result.get("passed") is succeeds, result
         if succeeds:
             assert result.get("tests") == result.get("passed_count") == 1, result
         return result
 
     async def application(session, args, succeeds=True):
-        result = await call(session, "java_application", args)
+        result = await call(session, "app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.2)
                 status = await call(session, "java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok") is succeeds, result
         return result
 
     async def same_pid(session, pid):
         state = await call(session, "java_status", dict(action="status"))
-        assert state["pid"] == pid, state
+        assert state["app"]["pid"] == pid, state
 
     async def scenario():
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] > 0
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] > 0
+                    assert (await tests(session))["compiled"] == 0
                     started = await application(session, launch)
                     assert started.get("startup_state") == "ready", started
                     pid = started["pid"]
@@ -199,7 +200,7 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
                     assert (await tests(session))["passed"]
                     assert http("counts") == "0:0:0"
                     deferred = await application(session, dict(action="restart", timeout=30))
-                    assert deferred["apply_method"] == "class_output", deferred
+                    assert deferred["method"] == "class_output", deferred
                     assert deferred["deferred_classes"] == ["example.Lazy"], deferred
                     assert deferred["redefined_classes"] == [], deferred
                     await same_pid(session, pid)
@@ -214,7 +215,7 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
                     await tests(session)
                     assert http("live") == "live1" and http("counts") == "1:0:0"
                     mixed = await application(session, dict(action="restart", timeout=30))
-                    assert mixed["apply_method"] == "hotswap", mixed
+                    assert mixed["method"] == "hotswap", mixed
                     assert "example.Live" in mixed["redefined_classes"], mixed
                     assert "example.Live$Nested" in mixed["deferred_classes"], mixed
                     await same_pid(session, pid)
@@ -229,7 +230,7 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
                     await tests(session)
                     assert http("live") == "live2" and http("counts") == "1:1:0"
                     result = await application(session, dict(action="restart", timeout=30))
-                    assert result["apply_method"] == "hotswap", result
+                    assert result["method"] == "hotswap", result
                     assert "example.Added" in result["deferred_classes"], result
                     await same_pid(session, pid)
                     assert http("live") == "live3" and http("counts") == "1:1:0"
@@ -247,7 +248,7 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
                     expected.write_text("live3|lazy2|nested2|added2")
                     await tests(session)
                     recovered = await application(session, dict(action="restart", timeout=30))
-                    assert recovered["apply_method"] == "hotswap", recovered
+                    assert recovered["method"] == "hotswap", recovered
                     await same_pid(session, pid)
                     assert http("new") == "added2"
 
@@ -255,19 +256,19 @@ def test_unloaded_outputs_are_deferred_without_restarting_or_initializing(tmp_pa
                     added.write_text(added.read_text().replace('public class Added {', 'public class Added { public static int shape;'))
                     await tests(session)
                     structural = await application(session, dict(action="restart", timeout=30))
-                    assert structural["apply_method"] == "restart", structural
+                    assert structural["method"] == "restart", structural
                     assert structural["restart_reason"] == "HOT_SWAP_REJECTED", structural
                     state = await call(session, "java_status", dict(action="status"))
-                    assert state["pid"] != pid
+                    assert state["app"]["pid"] != pid
                     assert http("counts") == "0:0:0" and http("new") == "added2"
                 finally:
                     await application(session, dict(action="stop"))
         with (tmp_path / "reopen.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     started = await application(session, launch)
-                    assert started["jdt_bootstrap_reused"] and started["jdt_bootstrap_build_kind"] is None, started
+                    assert started["environment"]["workspace_reused"] and started.get("environment", {}).get("build_kind") is None, started
                     assert http("live") == "live3" and http("lazy") == "lazy2"
                     assert http("nested") == "nested2" and http("new") == "added2"
                 finally:

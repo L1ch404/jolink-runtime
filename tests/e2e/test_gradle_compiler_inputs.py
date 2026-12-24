@@ -1,4 +1,5 @@
 """Generated inputs must exist before both consumers read the Gradle compiler model."""
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -88,14 +89,14 @@ dependencies { compileOnly files('build/compile/generator.jar').builtBy(binary) 
                 client = auxiliary.Calls(session, root, java, tmp_path / "calls.jsonl", "gradle")
                 try:
                     first = await client.tests()
-                    assert first.get("compile_backend") != "gradle_native" and output.is_file()
-                    assert first["compiled_source_count"] > 0
+                    assert first.get("environment", {}).get("backend") != "gradle_native" and output.is_file()
+                    assert first["compiled"] > 0
                     before = events.read_text()
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                     assert events.read_text() == before
                     output.unlink()  # A warm artifact from Fast Test must not mask a launch bug.
                     launch = await client.application(client.launch_args(port))
-                    assert launch["fast_update"]["strategy"] == "jdt_incremental"
+                    assert launch["environment"]["backend"] == "jdt"
                     assert auxiliary._http(port) == "alpha"
                     if layout == "module":
                         assert events.read_text().count(":tools:compileJava") == 1
@@ -117,10 +118,10 @@ dependencies { compileOnly files('build/compile/generator.jar').builtBy(binary) 
                         assert "publishTool" in graphs
                     assert "unrelated" not in graphs
                     assert {":compileJava", ":compileTestJava"}.isdisjoint(graphs.replace("\n", ",").split(","))
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                     assert events.read_text() == graphs
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)
 
@@ -162,8 +163,8 @@ gradle.taskGraph.whenReady { graph ->
         with (tmp_path / f"mcp-{reopen}.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def check():
-                    result = await call_workflow(session, "java_fast_test", dict(**common, tests=["example.ReadyTest"]))
-                    assert result.get("passed") and result["compile_backend"] == "gradle_native", result
+                    result = await call_workflow(session, "tests", dict(**common, tests=["example.ReadyTest"]))
+                    assert result.get("passed") and result["environment"]["backend"] == "gradle_native", result
 
                 def body():
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
@@ -175,7 +176,7 @@ gradle.taskGraph.whenReady { graph ->
                     warm = events.read_text()
                     await check()
                     assert events.read_text() == warm
-                    result = await call_workflow(session, "java_application", dict(
+                    result = await call_workflow(session, "app", dict(
                         **common, action="launch", main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
                     assert result["ok"] and body() == "A", result
                     if not reopen:
@@ -187,16 +188,16 @@ gradle.taskGraph.whenReady { graph ->
                     test = root / "src/test/java/example/ReadyTest.java"
                     test.write_text(test.read_text().replace('System.getProperty("expected")', '"new-A"'))
                     await check()
-                    result = await call_workflow(session, "java_application", dict(action="restart", hotswap=False))
+                    result = await call_workflow(session, "app", dict(action="restart", hotswap=False))
                     assert result["ok"] and body() == "new-A", result
                     assert events.read_text().count("jolinkExportBuildWorld") == 2
                     (root / "resourcesA/value.txt").write_text("B")
                     test.write_text(test.read_text().replace('"new-A"', '"new-B"'))
                     await check()
-                    result = await call_workflow(session, "java_application", dict(action="restart", hotswap=False))
+                    result = await call_workflow(session, "app", dict(action="restart", hotswap=False))
                     assert result["ok"] and body() == "new-B", result
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)

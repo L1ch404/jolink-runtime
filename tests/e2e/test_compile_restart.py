@@ -1,5 +1,6 @@
 """Real MCP -> persistent JDT -> HotSwap or new JVM, verified by HTTP."""
 
+from java_support import fixture_call
 import http.client
 import json
 import os
@@ -48,8 +49,8 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
         with (tmp_path / "mcp.log").open("w+") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(action, **args):
-                    tool = "java_status" if action == "status" else "java_application"
-                    return dict((await session.call_tool(tool, {"action": action, **args})).structuredContent)
+                    tool = "java_status" if action == "status" else "app"
+                    return dict((await fixture_call(session, tool, {"action": action, **args})).structuredContent)
 
                 async def finish(value):
                     if value.get("applied") is not None or not value.get("ok"):
@@ -65,12 +66,12 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 async def restarted(expected, method, *, previous_pid, **args):
                     result = await finish(await call("restart", **args))
                     assert result["ok"] and result["applied"], result
-                    assert result["apply_method"] == method, result
+                    assert result["method"] == method, result
                     state = await call("status")
-                    assert state["startup_state"] == "ready", state
-                    assert (state["pid"] == previous_pid) is (method == "hotswap"), result
+                    assert state["app"]["startup_state"] == "ready", state
+                    assert (state["app"]["pid"] == previous_pid) is (method == "hotswap"), result
                     assert await anyio.to_thread.run_sync(http_value) == expected
-                    return state["pid"], result
+                    return state["app"]["pid"], result
 
                 launched = await call("launch", project_path=str(project), launch_name="Preparation",
                                       jdwp_port=reserve_local_port(), ready_port=port)
@@ -79,13 +80,13 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 assert await anyio.to_thread.run_sync(http_value) == "42"
                 edit("43")
                 pid, hot = await restarted("43", "hotswap", previous_pid=pid)
-                assert hot["compiled_source_count"] == 1, hot
+                assert hot["compiled"] == 1, hot
                 assert "suggested_next_step" not in hot and not hot["framework_state_refreshed"]
 
                 source.write_text("package example; public class Reply { broken }")
                 failed = await finish(await call("restart"))
                 assert failed["error_code"] == "JDT_COMPILE_FAILED", failed
-                assert (await call("status"))["pid"] == pid
+                assert (await call("status"))["app"]["pid"] == pid
                 assert await anyio.to_thread.run_sync(http_value) == "43"
                 # No edits after a failed compile must not turn into success.
                 repeated = await finish(await call("restart", hotswap=False))
@@ -100,12 +101,12 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
                 recovered = json.loads(Path(structural["fallback_file"]).read_text(encoding="utf-8"))
                 assert recovered["outcome"] == "recovered" and recovered["diagnostic"]["applied"]
                 assert recovered["jdwp_error_code"] == structural["jdwp_error_code"]
-                assert structural["compiled_source_count"] >= 1, structural
-                assert structural["build_kind"] == "INCREMENTAL", structural
+                assert structural["compiled"] >= 1, structural
+                assert structural["environment"]["build_kind"] == "INCREMENTAL", structural
                 edit("46", "public static int extra;")
                 pid, _ = await restarted("46", "restart", previous_pid=pid, hotswap=False)
-                pid, unchanged = await restarted("46", "restart", previous_pid=pid)
-                assert unchanged["compiled_source_count"] == 0, unchanged
+                pid, unchanged = await restarted("46", "restart", previous_pid=pid, hotswap=False)
+                assert unchanged["compiled"] == 0, unchanged
 
                 extra = source.with_name("Extra.java")
                 extra.write_text('package example; public class Extra {static String value(){return "47";}}')
@@ -122,38 +123,38 @@ def test_restart_compiles_current_sources_and_chooses_apply_method(tmp_path):
 
                 edit("49", "public static int extra;")
                 pid, _ = await restarted("49", "hotswap", previous_pid=pid, timeout=0)
-                passed = dict((await session.call_tool("java_fast_test", {
+                passed = dict((await fixture_call(session, "tests", {
                     "project_path": str(project), "tests": ["example.ReadyTest"],
                 })).structuredContent)
                 assert passed["passed"], passed
-                assert (await call("status"))["pid"] == pid
+                assert (await call("status"))["app"]["pid"] == pid
                 # Restart also compiles edits when the owned application exited.
                 process = psutil.Process(pid)
                 process.terminate()
                 # The MCP owns/reaps this process; observe it through that owner.
                 with anyio.fail_after(10):
-                    while (await call("status"))["process_state"] == "running":
+                    while (await call("status"))["app"]["process_state"] == "running":
                         await anyio.sleep(.05)
                 edit("50", "public static int extra;")
-                recovered = await call("restart")
+                recovered = await call("restart", hotswap=False)
                 if recovered.get("reload_id"):
                     recovered = await finish(recovered)
-                assert recovered["ok"] and recovered["apply_method"] == "restart", recovered
+                assert recovered["ok"] and recovered["method"] == "restart", recovered
                 assert await anyio.to_thread.run_sync(http_value) == "50"
                 assert (await call("stop"))["ok"]
 
         # A fresh MCP process uses the saved output, including prior HotSwap.
         with (tmp_path / "reopen.log").open("w+") as log:
             async with open_mcp_session(log, environment=env) as session:
-                launched = dict((await session.call_tool("java_application", {
+                launched = dict((await fixture_call(session, "app", {
                     "action": "launch", "project_path": str(project), "launch_name": "Preparation",
                     "jdwp_port": reserve_local_port(), "ready_port": port,
                 })).structuredContent)
                 assert launched["ok"] and launched["startup_state"] == "ready", launched
-                assert launched["jdt_bootstrap_reused"] is True, launched
-                assert launched["jdt_bootstrap_build_kind"] is None, launched
+                assert launched["environment"]["workspace_reused"] is True, launched
+                assert launched.get("environment", {}).get("build_kind") is None, launched
                 assert await anyio.to_thread.run_sync(http_value) == "50"
-                await session.call_tool("java_application", {"action": "stop"})
+                await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -176,8 +177,8 @@ def test_restart_reply_budget_and_stop_during_real_readiness(tmp_path):
         with (tmp_path / "mcp.log").open("w+") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(action, **args):
-                    tool = "java_status" if action == "status" else "java_application"
-                    return dict((await session.call_tool(tool, {"action": action, **args})).structuredContent)
+                    tool = "java_status" if action == "status" else "app"
+                    return dict((await fixture_call(session, tool, {"action": action, **args})).structuredContent)
 
                 launched = await call("launch", project_path=str(project), launch_name="Preparation",
                                       jdwp_port=reserve_local_port(), ready_port=port)
@@ -196,23 +197,23 @@ def test_restart_reply_budget_and_stop_during_real_readiness(tmp_path):
                         if terminal.get("reload_id") == pending["reload_id"]:
                             break
                         await anyio.sleep(.05)
-                assert terminal["applied"] and terminal["apply_method"] == "restart", terminal
-                assert state["startup_state"] == "ready" and state["pid"] != launched["pid"]
+                assert terminal["applied"] and terminal["method"] == "restart", terminal
+                assert state["app"]["startup_state"] == "ready" and state["app"]["pid"] != launched["pid"]
 
                 # No source edit: real restart, no compile, remains stoppable while waiting.
                 accepted = await call("restart", hotswap=False, timeout=0)
-                assert accepted["status"] == "restart_started", accepted
+                assert accepted["status"] == "updating", accepted
                 with anyio.fail_after(10):
-                    while (await call("status")).get("launch_phase") != "waiting_readiness":
+                    while (await call("status"))["app"].get("launch_phase") != "waiting_readiness":
                         await anyio.sleep(.05)
                 with anyio.fail_after(10):
                     stopped = await call("stop")
                 assert stopped["ok"], stopped
                 state = await call("status")
-                assert state["process_state"] == "absent", state
+                assert state["app"]["process_state"] == "absent", state
                 source.write_text(original)
                 # Restart after stop takes the persistent launch path, not a dead session.
-                active = await call("restart")
+                active = await call("restart", hotswap=False)
                 assert active["ok"] and active["startup_state"] == "ready", active
                 await call("stop")
 

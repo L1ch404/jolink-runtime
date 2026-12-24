@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -147,20 +148,20 @@ class Calls:
             self.common["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
 
     async def call(self, tool, args):
-        result = dict((await self.session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(self.session, tool, args)).structuredContent)
         with self.log.open("a", encoding="utf-8") as output:
             output.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
 
     async def tests(self, *, passed=True, error_code="JDT_TEST_COMPILE_FAILED"):
-        result = await self.call("java_fast_test", dict(self.common, tests=["example.AuxTest"]))
+        result = await self.call("tests", dict(self.common, tests=["example.AuxTest"]))
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = await self.call("java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await self.call("tests", dict(action="result", test_run_id=result["test_run_id"]))
         if passed:
             if not result.get("passed"):
-                result = await self.call("java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await self.call("tests", dict(action="result", test_run_id=result["test_run_id"]))
             assert result.get("passed") is True and result.get("tests") == 1, result
         else:
             assert result.get("ok") is False and result.get("error_code") == error_code, result
@@ -168,14 +169,14 @@ class Calls:
         return result
 
     async def application(self, args, *, ok=True):
-        result = await self.call("java_application", args)
+        result = await self.call("app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.5)
                 status = await self.call("java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok") is ok, result
         return result
 
@@ -208,27 +209,27 @@ def test_auxiliary_file_changes_reach_test_and_application(tmp_path, system):
             async with open_mcp_session(stderr, environment=env) as session:
                 client = Calls(session, project, java, tmp_path / "calls.jsonl", system)
                 try:
-                    assert (await client.tests())["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(client.launch_args(port))
                     assert _http(port) == "alpha"
                     main_input.write_text("bravo\n", encoding="utf-8")  # Same byte length, different contents.
                     expected.write_text("bravo\ntest-alpha", encoding="utf-8")
                     _command(native_args, native, env, tmp_path / "native-bravo.log")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert _http(port) == "alpha", "Fast Test must not publish to the running application"
                     changed = await client.application(dict(action="restart", timeout=30))
-                    assert changed["compiled_source_count"] > 0 and changed["apply_method"] == "hotswap", changed
+                    assert changed["compiled"] > 0 and changed["method"] == "hotswap", changed
                     assert _http(port) == "bravo"
                     # Only test scope's input changes. Main class outputs must stay untouched.
                     main_outputs = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (tmp_path / "cache").rglob("Aux.class")}
                     assert main_outputs
                     test_input.write_text("test-beta\n", encoding="utf-8")
                     expected.write_text("bravo\ntest-beta", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in main_outputs} == main_outputs
                     assert _http(port) == "bravo"
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                     main_input.unlink()
                     await client.tests(passed=False)
                     failed = await client.application(dict(action="restart", timeout=30), ok=False)
@@ -236,7 +237,7 @@ def test_auxiliary_file_changes_reach_test_and_application(tmp_path, system):
                     assert _http(port) == "bravo"
                     main_input.write_text("charlie\n", encoding="utf-8")
                     expected.write_text("charlie\ntest-beta", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(dict(action="restart", timeout=30))
                     assert _http(port) == "charlie"
                 finally:
@@ -250,10 +251,10 @@ def test_auxiliary_file_changes_reach_test_and_application(tmp_path, system):
                     client = Calls(session, project, java, tmp_path / "calls.jsonl", system)
                     try:
                         result = await client.tests()
-                        assert (result["compiled_source_count"] == 0) is (phase == "unchanged"), result
+                        assert (result["compiled"] == 0) is (phase == "unchanged"), result
                         started = await client.application(client.launch_args(port))
-                        assert started["jdt_bootstrap_reused"] is True, started
-                        assert started["jdt_bootstrap_build_kind"] == (None if phase == "unchanged" else "INCREMENTAL"), started
+                        assert started["environment"]["workspace_reused"] is True, started
+                        assert started.get("environment", {}).get("build_kind") == (None if phase == "unchanged" else "INCREMENTAL"), started
                         assert _http(port) == ("charlie" if phase == "unchanged" else "delta")
                     finally:
                         await client.application(dict(action="stop"))
@@ -277,10 +278,10 @@ def test_initially_missing_processor_input_can_be_created_without_java_edits(tmp
                     failed = await client.application(client.launch_args(port), ok=False)
                     assert failed.get("error_code") == "JDT_STARTUP_COMPILE_FAILED", failed
                     main_input.write_text("alpha\n", encoding="utf-8")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     await client.application(client.launch_args(port))
                     assert _http(port) == "alpha"
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                 finally:
                     await client.application(dict(action="stop"))
 
@@ -332,20 +333,20 @@ def test_removing_processor_parameter_refreshes_both_compilers(tmp_path, system)
                     await calls.tests()
                     assert_parameter_removed_from_inputs("fast-test")
                     assert (receipt.read_bytes(), receipt.stat().st_mtime_ns) == unchanged_report
-                    assert (await calls.tests())["compiled_source_count"] == 0
+                    assert (await calls.tests())["compiled"] == 0
 
                     # Restart refreshes a changed Build World itself, without
                     # asking the user to issue a separate stop/launch sequence.
                     restarted = await calls.application(dict(action="restart", timeout=30))
-                    assert restarted["apply_method"] == "restart" and restarted["startup_state"] == "ready", restarted
+                    assert restarted["method"] == "restart" and restarted["startup_state"] == "ready", restarted
                     assert_parameter_removed_from_inputs("jdt-workspaces")
                     assert _http(port) == "alpha"
                     assert (receipt.read_bytes(), receipt.stat().st_mtime_ns) == unchanged_report
 
                     receipt.write_text("changed-by-user-after-removal", encoding="utf-8")
-                    assert (await calls.tests())["compiled_source_count"] == 0
+                    assert (await calls.tests())["compiled"] == 0
                     restarted = await calls.application(dict(action="restart", timeout=30))
-                    assert restarted["compiled_source_count"] == 0, restarted
+                    assert restarted["compiled"] == 0, restarted
                     assert receipt.read_text(encoding="utf-8") == "changed-by-user-after-removal"
                     assert _http(port) == "alpha"
                 finally:
@@ -355,9 +356,9 @@ def test_removing_processor_parameter_refreshes_both_compilers(tmp_path, system)
             async with open_mcp_session(stderr, environment=env) as session:
                 calls = Calls(session, project, java, tmp_path / "calls.jsonl", system)
                 try:
-                    assert (await calls.tests())["compiled_source_count"] == 0
+                    assert (await calls.tests())["compiled"] == 0
                     launched = await calls.application(calls.launch_args(port))
-                    assert launched["jdt_bootstrap_reused"] is True and launched["jdt_bootstrap_build_kind"] is None, launched
+                    assert launched["environment"]["workspace_reused"] is True and launched.get("environment", {}).get("build_kind") is None, launched
                     assert _http(port) == "alpha"
                     assert receipt.read_text(encoding="utf-8") == "changed-by-user-after-removal"
                     # A genuinely required option is not silently inherited

@@ -175,11 +175,11 @@ def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
 
                     async def test():
                         r = await call(
-                            "java_fast_test", **common, tests=["example.AppTest"]
+                            "tests", **common, tests=["example.AppTest"]
                         )
                         if not r.get("passed") and r.get("test_run_id"):
                             r = await call(
-                                "java_fast_test",
+                                "tests",
                                 action="result",
                                 test_run_id=r["test_run_id"],
                             )
@@ -189,19 +189,19 @@ def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
                     try:
                         cold = await test()
                         if mode == "source-set-output":
-                            assert not cold.get("compile_backend"), cold
+                            assert cold["environment"]["backend"] == "jdt", cold
                             if not reopen:
                                 original = helper.read_text()
                                 helper.write_text(original.replace("42", "41"))
-                                failed = await call("java_fast_test", **common, tests=["example.AppTest"])
-                                assert failed.get("failed_count") == 1, failed
+                                failed = await call("tests", **common, tests=["example.AppTest"])
+                                assert failed.get("failed") == 1, failed
                                 helper.write_text(original)
                                 await test()
                             else:
-                                assert cold["compiled_source_count"] == 0, cold
-                        assert "compile_ms" not in await test()
+                                assert cold["compiled"] == 0, cold
+                        assert "compile" not in (await test()).get("timing_ms", {})
                         r = await call(
-                            "java_application",
+                            "app",
                             **common,
                             action="launch",
                             main_class="example.App",
@@ -210,23 +210,23 @@ def test_task_queries_on_test_launch_and_restart(tmp_path, mode):
                         )
                         assert r.get("ok") and http() == ("B" if reopen else "A"), r
                         if mode == "native-parent-wrapper":
-                            assert r["fast_update"]["strategy"] == "gradle_native", r
+                            assert r["environment"]["backend"] == "gradle_native", r
                         if reopen:
                             continue
                         source.write_text(source.read_text().replace('"A"', '"B"'))
                         expected.write_text("B")
                         await test()
                         assert http() == "A"
-                        r = await call("java_application", action="restart", timeout=30)
+                        r = await call("app", action="restart", timeout=30)
                         assert r.get("ok") and http() == "B", r
                         r = await call(
-                            "java_application",
+                            "app",
                             action="restart",
                             hotswap=False,
                             timeout=30,
                         )
                         assert r.get("ok") and http() == "B", r
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
 
     anyio.run(scenario)

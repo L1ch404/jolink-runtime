@@ -103,7 +103,7 @@ def runtime_logs(runtime: Any, action: RuntimeAction) -> RuntimeResult:
             # A reused launch has no new build.log. Never substitute a different task's log.
             data = {"error_code": "BUILD_LOG_UNAVAILABLE", "suggested_next_step": (
                 "No build.log for this application launch. Check launch details, or for Fast Test "
-                "use java_fast_test(action='result', test_run_id=...).")}
+                "use java_status(test_run_id=..., detail=true).")}
             if diagnostic := (current.get("launch_error") or {}).get("diagnostic"):
                 data.update(attempt_id=current["attempt_id"], diagnostic=report.brief(diagnostic))
             return RuntimeResult(ok=False, error=str(error), data=data)

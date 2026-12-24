@@ -21,13 +21,13 @@ class TestOutputLog:
     encoding: str = field(default_factory=locale.getencoding)
 
 
-def read_test_output(logs: Sequence[TestOutputLog]) -> dict:
+def read_test_output(logs: Sequence[TestOutputLog], *, tail: int = 50) -> dict:
     if not logs:
         return {}
     # adapters.java exports JavaRuntime eagerly; avoid a launch -> adapter import cycle.
     from ..adapters.java.log_manager import read_log_tail_snapshot
 
-    remaining_lines = 50
+    remaining_lines = min(tail, 500)
     remaining_bytes = _MAX_OUTPUT_BYTES
     remaining_scan = _MAX_SCAN_BYTES
     blocks: list[str] = []

@@ -1,5 +1,6 @@
 """Real MCP regression: Spring Boot's Jupiter extension must not hide JUnit 4 tests."""
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 
@@ -187,18 +188,18 @@ def test_spring_http_and_framework_discovery_through_real_mcp(tmp_path, java_set
             with temporary_stderr() as stderr:
                 async with open_mcp_session(stderr, environment=env) as session:
                     async def run(selectors):
-                        reply = await session.call_tool("java_fast_test", {
+                        reply = await fixture_call(session, "tests", {
                             "project_path": str(project), "tests": selectors, "timeout": 30,
                         })
                         payload = dict(reply.structuredContent)
                         with anyio.fail_after(180):
                             while payload["status"] in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(0.2)
-                                payload = dict((await session.call_tool("java_fast_test", {
+                                payload = dict((await fixture_call(session, "tests", {
                                     "action": "result", "test_run_id": payload["test_run_id"],
                                 })).structuredContent)
                         if not payload.get("passed"):
-                            payload = dict((await session.call_tool("java_fast_test", {
+                            payload = dict((await fixture_call(session, "tests", {
                                 "action": "result", "test_run_id": payload["test_run_id"],
                             })).structuredContent)
                         return payload
@@ -212,7 +213,7 @@ def test_spring_http_and_framework_discovery_through_real_mcp(tmp_path, java_set
 
                     http = await passed(["example.HttpExportTest"], 1, "junit4")
                     if reopened:
-                        assert http["compiled_source_count"] == 0, http
+                        assert http["compiled"] == 0, http
                         continue
                     await passed(["example.HttpExportTest#exportsOverHttp"], 1, "junit4")
                     await passed(["example.FrameworkCases$Legacy"], 1, "junit4")

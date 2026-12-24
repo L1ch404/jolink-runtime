@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 import re
 import shutil
@@ -70,8 +71,8 @@ def test_real_mcp_gc_after_build(tmp_path: Path, enabled: bool):
             )
 
     async def run_test(session):
-        result = await session.call_tool(
-            "java_fast_test",
+        result = await fixture_call(session,
+            "tests",
             {
                 "action": "run",
                 "project_path": str(project),
@@ -89,8 +90,8 @@ def test_real_mcp_gc_after_build(tmp_path: Path, enabled: bool):
                 "running",
             }:
                 await anyio.sleep(0.05)
-                status = await session.call_tool("java_status", {"action": "status"})
-                payload = dict(status.structuredContent["fast_test"])
+                status = await fixture_call(session, "java_status", {"action": "status"})
+                payload = dict(status.structuredContent["test"])
         return payload
 
     async def scenario():
@@ -104,7 +105,7 @@ def test_real_mcp_gc_after_build(tmp_path: Path, enabled: bool):
                     original.replace("return 1", "return 2"), encoding="utf-8"
                 )
                 failure = await run_test(session)
-                assert failure["failed_count"] == 1, failure
+                assert failure["failed"] == 1, failure
                 verify_requests(2)
                 source.write_text("package example; public class {", encoding="utf-8")
                 error = await run_test(session)

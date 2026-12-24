@@ -347,16 +347,16 @@ def test_progress_does_not_replace_project_error_or_ready_reply(tmp_path):
 
     async def scenario():
         failed = await boundary.call_tool(
-            "java_fast_test", {"project_path": str(tmp_path), "tests": ["example.Test"]}
+            "java_run_tests", {"project_path": str(tmp_path), "tests": ["example.Test"]}
         )
         assert "runtime_preparation" not in failed.structuredContent
         assert (
             failed.structuredContent["suggested_next_step"]
             == "Fix project configuration."
         )
-        dispatcher.payload = {"ok": True, "status": "bootstrapping"}
+        dispatcher.payload = {"ok": True, "status": "bootstrapping", "test_run_id":"test_1"}
         pending = await boundary.call_tool(
-            "java_fast_test", {"project_path": str(tmp_path), "tests": ["example.Test"]}
+            "java_run_tests", {"project_path": str(tmp_path), "tests": ["example.Test"]}
         )
         assert pending.structuredContent["runtime_preparation"]["state"] == "preparing"
         preparation.update(state="ready")

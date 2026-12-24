@@ -1,5 +1,6 @@
 """Real stdio MCP and pinned JARs: handshake, progress, continuation and restart."""
 
+from java_support import fixture_call
 import http.client
 import json
 import os
@@ -134,7 +135,7 @@ async def mcp(tmp_path, env, label, *, setup=""):
 
 async def status(session):
     return dict(
-        (await session.call_tool("java_status", {"action": "status"})).structuredContent
+        (await fixture_call(session, "java_status", {"action": "status"})).structuredContent
     )
 
 
@@ -233,7 +234,7 @@ def test_failed_download_diagnostic_reaches_mcp_without_polling_writes(tmp_path,
         async def scenario():
             async with mcp(tmp_path, env, "download", setup=isolate) as session:
                 args = dict(project_path=str(project), tests=["example.ReadyTest"], timeout=30)
-                result = await call_workflow(session, "java_fast_test", args, tmp_path / "calls.jsonl")
+                result = await call_workflow(session, "tests", args, tmp_path / "calls.jsonl")
                 assert not result["ok"], result
                 diagnostic = result["diagnostic"]
                 assert diagnostic["stage"] == "runtime_download"
@@ -247,12 +248,12 @@ def test_failed_download_diagnostic_reaches_mcp_without_polling_writes(tmp_path,
                 assert index in before
                 for _ in range(2):
                     observed = await status(session)
-                    assert observed["fast_test"]["diagnostic"]["diagnostic_file"] == str(index)
+                    assert observed["test"]["diagnostic"]["diagnostic_file"] == str(index)
                     assert observed["runtime_preparation"]["diagnostic"] == diagnostic
                 assert set((tmp_path / "cache").rglob("summary.json")) == before
                 if asset == "jdt":
                     release.set()
-                    assert (await call_workflow(session, "java_fast_test", args))["passed"]
+                    assert (await call_workflow(session, "tests", args))["passed"]
                     assert "runtime_preparation" not in await status(session) and index.exists()
         anyio.run(scenario)
 
@@ -272,7 +273,7 @@ def test_dispatch_failure_is_local_to_one_stdio_call(tmp_path):
 
         async def scenario():
             async with mcp(tmp_path, env, "dispatch", setup=inject) as session:
-                failed = await session.call_tool("java_status", {"action": "processes", "filter": "private-input"})
+                failed = await fixture_call(session, "java_status", {"action": "processes", "filter": "private-input"})
                 result = failed.structuredContent
                 assert failed.isError and result["error_code"] == "MCP_DISPATCH_FAILED", result
                 diagnostic = result["diagnostic"]
@@ -305,19 +306,19 @@ def test_optional_lombok_prefetch_does_not_delay_plain_java(tmp_path):
                         await anyio.sleep(.05)
                 assert not cached.exists()
                 assert "runtime_preparation" not in await status(session)
-                result = await call_workflow(session, "java_fast_test", {
+                result = await call_workflow(session, "tests", {
                     "project_path": str(project), "tests": ["example.ReadyTest"],
                 })
                 assert result.get("passed"), result
                 try:
-                    launched = await call_workflow(session, "java_application", {
+                    launched = await call_workflow(session, "app", {
                         "action": "launch", "project_path": str(project), "launch_name": "Preparation",
                         "jdwp_port": reserve_local_port(), "ready_port": port,
                     })
                     assert launched.get("startup_state") == "ready", launched
                     main = project / "src/main/java/example/App.java"
                     main.write_text(main.read_text().replace('"42"', '"43"'))
-                    updated = await call_workflow(session, "java_application", {
+                    updated = await call_workflow(session, "app", {
                         "action": "restart", "hotswap": False, "timeout": 30,
                     })
                     assert updated.get("applied"), updated
@@ -328,7 +329,7 @@ def test_optional_lombok_prefetch_does_not_delay_plain_java(tmp_path):
                     finally:
                         conn.close()
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
                 assert not cached.exists()
                 release.set()
                 with anyio.fail_after(10):
@@ -406,8 +407,8 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                 with anyio.fail_after(8):
                     started = dict(
                         (
-                            await session.call_tool(
-                                "java_fast_test" if action == "test" else "java_application",
+                            await fixture_call(session,
+                                "tests" if action == "test" else "app",
                                 arguments,
                             )
                         ).structuredContent
@@ -421,7 +422,7 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                     while True:
                         final = await status(session)
                         result = (
-                            final.get("fast_test", {}) if action == "test" else final
+                            final.get("test", {}) if action == "test" else final
                         )
                         if action == "test":
                             if result.get("status") in {
@@ -454,11 +455,11 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                     assert http_value() == b"42"
                     main = project / "src/main/java/example/App.java"
                     main.write_text(main.read_text().replace('"42"', '"43"'))
-                    restarted = await call_workflow(session, "java_application", {
+                    restarted = await call_workflow(session, "app", {
                         "action": "restart", "hotswap": False, "timeout": 30,
                     })
                     assert restarted.get("applied") and http_value() == b"43", restarted
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
                 assert "runtime_preparation" not in final
             if concurrent:
                 assert requests == Counter(names)
@@ -496,8 +497,8 @@ def test_mcp_close_during_download_preserves_completed_jars(tmp_path, with_reque
                 if project is not None:
                     started = dict(
                         (
-                            await session.call_tool(
-                                "java_fast_test",
+                            await fixture_call(session,
+                                "tests",
                                 {
                                     "action": "run",
                                     "project_path": str(project),

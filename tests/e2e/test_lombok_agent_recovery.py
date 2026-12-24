@@ -1,4 +1,5 @@
 """A missing Worker agent must not persist as a project backend decision."""
+from java_support import fixture_call
 import json
 import sys
 from pathlib import Path
@@ -56,23 +57,23 @@ main()
                 for restored in (False, True):
                     if restored:
                         jar.write_bytes(lombok.read_bytes())
-                    result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.AgentTest"]))
+                    result = await call_workflow(session, "tests", dict(common, tests=["example.AgentTest"]))
                     assert result.get("passed"), result
-                    detail = await call_workflow(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                    detail = await call_workflow(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
                     try:
-                        launched = await call_workflow(session, "java_application", dict(common, action="launch",
+                        launched = await call_workflow(session, "app", dict(common, action="launch",
                             main_class="example.Main", app_args=[str(port)], ready_port=port, jdwp_port=reserve_local_port()))
                         assert launched.get("startup_state") == "ready", launched
                         with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                             assert response.read() == b"ok"
                         status = await call_workflow(session, "java_status", dict(action="status", details=True))
-                        for observation in (detail, status):
-                            info = observation["compile_details"]
+                        for observation in (detail, status["app"]):
+                            info = observation
                             if restored:
-                                assert info["backend"] == "jdt" and "jdt_failure" not in info
+                                assert info["environment"]["backend"] == "jdt" and "jdt_failure" not in info
                                 assert "fallback_file" not in info
                             else:
-                                assert info["backend"] == system + "_native"
+                                assert info["environment"]["backend"] == system + "_native"
                                 assert info["jdt_failure"]["error_code"] == "LOMBOK_AGENT_UNAVAILABLE"
                                 archive = json.loads(Path(info["fallback_file"]).read_text(encoding="utf-8"))
                                 assert archive["error_code"] == "LOMBOK_AGENT_UNAVAILABLE"
@@ -80,5 +81,5 @@ main()
                         # Only the two real Lombok builds own archives, not the optional warmup or recovery.
                         assert len(list((tmp_path / "cache").rglob("summary.json"))) == 2
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)

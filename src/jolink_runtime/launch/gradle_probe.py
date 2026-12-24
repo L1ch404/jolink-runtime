@@ -232,9 +232,12 @@ class ProductGradleProbe:
                     "GRADLE_COMPILE_CONFIGURATION_UNMODELED", model["message"],
                     context={"source_rewrite": "Error Prone IN_PLACE"},
                 )
+            message = str(model.get("message", "The Gradle Build World is unsupported."))
+            if "test_task_candidates" in model:
+                message = message.replace("test_task", "gradle_test_task")
             raise GradleProbeError(
                 str(model.get("errorCode", "GRADLE_BUILD_WORLD_UNSUPPORTED")),
-                str(model.get("message", "The Gradle Build World is unsupported.")),
+                message,
                 context={"test_task_candidates": model["test_task_candidates"]} if "test_task_candidates" in model else None,
             )
         if (

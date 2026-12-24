@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 import json
 from pathlib import Path
@@ -199,7 +200,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
 
                     async def call(tool, args):
                         return dict(
-                            (await session.call_tool(tool, args)).structuredContent
+                            (await fixture_call(session, tool, args)).structuredContent
                             or {}
                         )
 
@@ -207,14 +208,14 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         with anyio.fail_after(180):
                             while True:
                                 state = await call("java_status", {"action": "status"})
-                                assert state.get("launch_phase") != "failed", state
+                                assert state["app"].get("launch_phase") != "failed", state
                                 if predicate(state):
                                     return state
                                 await anyio.sleep(0.05)
 
                     async def run_test():
                         value = await call(
-                            "java_fast_test",
+                            "tests",
                             {
                                 "action": "run",
                                 "project_path": str(project),
@@ -230,7 +231,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         }:
                             state = await poll(
                                 lambda s: (
-                                    s.get("fast_test", {}).get("status")
+                                    s.get("test", {}).get("status")
                                     not in {
                                         "starting",
                                         "bootstrapping",
@@ -239,7 +240,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                                     }
                                 )
                             )
-                            value = state["fast_test"]
+                            value = state["test"]
                         return value
 
                     baseline = await run_test()
@@ -251,7 +252,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         assert "FIXTURE_INHERITED" not in overrides
                     warm = await run_test()
                     assert warm.get("passed") is True, warm
-                    assert warm["compiled_source_count"] == 0, warm
+                    assert warm["compiled"] == 0, warm
                     if cycle == 0:
                         for bad in (
                             original.replace("NUMBER=40", "NUMBER=39"),
@@ -279,7 +280,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         assert invisible.get("ok") is False, invisible
                         # A new build configuration with invalid Java triggers the one
                         # cold Gradle retry. Its upstream classes can remain on disk.
-                        failure = await call("java_fast_test", {"action": "result", "test_run_id": invisible["test_run_id"]})
+                        failure = await call("tests", {"action": "result", "test_run_id": invisible["test_run_id"]})
                         assert failure.get("gradle_error_code") == "GRADLE_NATIVE_COMPILE_FAILED", failure
                         after_retry = native_outputs()
                         app.write_text(app_original)
@@ -291,7 +292,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                             "package example; public class CancelProbeTest { @org.junit.Test public void waitForCancel() throws Exception { Thread.sleep(30000); } }"
                         )
                         active_test = await call(
-                            "java_fast_test",
+                            "tests",
                             {
                                 "action": "run",
                                 "project_path": str(project),
@@ -301,7 +302,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         )
                         assert active_test["status"] == "running", active_test
                         await call(
-                            "java_fast_test",
+                            "tests",
                             {
                                 "action": "cancel",
                                 "test_run_id": active_test["test_run_id"],
@@ -309,11 +310,11 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         )
                         cancelled = await poll(
                             lambda s: (
-                                s.get("fast_test", {}).get("status") == "cancelled"
+                                s.get("test", {}).get("status") == "cancelled"
                             )
                         )
                         assert (
-                            cancelled["fast_test"]["error_code"] == "TEST_CANCELLED"
+                            cancelled["test"]["error_code"] == "TEST_CANCELLED"
                         ), cancelled
                         waiting_test.unlink()
                         recovered = await run_test()
@@ -330,7 +331,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         recovered = await run_test()
                         assert recovered.get("passed") is True, recovered
                     accepted = await call(
-                        "java_application",
+                        "app",
                         {
                             "action": "launch",
                             "project_path": str(alias if cycle == 0 else project),
@@ -343,12 +344,12 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                     )
                     assert accepted["ok"], accepted
                     active = await poll(
-                        lambda s: s.get("launch_phase") == "runtime_active"
+                        lambda s: s["app"].get("launch_phase") == "runtime_active"
                     )
-                    active = await call("java_status", {"action": "status", "details": True})
-                    assert active["jdt_bootstrap_reused"] is bool(cycle), active
+                    active = (await call("java_status", {"action": "status", "details": True}))["app"]
+                    assert active["environment"]["workspace_reused"] is bool(cycle), active
                     if cycle:
-                        assert active["jdt_bootstrap_build_kind"] is None
+                        assert active.get("environment", {}).get("build_kind") is None
 
                     def value():
                         with socket.create_connection(
@@ -363,12 +364,12 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                     ):
                         base.write_text(replacement)
                         reload = await call(
-                            "java_application",
+                            "app",
                             {
                                 "action": "restart", "timeout": 0,
                             },
                         )
-                        assert reload["status"] == "restart_started", reload
+                        assert reload["status"] == "updating", reload
                         complete = await poll(
                             lambda s: (
                                 s.get("last_reload", {}).get("reload_id")
@@ -379,7 +380,7 @@ compileTestJava { exclude '**/IgnoredTest.java' }
                         )
                         assert complete["last_reload"]["applied"] is True, complete
                         assert await anyio.to_thread.run_sync(value) == expected
-                    assert (await call("java_application", {"action": "stop"}))["ok"]
+                    assert (await call("app", {"action": "stop"}))["ok"]
             if cycle == 0:
                 # Simulate the pre-fix persisted alias, then reopen it in a new MCP.
                 for cached in (tmp_path / "cache/jolink-runtime/project-launch").glob(

@@ -1,5 +1,6 @@
 """Native Maven root configuration and nested aggregation through public MCP."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -68,16 +69,16 @@ def test_child_entry_uses_root_configuration_and_preserves_target(tmp_path, layo
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def run():
-                        result = await call("java_fast_test", project_path=str(app), tests=["example.ReadyTest"])
+                        result = await call("tests", project_path=str(app), tests=["example.ReadyTest"])
                         with anyio.fail_after(120):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                                result = await call("tests", action="result", test_run_id=result["test_run_id"])
                         if not result.get("passed"):
-                            return await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                            return await call("tests", action="result", test_run_id=result["test_run_id"])
                         return result
 
                     try:
@@ -85,14 +86,14 @@ def test_child_entry_uses_root_configuration_and_preserves_target(tmp_path, layo
                         assert result.get("passed") is True, json.dumps(result)
                         assert marker.is_file(), "Test must use the root Maven Wrapper"
                         marker.unlink()
-                        assert (await run())["compiled_source_count"] == 0
+                        assert (await run())["compiled"] == 0
                         assert not marker.exists(), "Unchanged test must reuse its model"
-                        launched = await call("java_application", action="launch", project_path=str(app), main_class="example.App",
+                        launched = await call("app", action="launch", project_path=str(app), main_class="example.App",
                                               ready_port=port, jdwp_port=reserve_local_port())
                         with anyio.fail_after(120):
                             while launched.get("launch_phase") not in {"runtime_active", "failed"} and launched.get("ok", True):
                                 await anyio.sleep(.2)
-                                launched = await call("java_status", action="status", details=True)
+                                launched = (await call("java_status", action="status", details=True))["app"]
                         assert launched.get("startup_state") == "ready", json.dumps(launched)
                         assert marker.is_file(), "Launch must use the root Maven Wrapper"
                         assert response(port) == "A"
@@ -100,7 +101,7 @@ def test_child_entry_uses_root_configuration_and_preserves_target(tmp_path, layo
                         config.write_text(prefix + "-Dexpected=B\n-Dresource.folder=resourcesB\n")
                         result = await run()
                         assert result.get("passed") is True, json.dumps(result)
-                        restarted = await call("java_application", action="restart", hotswap=False)
+                        restarted = await call("app", action="restart", hotswap=False)
                         with anyio.fail_after(120):
                             while restarted.get("applied") is None and restarted.get("ok", True):
                                 await anyio.sleep(.2)
@@ -108,7 +109,7 @@ def test_child_entry_uses_root_configuration_and_preserves_target(tmp_path, layo
                         assert restarted.get("applied") is True, json.dumps(restarted)
                         assert response(port) == "B"
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
             # Next MCP must notice root-only config changes too.
             config.write_text(prefix + "-Dexpected=A\n")
     anyio.run(scenario)

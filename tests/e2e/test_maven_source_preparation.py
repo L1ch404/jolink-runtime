@@ -1,5 +1,6 @@
 """Real Maven generators -> persistent JDT -> MCP test/launch, without mvn compile."""
 
+from java_support import fixture_call
 import json
 import shutil
 import socket
@@ -115,7 +116,7 @@ def test_antlr_preparation_and_cache_through_mcp(tmp_path, reactor):
                     baseline = await check()
                     assert baseline.get("passed"), json.dumps(baseline)
                     if cycle:
-                        assert baseline["compiled_source_count"] == 0, baseline
+                        assert baseline["compiled"] == 0, baseline
                         continue
                     stamp = probe_stamp()
                     full_count = full_builds()
@@ -131,7 +132,7 @@ def test_antlr_preparation_and_cache_through_mcp(tmp_path, reactor):
                         assert (await check())["passed"]
                     grammar.write_text(grammar_text.replace("'hello'", "'world'"))
                     failed = await check()
-                    assert failed.get("failed_count") == 1, json.dumps(failed)
+                    assert failed.get("failed") == 1, json.dumps(failed)
                     assert probe_stamp() != stamp
                     assert full_builds() == full_count
                     grammar.write_text(grammar_text)
@@ -147,8 +148,8 @@ def test_antlr_preparation_and_cache_through_mcp(tmp_path, reactor):
                     # Application launch uses the same preparation mechanism.
                     state = dict(
                         (
-                            await session.call_tool(
-                                "java_application",
+                            await fixture_call(session,
+                                "app",
                                 {
                                     "action": "launch",
                                     "project_path": str(project),
@@ -170,7 +171,7 @@ def test_antlr_preparation_and_cache_through_mcp(tmp_path, reactor):
                                 await anyio.sleep(0.05)
                                 state = dict(
                                     (
-                                        await session.call_tool(
+                                        await fixture_call(session,
                                             "java_status", {"action": "status"}
                                         )
                                     ).structuredContent
@@ -181,7 +182,7 @@ def test_antlr_preparation_and_cache_through_mcp(tmp_path, reactor):
                         ) as connection:
                             assert connection.recv(20) == b"true"
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
         assert not (grammar_module / "target/classes").exists()
         assert not (app / "target/test-classes").exists()
 
@@ -229,7 +230,7 @@ def test_template_generator_uses_native_goal_and_xml_file_inputs(tmp_path):
                     assert result.get("passed"), json.dumps(result)
                     count = (project / "target/generation-count").read_text()
                     if cycle:
-                        assert result["compiled_source_count"] == 0
+                        assert result["compiled"] == 0
                         continue
                     assert (await check())["passed"]
                     assert (project / "target/generation-count").read_text() == count
@@ -239,7 +240,7 @@ def test_template_generator_uses_native_goal_and_xml_file_inputs(tmp_path):
                     assert (project / "target/generation-count").read_text() == count
                     old = source.read_text()
                     source.write_text(old.replace("return 1", "return 2"))
-                    assert (await check())["failed_count"] == 1
+                    assert (await check())["failed"] == 1
                     assert (project / "target/generation-count").read_text() != count
                     source.write_text(old)
                     assert (await check())["passed"]

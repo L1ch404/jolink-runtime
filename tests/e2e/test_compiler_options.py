@@ -1,5 +1,6 @@
 """Compile, execute and re-open real Gradle/Maven projects with non-default javac options."""
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
@@ -84,37 +85,37 @@ def test_compiler_options_across_tests_launch_and_restart(tmp_path, system, mode
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def test():
-                    result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    result = await call("tests", **common, tests=["example.ReadyTest"])
                     assert result.get("passed"), result
-                    assert result.get("compile_backend", "jdt") == backend, result
+                    assert result.get("environment", {}).get("backend") == backend, result
                     assert ("DocLint" in result.get("skipped_compiler_checks", [])) == (mode == "doclint")
                     return result
 
                 try:
                     initial = await test()
                     if reopened:
-                        assert initial["compiled_source_count"] == 0
-                    assert (await test())["compiled_source_count"] == 0
-                    start = await call("java_application", action="launch", **common, ready_port=port,
+                        assert initial["compiled"] == 0
+                    assert (await test())["compiled"] == 0
+                    start = await call("app", action="launch", **common, ready_port=port,
                                        main_class="example.App", jdwp_port=reserve_local_port())
                     assert start.get("startup_state") == "ready" and http() == ("B" if reopened else "A"), start
-                    assert start["fast_update"]["strategy"] == ("jdt_incremental" if backend == "jdt" else backend)
+                    assert start["environment"]["backend"] == ("jdt" if backend == "jdt" else backend)
                     assert any("DocLint" in w for w in start.get("warnings", ())) == (mode == "doclint")
                     if reopened:
-                        assert start["jdt_bootstrap_reused"]
+                        assert start["environment"]["workspace_reused"]
                         return
                     source.write_text(original.replace('return "A"', 'return "B"'))
                     test_file.write_text(test_file.read_text().replace('System.getProperty("expected")', '"B"'))
                     changed = await test()
                     if backend == "jdt":
-                        assert changed["compiled_source_count"] > 0
+                        assert changed["compiled"] > 0
                     assert http() == "A"
-                    updated = await call("java_application", action="restart", timeout=30)
+                    updated = await call("app", action="restart", timeout=30)
                     assert updated.get("ok") and http() == "B", updated
-                    restarted = await call("java_application", action="restart", hotswap=False, timeout=30)
+                    restarted = await call("app", action="restart", hotswap=False, timeout=30)
                     assert restarted.get("startup_state") == "ready" and http() == "B", restarted
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario, False)
     anyio.run(scenario, True)

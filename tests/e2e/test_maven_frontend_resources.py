@@ -1,4 +1,5 @@
 """A package-time UI resource must be built, not substituted with test resources."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -81,25 +82,25 @@ s.createContext("/",e->{byte[] b=value().getBytes("UTF-8");e.sendResponseHeaders
                     common=dict(project_path=str(project/"app"),java_home=home,build_java_home=home,timeout=30)
                     if settings: common["maven_settings"]=settings
                     async def test():
-                        return await call_workflow(s,"java_fast_test",dict(common,tests=["example.UiTest"]))
+                        return await call_workflow(s,"tests",dict(common,tests=["example.UiTest"]))
                     result=await test()
                     assert result.get("passed") and result["tests"]==1,result
                     if cycle:
-                        assert result["compiled_source_count"]==0
+                        assert result["compiled"]==0
                         break
                     try:
-                        assert (await test())["compiled_source_count"]==0
-                        launch=await call_workflow(s,"java_application",dict(common,action="launch",main_class="example.App",
+                        assert (await test())["compiled"]==0
+                        launch=await call_workflow(s,"app",dict(common,action="launch",main_class="example.App",
                                 app_args=[str(port)],jdwp_port=reserve_local_port(),ready_port=port))
                         assert launch.get("startup_state")=="ready" and http()=="A",launch
                         original.write_text("B")
                         red=await test()
-                        assert red.get("tests")==red.get("failed_count")==1,red
+                        assert red.get("tests")==red.get("failed")==1,red
                         source.write_text(source.read_text().replace('"A"','"B"'))
                         assert (await test()).get("passed") and http()=="A"
-                        restart=await call_workflow(s,"java_application",{"action":"restart","timeout":30})
+                        restart=await call_workflow(s,"app",{"action":"restart","timeout":30})
                         assert restart.get("ok") and http()=="B",restart
-                    finally: await s.call_tool("java_application",{"action":"stop"})
+                    finally: await fixture_call(s, "app",{"action":"stop"})
             assert not (project/"ui/side-effect.txt").exists()
             assert not (project/"ui/dist").exists()
     anyio.run(scenario)

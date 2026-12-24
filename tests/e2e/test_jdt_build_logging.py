@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -72,8 +73,8 @@ public class ChainTest {
             async with open_mcp_session(stderr, environment=env) as session:
 
                 async def run_test():
-                    result = await session.call_tool(
-                        "java_fast_test",
+                    result = await fixture_call(session,
+                        "tests",
                         {
                             "action": "run",
                             "project_path": str(project),
@@ -91,10 +92,10 @@ public class ChainTest {
                             "running",
                         }:
                             await anyio.sleep(0.05)
-                            status = await session.call_tool(
+                            status = await fixture_call(session,
                                 "java_status", {"action": "status"}
                             )
-                            payload = status.structuredContent["fast_test"]
+                            payload = status.structuredContent["test"]
                     assert payload.get("passed") is True, payload
                     assert payload["tests"] == 1
                     return payload
@@ -102,7 +103,7 @@ public class ChainTest {
                 await run_test()
                 log = cache / "jolink-runtime/logs/mcp.log"
                 status = (
-                    await session.call_tool("java_status", {"action": "status"})
+                    await fixture_call(session, "java_status", {"action": "status"})
                 ).structuredContent
                 assert "server_diagnostics" not in status
                 (sources / "Short0.java").write_text(
@@ -112,10 +113,10 @@ public class ChainTest {
                 expected.write_text("2,1", encoding="utf-8")
                 short = await run_test()
                 # The former 5-round policy fell back to FULL for this chain.
-                assert short["compiled_source_count"] < 22
+                assert short["compiled"] < 22
                 # The nine Short units and their dependent test compile, not
                 # any of the twelve unrelated Long units.
-                assert short["compiled_source_count"] == 10
+                assert short["compiled"] == 10
 
                 (sources / "Long0.java").write_text(
                     "package example; public class Long0 { public static final int VALUE=2; }",
@@ -123,7 +124,7 @@ public class ChainTest {
                 )
                 expected.write_text("2,2", encoding="utf-8")
                 long = await run_test()
-                assert long["compiled_source_count"] == 22
+                assert long["compiled"] == 22
                 worker_logs = list(
                     cache.glob(
                         "jolink-runtime/fast-test/*/workspace/*/worker.stderr.log"
@@ -164,7 +165,7 @@ public class ChainTest {
                 )
                 expected.write_text("2,3", encoding="utf-8")
                 normal = await run_test()
-                assert normal["compiled_source_count"] < 22
+                assert normal["compiled"] < 22
                 if level in {"INFO", "DEBUG"}:
                     last = [
                         line
@@ -174,7 +175,7 @@ public class ChainTest {
                     assert "actual=INCREMENTAL full_fallback=False" in last
                     assert "INCREMENTAL_LOOP_LIMIT_EXCEEDED" not in last
                 before = log.read_bytes() if log.exists() else b""
-                assert (await run_test())["compiled_source_count"] == 0
+                assert (await run_test())["compiled"] == 0
                 after = log.read_bytes() if log.exists() else b""
                 assert after.count(b"jdt.build.started") == before.count(
                     b"jdt.build.started"

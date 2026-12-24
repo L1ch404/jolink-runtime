@@ -20,6 +20,12 @@ def output_log(root, name, text, *, encoding="utf-8"):
     return OutputLog(path, name, encoding)
 
 
+def test_explicit_tail_can_expand_the_default_fifty_lines(tmp_path):
+    log = output_log(tmp_path,"many","".join(f"entry {i}\n" for i in range(100)))
+    assert len(read_test_output([log])["output"].splitlines()) == 50
+    assert len(read_test_output([log],tail=80)["output"].splitlines()) == 80
+
+
 def test_only_result_reads_output(tmp_path):
     attempt = Attempt(
         "test-output", 1, AttemptToken("test-output", 1), tmp_path, (), ("Test",), 30

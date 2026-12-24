@@ -349,15 +349,15 @@ def run_frame_contexts(
                     }))
                     assert started["startup_state"] == "ready", started
                     for context, expressions in expressions_by_context.items():
-                        assert_ok(await call_payload(session, {"action": "cleanup_debug_state"}))
+                        assert_ok(await call_payload(session, {"action": "cleanup"}))
                         assert_ok(await call_payload(session, {
-                            "action": "breakpoint", "bp_action": "set", "class_pattern": BREAKPOINT_CLASSES[context],
+                            "action": "set_breakpoint", "class_name": BREAKPOINT_CLASSES[context],
                             "line": source_line(source_text, f"// {context} breakpoint"),
                         }))
                         for count in VALUES:
                             response: dict[str, str] = {}
                             armed = assert_ok(await call_payload(session, {
-                                "action": "wait_event", "wait_mode": "arm", "timeout": 20,
+                                "action": "wait_event", "wait_mode": "arm", "timeout_seconds": 20,
                             }))
 
                             async def request() -> None:
@@ -367,7 +367,7 @@ def run_frame_contexts(
                                 group.start_soon(request)
                                 hit = assert_ok(await call_payload(session, {
                                     "action": "wait_event", "wait_mode": "await", "wait_handle": armed["wait_handle"],
-                                    "timeout": 20,
+                                    "timeout_seconds": 20,
                                 }))
                                 assert hit["status"] == "breakpoint_hit", hit
                                 suspension = hit["suspension_id"]
@@ -419,7 +419,7 @@ def run_frame_contexts(
                     assert _class_snapshot(str(tmp_path)) == before
                     assert source.read_text(encoding="utf-8") == source_text
                 finally:
-                    await call_payload(session, {"action": "cleanup_debug_state"})
+                    await call_payload(session, {"action": "cleanup"})
                     await call_payload(session, {"action": "stop"})
 
     anyio.run(scenario)

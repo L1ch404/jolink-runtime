@@ -1,4 +1,5 @@
 """A local Maven plugin or a plugin dependency must exist before planning the consumer."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -155,18 +156,18 @@ def test_build_plugin_is_prepared_once_and_refreshed_by_source(tmp_path, depende
                         return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                     async def test():
-                        r = await call("java_fast_test", **common, tests=["fixture.AppTest"])
-                        assert r.get("passed") and not r.get("compile_backend"), r
+                        r = await call("tests", **common, tests=["fixture.AppTest"])
+                        assert r.get("passed") and r["environment"]["backend"] == "jdt", r
                         return r
 
                     if reopen:
-                        assert (await test())["compiled_source_count"] == 0
+                        assert (await test())["compiled"] == 0
                         assert builds() == (3 if dependency else 4)
                         continue
                     try:
                         if not dependency:
-                            assert "post_test_ms" in await test()
-                        started = await call("java_application", **common, action="launch", main_class="fixture.App",
+                            assert "post_test" in (await test()).get("timing_ms", {})
+                        started = await call("app", **common, action="launch", main_class="fixture.App",
                                              app_args=[str(port)], ready_port=port, jdwp_port=reserve_local_port())
                         assert started.get("ok") and live() == "11", started
                         await test()
@@ -175,16 +176,16 @@ def test_build_plugin_is_prepared_once_and_refreshed_by_source(tmp_path, depende
                         app.write_text(app.read_text().replace("+ 0", "+ 1"))
                         expected.write_text("12")
                         edited = await test()
-                        assert edited["compiled_source_count"] == 1 and "bootstrap_ms" not in edited
+                        assert edited["compiled"] == 1 and "bootstrap" not in edited.get("timing_ms", {})
                         assert live() == "11"
-                        updated = await call("java_application", action="restart", timeout=30)
-                        assert updated.get("apply_method") == "hotswap" and live() == "12", updated
+                        updated = await call("app", action="restart", timeout=30)
+                        assert updated.get("method") == "hotswap" and live() == "12", updated
                         assert builds() == 1
                         helper.write_text(helper.read_text().replace("10+", "20+"))
                         expected.write_text("22")
                         await test()
                         assert live() == "12"
-                        updated = await call("java_application", action="restart", hotswap=False, timeout=30)
+                        updated = await call("app", action="restart", hotswap=False, timeout=30)
                         assert updated.get("ok") and live() == "22", updated
                         assert builds() == 2
                         if dependency:
@@ -192,22 +193,22 @@ def test_build_plugin_is_prepared_once_and_refreshed_by_source(tmp_path, depende
                             expected.write_text("27")
                             await test()
                             assert live() == "22"
-                            await call("java_application", action="restart", hotswap=False, timeout=30)
+                            await call("app", action="restart", hotswap=False, timeout=30)
                             assert live() == "27" and builds() == 3
                         else:
                             original = plugin.read_text()
                             plugin.write_text("not Java")
-                            broken = await call("java_fast_test", **common, tests=["fixture.AppTest"])
+                            broken = await call("tests", **common, tests=["fixture.AppTest"])
                             assert broken.get("error_code") == "MAVEN_PLUGIN_BOOTSTRAP_FAILED", broken
-                            assert "runner_ms" not in broken and live() == "22"
+                            assert "runner" not in broken.get("timing_ms", {}) and live() == "22"
                             plugin.write_text(original.replace('"1"', '"2"'))
                             expected.write_text("23")
-                            updated = await call("java_application", action="restart", hotswap=False, timeout=30)
+                            updated = await call("app", action="restart", hotswap=False, timeout=30)
                             assert updated.get("ok") and live() == "23", updated
                             await test()
                             assert builds() == 4
                     finally:
-                        await session.call_tool("java_application", {"action":"stop"})
+                        await fixture_call(session, "app", {"action":"stop"})
 
     anyio.run(run)
 
@@ -233,7 +234,7 @@ def test_inactive_plugin_does_not_bootstrap(tmp_path):
     async def run():
         with (tmp_path / "log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
-                result = await call_workflow(session, "java_fast_test", dict(
+                result = await call_workflow(session, "tests", dict(
                     project_path=str(root / "app"), tests=["fixture.AppTest"], timeout=30))
                 assert result.get("passed"), result
         assert "maven.plugin.build" not in (tmp_path / "log").read_text()

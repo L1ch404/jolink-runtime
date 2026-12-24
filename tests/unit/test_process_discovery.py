@@ -23,7 +23,6 @@ def test_find_jps_prefers_java_home(monkeypatch, tmp_path: Path) -> None:
 
 def test_run_jps_preserves_basic_and_full_result_fields(monkeypatch) -> None:
     monkeypatch.setattr(process_discovery, "_find_jps", lambda: "jps")
-    monkeypatch.setattr(process_discovery, "_get_runtime", lambda: "Temurin 17.0.9")
 
     calls: list[list[str]] = []
 
@@ -43,8 +42,8 @@ def test_run_jps_preserves_basic_and_full_result_fields(monkeypatch) -> None:
 
     assert calls == [["jps", "-l"], ["jps", "-lv"]]
     assert basic == [
-        {"pid": 101, "main_class": "com.example.Application", "runtime": "Temurin 17.0.9"},
-        {"pid": 202, "main_class": "app.jar", "runtime": "Temurin 17.0.9"},
+        {"pid": 101, "main_class": "com.example.Application"},
+        {"pid": 202, "main_class": "app.jar"},
     ]
     assert full[0]["jvm_args"] == "-Xmx512m -Dspring.profiles.active=test"
     assert full[1]["jvm_args"] == "-Dfile.encoding=UTF-8"
@@ -55,9 +54,7 @@ def test_discovery_falls_back_to_ps_when_jps_is_missing(monkeypatch) -> None:
         assert full is True
         raise FileNotFoundError("jps")
 
-    expected = [
-        {"pid": 73, "main_class": "java -jar service.jar", "runtime": "OpenJDK 8"}
-    ]
+    expected = [{"pid": 73, "main_class": "java -jar service.jar", "runtime": "OpenJDK 8"}]
     monkeypatch.setattr(process_discovery, "_run_jps", missing_jps)
     monkeypatch.setattr(process_discovery, "_run_ps", lambda: expected)
 
@@ -111,7 +108,6 @@ def test_empty_discovery_preserves_message_and_writes_no_stdout(
 
 
 def test_run_ps_preserves_command_as_main_class(monkeypatch) -> None:
-    monkeypatch.setattr(process_discovery, "_get_runtime", lambda: "Zulu 11.0.27")
     monkeypatch.setattr(
         process_discovery.subprocess,
         "run",
@@ -123,39 +119,76 @@ def test_run_ps_preserves_command_as_main_class(monkeypatch) -> None:
         ),
     )
 
-    assert process_discovery._run_ps() == [
-        {"pid": 314, "main_class": "java -jar app.jar", "runtime": "Zulu 11.0.27"}
-    ]
+    assert process_discovery._run_ps() == [{"pid": 314, "main_class": "java -jar app.jar"}]
 
 
-def test_detect_runtime_preserves_distribution_and_version(monkeypatch) -> None:
-    monkeypatch.delenv("JAVA_HOME", raising=False)
-    monkeypatch.setattr(process_discovery, "_resolve_macos_java_home", lambda: None)
+def test_missing_jps_exposes_source_but_no_guessed_version(monkeypatch):
+    def missing(*, full):
+        raise FileNotFoundError("jps")
+
+    monkeypatch.setattr(process_discovery, "_run_jps", missing)
     monkeypatch.setattr(
-        process_discovery.subprocess,
-        "run",
-        lambda *_args, **_kwargs: _completed(
-            stderr=(
-                'openjdk version "17.0.9" 2023-10-17\n'
-                "OpenJDK Runtime Environment Temurin-17.0.9+9 (build 17.0.9+9)\n"
-            )
-        ),
+        process_discovery, "_run_ps", lambda: [{"pid": 314, "main_class": "java -jar example.jar"}]
     )
-
-    assert process_discovery._detect_runtime() == "Temurin 17.0.9"
+    monkeypatch.setattr(process_discovery, "_process_runtime", lambda pid: None)
+    result = process_discovery.discover_java_processes(detail=True)
+    assert result["source"] == "ps"
+    assert "runtime" not in result["processes"][0]
 
 
 def test_run_jps_timeout_is_logged_and_returns_empty(monkeypatch, caplog) -> None:
     monkeypatch.setattr(process_discovery, "_find_jps", lambda: "jps")
-    monkeypatch.setattr(process_discovery, "_get_runtime", lambda: "Java")
     monkeypatch.setattr(
         process_discovery.subprocess,
         "run",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            subprocess.TimeoutExpired("jps", 10)
-        ),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(subprocess.TimeoutExpired("jps", 10)),
     )
     caplog.set_level(logging.DEBUG, logger=process_discovery.__name__)
 
     assert process_discovery._run_jps(full=False) == []
     assert "jps discovery failed" in caplog.text
+
+
+def test_v2_process_details_use_target_pid_and_never_the_host_jdk(tmp_path, monkeypatch):
+    import anyio
+    import psutil
+    from jolink_runtime.server.mcp_server import RuntimeMCPBoundary
+
+    monkeypatch.setattr(process_discovery, "_find_jps", lambda: "jps")
+    commands = []
+
+    def run(cmd, **kw):
+        commands.append(cmd)
+        return _completed(stdout="101 example.A\n102 example.B\n103 example.C\n")
+
+    monkeypatch.setattr(process_discovery.subprocess, "run", run)
+    queried = []
+
+    def process(pid):
+        queried.append(pid)
+        if pid == 103:
+            raise psutil.AccessDenied(pid)
+        home = tmp_path / str(pid)
+        return SimpleNamespace(exe=lambda: str(home / "bin" / "java"))
+
+    monkeypatch.setattr(psutil, "Process", process)
+    for pid, version in ((101, "1.8.0_451"), (102, "17.0.16")):
+        home = tmp_path / str(pid)
+        home.mkdir()
+        (home / "release").write_text(f'JAVA_VERSION="{version}"\n')
+
+    async def scenario():
+        boundary = RuntimeMCPBoundary()
+        brief = (await boundary.call_tool("java_list_processes", {})).structuredContent
+        assert brief["processes"][0] == {"pid": 101, "main_class": "example.A"}
+        assert not queried
+        detail = (await boundary.call_tool("java_list_processes", {"detail": True})).structuredContent
+        assert detail["source"] == "jps"
+        assert [row.get("runtime") for row in detail["processes"]] == ["Java 8", "Java 17", None]
+        queried.clear()
+        await boundary.call_tool("java_list_processes", {"detail": True, "filter": "101"})
+        assert queried == [101]
+        assert commands == [["jps", "-l"]] * 3
+        await boundary.shutdown()
+
+    anyio.run(scenario)

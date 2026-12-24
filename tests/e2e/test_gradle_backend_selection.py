@@ -1,4 +1,5 @@
 """Exercise first-build decisions with real JavaBuilder, Gradle, MCP and HTTP."""
+from java_support import fixture_call
 import json
 import os
 import subprocess
@@ -70,20 +71,20 @@ gradle.taskGraph.whenReady { g ->
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def test():
-                    return await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    return await call("tests", **common, tests=["example.ReadyTest"])
 
                 try:
                     before = events.read_text() if reopen else ""
                     first = await test()
-                    assert first.get("passed") and first.get("compile_backend") == "gradle_native", first
+                    assert first.get("passed") and first.get("environment", {}).get("backend") == "gradle_native", first
                     if not reopen:
                         assert events.read_text().count("jolinkExportBuildWorld") == 1
                         assert events.read_text().count("compileTestJava") == 1
-                    assert (await test())["compiled_source_count"] == 0
-                    app = await call("java_application", **common, action="launch", main_class="example.App",
+                    assert (await test())["compiled"] == 0
+                    app = await call("app", **common, action="launch", main_class="example.App",
                                      ready_port=port, jdwp_port=reserve_local_port())
                     assert app.get("ok") and http() == "A", app
-                    assert app["fast_update"]["strategy"] == "jdt_incremental"
+                    assert app["environment"]["backend"] == "jdt"
                     if not reopen:
                         assert events.read_text().count("jolinkExportBuildWorld") == 2
                         assert events.read_text().count("compileTestJava") == 1
@@ -91,23 +92,23 @@ gradle.taskGraph.whenReady { g ->
                     assert events.read_text() == before
                     valid = source.read_text()
                     source.write_text(valid.replace("return Character", "return broken + Character"))
-                    failed = await call("java_application", action="restart")
+                    failed = await call("app", action="restart")
                     assert not failed.get("ok") and http() == "A", failed
                     assert events.read_text() == before  # no retry for a warm edit
                     source.write_text(valid)
                     config.write_text(original + f"dependencies {{ annotationProcessor files('{jar}') }}\n")
-                    changed = await call("java_application", action="restart", hotswap=False)
+                    changed = await call("app", action="restart", hotswap=False)
                     assert changed.get("ok") and http() == "A", changed
-                    assert changed["fast_update"]["strategy"] == "gradle_native", changed
+                    assert changed["environment"]["backend"] == "gradle_native", changed
                     assert events.read_text()[len(before):].count("jolinkExportBuildWorld") == 1
                     config.write_text(original)
                     recovered = await test()
-                    assert recovered.get("passed") and not recovered.get("compile_backend"), recovered
-                    restored = await call("java_application", action="restart", hotswap=False)
+                    assert recovered.get("passed") and recovered["environment"]["backend"] == "jdt", recovered
+                    restored = await call("app", action="restart", hotswap=False)
                     assert restored.get("ok") and http() == "A", restored
-                    assert restored["fast_update"]["strategy"] == "jdt_incremental"
+                    assert restored["environment"]["backend"] == "jdt"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)

@@ -66,33 +66,33 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
             if operation in {"launch", "restart"}:
                 try:
                     current = await call("java_status", {"action": "status"})
-                    if operation == "restart" and current.get("running"):
-                        result = await call("java_application", {"action": "restart"})
+                    if operation == "restart" and current["app"].get("running"):
+                        result = await call("app", {"action": "restart"})
                         with anyio.fail_after(120):
-                            while result.get("status") in {"restart_started", "restarting"} or result.get("applied") is None:
+                            while result.get("status") in {"updating", "restarting"} or result.get("applied") is None:
                                 await anyio.sleep(.1)
                                 details = await call("java_status", {"action": "status", "details": True})
                                 if details.get("last_reload"):
                                     result = details["last_reload"]
-                                elif details.get("launch_phase") == "runtime_active":
-                                    result = details
+                                elif details["app"].get("launch_phase") == "runtime_active":
+                                    result = details["app"]
                                     break
                         assert result.get("ok", True), result
-                        result = await call("java_status", {"action": "status", "details": True})
+                        result = (await call("java_status", {"action": "status", "details": True}))["app"]
                         assert result.get("startup_state") == "ready", result
                     else:
                         result = await launch(call, root, port)
                     expected = value + "|" + str(value == "B").lower() if change == "profiles" else value
                     assert response(port) == expected, result
                     if operation == "launch":
-                        assert result["probe_cache_reused"] is reused, result
+                        assert result["environment"]["probe_cache_reused"] is reused, result
                 finally:
                     if operation == "launch":
-                        await call("java_application", {"action": "stop"})
+                        await call("app", {"action": "stop"})
             else:
                 result = await run_test(call, root, "example.ReadyTest")
                 if reused:
-                    assert "freshness_ms" in result and result["compiled_source_count"] == 0, result
+                    assert "freshness" in result.get("timing_ms", {}) and result["compiled"] == 0, result
             return result
 
         select("A")
@@ -102,20 +102,20 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
             select("B")
             await verify(call, "B", False)
             await verify(call, "B", True)
-            await call("java_application", {"action": "stop"})
+            await call("app", {"action": "stop"})
         # Change only selection while the MCP is closed; disk recovery must notice.
         select("A")
         async with client(tmp_path, "changed-reopen", cache) as call:
             await verify(call, "A", False)
             await verify(call, "A", True)
-            await call("java_application", {"action": "stop"})
+            await call("app", {"action": "stop"})
         async with client(tmp_path, "unchanged-reopen", cache) as call:
             result = await verify(call, "A", operation == "launch")
             if operation == "test":
-                assert result["compiled_source_count"] == 0, result
+                assert result["compiled"] == 0, result
             else:
-                assert result["jdt_bootstrap_reused"], result
+                assert result["environment"]["workspace_reused"], result
             await verify(call, "A", True)
-            await call("java_application", {"action": "stop"})
+            await call("app", {"action": "stop"})
 
     anyio.run(scenario)

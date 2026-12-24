@@ -171,13 +171,13 @@ def test_explicit_processor_runtime_dependencies_across_maven_versions(tmp_path,
     port = reserve_local_port()
 
     async def tests(client, *, passed=True):
-        result = await client.call("java_fast_test", dict(client.common, tests=["example.GeneratedTest"]))
+        result = await client.call("tests", dict(client.common, tests=["example.GeneratedTest"]))
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.5)
-                result = await client.call("java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await client.call("tests", dict(action="result", test_run_id=result["test_run_id"]))
         if not result.get("passed"):
-            result = await client.call("java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+            result = await client.call("tests", dict(action="result", test_run_id=result["test_run_id"]))
         if passed:
             assert result.get("passed") is True and result.get("tests") == 1, result
         else:
@@ -204,19 +204,19 @@ def test_explicit_processor_runtime_dependencies_across_maven_versions(tmp_path,
             async with open_mcp_session(log, environment=env) as session:
                 client = client_for(session)
                 try:
-                    assert (await tests(client))["compiled_source_count"] > 0
-                    assert (await tests(client))["compiled_source_count"] == 0
+                    assert (await tests(client))["compiled"] > 0
+                    assert (await tests(client))["compiled"] == 0
                     assert_processor_paths()
                     await client.application(client.launch_args(port))
                     assert _http(port) == "15"
                     main.write_text(main.read_text().replace("VALUE=10", "VALUE=11"))
-                    assert (await tests(client))["compiled_source_count"] > 0
+                    assert (await tests(client))["compiled"] > 0
                     assert _http(port) == "15"
                     updated = await client.application(dict(action="restart", timeout=30))
-                    assert updated["apply_method"] == "hotswap", updated
+                    assert updated["method"] == "hotswap", updated
                     assert _http(port) == "16"
                     test_input.write_text(test_input.read_text().replace("VALUE=20", "VALUE=21"))
-                    assert (await tests(client))["compiled_source_count"] > 0
+                    assert (await tests(client))["compiled"] > 0
                     assert _http(port) == "16"
                     main.write_text(main.read_text().replace("VALUE=11", "VALUE=-1"))
                     await tests(client, passed=False)
@@ -227,16 +227,16 @@ def test_explicit_processor_runtime_dependencies_across_maven_versions(tmp_path,
                     await tests(client)
                     await client.application(dict(action="restart", timeout=30))
                     assert _http(port) == "17"
-                    assert (await tests(client))["compiled_source_count"] == 0
+                    assert (await tests(client))["compiled"] == 0
                 finally:
                     await client.application(dict(action="stop"))
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 client = client_for(session)
                 try:
-                    assert (await tests(client))["compiled_source_count"] == 0
+                    assert (await tests(client))["compiled"] == 0
                     started = await client.application(client.launch_args(port))
-                    assert started["jdt_bootstrap_reused"] and started["jdt_bootstrap_build_kind"] is None, started
+                    assert started["environment"]["workspace_reused"] and started.get("environment", {}).get("build_kind") is None, started
                     assert _http(port) == "17"
                 finally:
                     await client.application(dict(action="stop"))

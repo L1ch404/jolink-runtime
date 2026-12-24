@@ -1,4 +1,5 @@
 """An included build may supply both the application library and its build plugin."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import subprocess
@@ -65,11 +66,11 @@ public class AppTest {@org.junit.Test public void value() throws Exception {
                 async with open_mcp_session(stderr,environment=env) as client:
                     base=dict(project_path=str(root),java_home=java,build_java_home=java,timeout=30)
                     async def call(tool,args):return await call_workflow(client,tool,args,tmp_path/"calls.jsonl")
-                    async def tests():return await call("java_fast_test",dict(base,tests=["example.AppTest"]))
+                    async def tests():return await call("tests",dict(base,tests=["example.AppTest"]))
                     try:
                         first=await tests(); assert first.get("passed"),repr(first)
-                        if reopened:assert first["compiled_source_count"]==0
-                        started=await call("java_application",dict(base,action="launch",main_class="example.App",
+                        if reopened:assert first["compiled"]==0
+                        started=await call("app",dict(base,action="launch",main_class="example.App",
                                            ready_port=port,jdwp_port=reserve_local_port(),app_args=[str(port)]))
                         assert started.get("startup_state")=="ready",repr(started)
                         assert value()==expected.read_text()
@@ -83,14 +84,14 @@ public class AppTest {@org.junit.Test public void value() throws Exception {
                         plugin.write_text(plugin.read_text().replace("resourcesA","resourcesB")); expected.write_text("1B")
                         changed=await tests(); assert changed.get("passed"),repr(changed)
                         assert value()=="1A"
-                        restarted=await call("java_application",dict(action="restart",hotswap=False,timeout=30))
+                        restarted=await call("app",dict(action="restart",hotswap=False,timeout=30))
                         assert restarted.get("ok") and value()=="1B",repr(restarted)
                         lib.write_text(lib.read_text().replace('"1"','"2"')); expected.write_text("2B")
                         changed=await tests(); assert changed.get("passed"),repr(changed)
-                        assert "bootstrap_ms" not in changed
+                        assert "bootstrap" not in changed.get("timing_ms", {})
                         assert value()=="1B"
-                        restarted=await call("java_application",dict(action="restart",hotswap=False,timeout=30))
+                        restarted=await call("app",dict(action="restart",hotswap=False,timeout=30))
                         assert restarted.get("ok") and value()=="2B",repr(restarted)
-                        assert (await tests()).get("compiled_source_count")==0
-                    finally:await client.call_tool("java_application",dict(action="stop"))
+                        assert (await tests()).get("compiled")==0
+                    finally:await fixture_call(client, "app",dict(action="stop"))
     anyio.run(run)

@@ -1,5 +1,6 @@
 """A javac check can be skipped while the real APT/build/test pipeline stays intact."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -212,7 +213,7 @@ tasks.withType(JavaCompile).configureEach {{
 
                     async def call(tool, **args):
                         return dict(
-                            (await session.call_tool(tool, args)).structuredContent
+                            (await fixture_call(session, tool, args)).structuredContent
                         )
 
                     async def run():
@@ -222,7 +223,7 @@ tasks.withType(JavaCompile).configureEach {{
                         }
                         if settings and system == "maven":
                             args["maven_settings"] = settings
-                        result = await call("java_fast_test", **args)
+                        result = await call("tests", **args)
                         with anyio.fail_after(180):
                             while result.get("status") in {
                                 "starting",
@@ -232,13 +233,13 @@ tasks.withType(JavaCompile).configureEach {{
                             }:
                                 await anyio.sleep(0.2)
                                 result = await call(
-                                    "java_fast_test",
+                                    "tests",
                                     action="result",
                                     test_run_id=result["test_run_id"],
                                 )
                         if not result.get("passed"):
                             result = await call(
-                                "java_fast_test",
+                                "tests",
                                 action="result",
                                 test_run_id=result["test_run_id"],
                             )
@@ -252,8 +253,8 @@ tasks.withType(JavaCompile).configureEach {{
                         await run()
                         warm = await run()
                         assert (
-                            "bootstrap_ms" not in warm
-                            and warm["compiled_source_count"] == 0
+                            "bootstrap" not in warm.get("timing_ms", {})
+                            and warm["compiled"] == 0
                         ), warm
                         if not cycle:
                             source.write_text(
@@ -261,7 +262,7 @@ tasks.withType(JavaCompile).configureEach {{
                                     "CHECK_VALUE=73", "CHECK_VALUE=74"
                                 )
                             )
-                            assert (await run())["compiled_source_count"] >= 1
+                            assert (await run())["compiled"] >= 1
                             before = {
                                 str(p): p.stat().st_mtime_ns
                                 for p in (tmp_path / "cache").rglob("*.class")
@@ -286,7 +287,7 @@ tasks.withType(JavaCompile).configureEach {{
                             }
                             if settings and system == "maven":
                                 args["maven_settings"] = settings
-                            launched = await call("java_application", **args)
+                            launched = await call("app", **args)
                             with anyio.fail_after(120):
                                 while launched.get("launch_phase") not in {
                                     "runtime_active",
@@ -304,14 +305,14 @@ tasks.withType(JavaCompile).configureEach {{
                                 for item in launched.get("warnings", [])
                             ), launched
                             assert response(port) == "A"
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
                     if cycle:
                         transcript = tmp_path / "patching.jsonl"
 
                         async def application(action, **options):
-                            return await call_workflow(session, "java_application",
+                            return await call_workflow(session, "app",
                                                        dict(action=action, timeout=30, **options), transcript)
 
                         launch = dict(args)
@@ -331,16 +332,16 @@ tasks.withType(JavaCompile).configureEach {{
                             selection = {"project_path": str(root), "tests": ["example.ReadyTest"]}
                             if settings and system == "maven":
                                 selection["maven_settings"] = settings
-                            attempt = await call_workflow(session, "java_fast_test", selection, transcript)
+                            attempt = await call_workflow(session, "tests", selection, transcript)
                             assert "IN_PLACE" in attempt["error"] and "would edit source files" in attempt["error"], attempt
                             assert "Disable" not in attempt["error"] and "suggested_next_step" not in attempt
                             assert attempt["source_rewrite"] == "Error Prone IN_PLACE"
-                            refused = await call("java_fast_test", action="result", test_run_id=attempt["test_run_id"])
+                            refused = await call("tests", action="result", test_run_id=attempt["test_run_id"])
                             assert refused.get("error_code") == (
                                 "FAST_TEST_COMPILER_ARGUMENT_UNSUPPORTED" if system == "maven"
                                 else "GRADLE_COMPILE_CONFIGURATION_UNMODELED"
                             ), refused
-                            assert "IN_PLACE" in refused["error"] and "runner_ms" not in refused
+                            assert "IN_PLACE" in refused["error"] and "runner" not in refused.get("timing_ms", {})
                             assert source.read_bytes() == original
                             blocked = await application("restart")
                             assert not blocked["ok"] and not blocked["applied"], blocked
@@ -350,8 +351,8 @@ tasks.withType(JavaCompile).configureEach {{
                             blocked = await application("launch", **launch)
                             assert not blocked["ok"] and not blocked.get("pid"), blocked
                             assert "IN_PLACE" in str(blocked), blocked
-                            assert "suggested_next_step" not in blocked["launch_error"], blocked
-                            assert blocked["launch_error"]["source_rewrite"] == "Error Prone IN_PLACE"
+                            assert "suggested_next_step" not in blocked, blocked
+                            assert blocked["source_rewrite"] == "Error Prone IN_PLACE"
                             assert source.read_bytes() == original
                         finally:
                             config.write_text(clean)
@@ -380,12 +381,12 @@ tasks.withType(JavaCompile).configureEach {
 }
 """)
                             try:
-                                assert (await call_workflow(session, "java_fast_test", selection))["passed"]
+                                assert (await call_workflow(session, "tests", selection))["passed"]
                                 assert (await application("launch", **launch))["startup_state"] == "ready"
                                 switch.touch()
                                 edited = original.replace(b"CHECK_VALUE=74", b"CHECK_VALUE=75")
                                 source.write_bytes(edited)
-                                test = await call_workflow(session, "java_fast_test", selection)
+                                test = await call_workflow(session, "tests", selection)
                                 assert not test["ok"] and "IN_PLACE" in test["error"], test
                                 assert source.read_bytes() == edited
                                 blocked = await application("restart")
@@ -393,7 +394,7 @@ tasks.withType(JavaCompile).configureEach {
                                 assert source.read_bytes() == edited and response(port) == "A"
                                 switch.unlink()
                                 source.write_bytes(original)
-                                assert (await call_workflow(session, "java_fast_test", selection))["passed"]
+                                assert (await call_workflow(session, "tests", selection))["passed"]
                                 assert (await application("restart", hotswap=False))["ok"]
                                 assert response(port) == "A"
                             finally:
@@ -435,18 +436,18 @@ compileTestJava {{ options.compilerArgs.addAll(['-Xplugin:ErrorProne','-XepPatch
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
-                    test = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                    test = await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]))
                     assert not test["ok"] and "IN_PLACE" in test["error"], test
-                    launched = await call_workflow(session, "java_application", dict(common, action="launch",
+                    launched = await call_workflow(session, "app", dict(common, action="launch",
                         main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
                     assert launched.get("startup_state") == "ready" and response(port) == "A", launched
                     assert before == {p: p.read_bytes() for p in (root / "src").rglob("*.java")}
                     source.write_text(source.read_text().replace("Character.toString((char)s.read())", '"B"'))
                     edited = source.read_bytes()
-                    restarted = await call_workflow(session, "java_application", dict(action="restart", timeout=30))
+                    restarted = await call_workflow(session, "app", dict(action="restart", timeout=30))
                     assert restarted["ok"] and response(port) == "B", restarted
                     assert source.read_bytes() == edited
                 finally:
                     source.write_bytes(before[source])
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)

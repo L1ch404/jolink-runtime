@@ -44,11 +44,15 @@ class Dispatcher:
 
 
 def request(action, **args):
+    if "timeout" in args:
+        args["wait_seconds"] = args.pop("timeout")
     if action == "test":
-        return "java_fast_test", {"project_path": "/fixture", "tests": ["example.Test"], **args}
+        return "java_run_tests", {"project_path": ".", "tests": ["example.Test"], **args}
     if action == "cancel_test":
-        return "java_fast_test", {"action": "cancel", "test_run_id": "original", **args}
-    return "java_application", {"action": action, **args}
+        return "java_cancel_tests", {"test_run_id": "original", **args}
+    if action == "launch":
+        return "java_start_app", {"main_class":"example.App", "classpath":"classes", **args}
+    return "java_" + action + "_app", args
 
 
 @pytest.mark.parametrize("action", ["launch", "restart", "test"])
@@ -64,7 +68,7 @@ def test_wait_returns_completed_result_without_status_polling(action):
         async with anyio.create_task_group() as group:
             group.start_soon(finish)
             result = await boundary.call_tool(*request(action))
-        assert result.structuredContent == dispatcher.final
+        assert result.structuredContent ["status"] == "completed"
         assert len(dispatcher.calls) == 1
 
     anyio.run(scenario)
@@ -136,7 +140,7 @@ def test_timeout_returns_original_background_task(action, timeout):
     async def scenario():
         result = await boundary.call_tool(*request(action, timeout=timeout))
         payload = result.structuredContent
-        assert payload["status"] == "starting"
+        assert payload["status"] == ("running" if action == "test" else "starting")
         assert payload.get("test_run_id", payload.get("attempt_id")) == "original"
         assert not dispatcher.done.is_set()
         assert "sleep" in payload["suggested_next_step"]
@@ -177,7 +181,7 @@ def test_wait_does_not_block_status_or_cancellation(action, cancel):
         async def control():
             assert await anyio.to_thread.run_sync(lambda: dispatcher.started.wait(2))
             with anyio.fail_after(1):
-                await boundary.call_tool("java_status", {"action": "status"})
+                await boundary.call_tool("java_status", {})
                 await boundary.call_tool(*request(cancel))
 
         async with anyio.create_task_group() as group:
@@ -195,7 +199,7 @@ def test_removed_startup_parameter_is_ignored_not_used_as_timeout_alias():
 
     async def scenario():
         result = await boundary.call_tool(
-            "java_application", {"action": "launch", "timeout": 0, "startup_wait_timeout_seconds": 1}
+            "java_start_app", {"jar_path":"fixture.jar", "wait_seconds": 0, "startup_wait_timeout_seconds": 1}
         )
         assert result.isError is False
         assert result.structuredContent["status"] == "starting"

@@ -1,5 +1,6 @@
 """Actual Gradle-applied scripts, not guessed apply syntax, invalidate cached worlds."""
 
+from java_support import fixture_call
 import json
 import os
 import zipfile
@@ -59,20 +60,20 @@ test { systemProperty 'optional', null }
                     for value in ("A", "B"):
                         if value == "B":
                             select(value)
-                        result = await call_workflow(session, "java_fast_test", run)
+                        result = await call_workflow(session, "tests", run)
                         assert result.get("passed"), result
-                        result = await call_workflow(session, "java_application",
+                        result = await call_workflow(session, "app",
                             launch if value == "A" else dict(action="restart", hotswap=False))
                         assert result.get("startup_state") == "ready", result
                         assert response(port) == value
-                        assert (await call_workflow(session, "java_fast_test", run))["compiled_source_count"] == 0
+                        assert (await call_workflow(session, "tests", run))["compiled"] == 0
                     script.unlink()
-                    result = await call_workflow(session, "java_fast_test", run)
+                    result = await call_workflow(session, "tests", run)
                     assert result.get("error_code") == "GRADLE_INIT_SCRIPT_UNAVAILABLE", result
                     select("A")
-                    assert (await call_workflow(session, "java_fast_test", run))["passed"]
+                    assert (await call_workflow(session, "tests", run))["passed"]
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)
 
 
@@ -161,26 +162,26 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def run_test(passed=True):
-                        result = await call("java_fast_test", project_path=str(root), tests=["example.ReadyTest"])
+                        result = await call("tests", project_path=str(root), tests=["example.ReadyTest"])
                         with anyio.fail_after(180):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                                result = await call("tests", action="result", test_run_id=result["test_run_id"])
                         assert result.get("passed") is passed, result
                         return result
 
                     async def run_app(value, restart=False):
-                        result = await call("java_application", **({"action": "restart"} if restart else {
+                        result = await call("app", **({"action": "restart"} if restart else {
                             "action": "launch", "project_path": str(root), "launch_name": "Preparation",
                             "ready_port": port, "jdwp_port": reserve_local_port(),
                         }))
                         with anyio.fail_after(180):
                             while result.get("startup_state") != "ready" and result.get("ok"):
                                 await anyio.sleep(.2)
-                                result = await call("java_status", action="status", details=True)
+                                result = (await call("java_status", action="status", details=True))["app"]
                         assert result.get("startup_state") == "ready", result
                         assert response(port) == value + "|" + str(value == "B").lower()
                         return result
@@ -192,7 +193,7 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
                         if not cycle:
                             count = loads()
                             unrelated.write_text("// still not applied\n")
-                            assert (await run_test())["compiled_source_count"] == 0
+                            assert (await run_test())["compiled"] == 0
                             assert loads() == count, "unused scripts must not invalidate the build world"
                             edit("B")
                             await run_test()
@@ -219,12 +220,12 @@ public class ReadyTest {@org.junit.Test public void resource() throws Exception 
                                 await run_test()
                                 assert loads() == count, "a removed script dependency must stop invalidating the model"
                         count = loads()
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
                         assert (await run_app(value))["probe_cache_reused"]
                         await run_test()
                         assert loads() == count
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
         for file in (cache / "jolink-runtime").glob("*/**/build-world.json"):
             data = json.loads(file.read_text())
             inputs = data.get("configuration_files", data.get("jdt_plan", {}).get("configuration_inputs", []))

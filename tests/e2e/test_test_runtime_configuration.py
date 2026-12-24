@@ -1,5 +1,6 @@
 """Public MCP runtime configuration, independent of Java compilation state."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -167,12 +168,12 @@ test {{
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def run(expect_pass=True):
-                        result = dict((await session.call_tool("java_fast_test", {"project_path": str(root), "tests": ["example.ReadyTest"], **options})).structuredContent)
+                        result = dict((await fixture_call(session, "tests", {"project_path": str(root), "tests": ["example.ReadyTest"], **options})).structuredContent)
                         with anyio.fail_after(180):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = dict((await session.call_tool("java_fast_test", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
-                        details = dict((await session.call_tool("java_fast_test", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
+                                result = dict((await fixture_call(session, "tests", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
+                        details = dict((await fixture_call(session, "tests", {"action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                         if expect_pass:
                             assert details.get("passed") is True and details["tests"] == 3, json.dumps(details)
                         else:
@@ -187,7 +188,7 @@ test {{
                         stamps = class_stamps()
                         assert stamps
                     warm = await run()
-                    assert "bootstrap_ms" not in warm and warm["compiled_source_count"] == 0, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
                     if not cycle:
                         configure(True)
                         expected(True, inherited, reference)
@@ -235,16 +236,16 @@ def test_unresolved_working_directory_reports_configuration_error(tmp_path):
                 assert result["error_code"] == "TEST_WORKING_DIRECTORY_UNAVAILABLE", result
                 assert not (root / "null").exists()
                 try:
-                    launched = dict((await session.call_tool("java_application", {
+                    launched = dict((await fixture_call(session, "app", {
                         "action": "launch", "project_path": str(root), "main_class": "example.App",
                         "ready_port": port, "jdwp_port": reserve_local_port(),
                     })).structuredContent)
                     with anyio.fail_after(120):
                         while launched.get("launch_phase") not in {"runtime_active", "failed"} and launched.get("ok", True):
                             await anyio.sleep(.2)
-                            launched = dict((await session.call_tool("java_status", {"action": "status", "details": True})).structuredContent)
+                            launched = dict((await fixture_call(session, "java_status", {"action": "status", "details": True})).structuredContent)["app"]
                     assert launched.get("startup_state") == "ready", launched
                     assert response(port) == "A", "Unused test configuration must not prevent application launch"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)

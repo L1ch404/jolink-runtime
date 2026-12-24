@@ -41,9 +41,10 @@ def test_build_choices_require_a_project_launch(field):
 def test_launch_and_test_share_maven_parameter_schema_without_exposing_it_to_debugger():
     tools = {tool.name: tool.inputSchema["properties"] for tool in get_mcp_tools()}
     for name in ("maven_home", "maven_settings"):
-        assert tools["java_application"][name] == tools["java_fast_test"][name]
+        assert name in tools["java_project_config"]
+        assert name not in tools["java_start_app"] and name not in tools["java_run_tests"]
         assert name not in tools["java_debugger"]
-    assert "build_java_home" in tools["java_application"]
+    assert "build_jdk_home" in tools["java_project_config"]
     assert "build_java_home" not in tools["java_debugger"]
 
 

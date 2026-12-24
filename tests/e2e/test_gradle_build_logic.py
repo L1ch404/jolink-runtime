@@ -1,5 +1,6 @@
 """Configured source roots and build-logic refresh through the product MCP."""
 
+from java_support import fixture_call
 import json
 import os
 import socket
@@ -171,13 +172,13 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
 
                     async def call(tool, args):
                         return dict(
-                            (await session.call_tool(tool, args)).structuredContent
+                            (await fixture_call(session, tool, args)).structuredContent
                             or {}
                         )
 
                     async def run_test():
                         state = await call(
-                            "java_fast_test",
+                            "tests",
                             {
                                 "action": "run",
                                 "build_system": "gradle",
@@ -196,9 +197,9 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                                 await anyio.sleep(0.05)
                                 state = (
                                     await call("java_status", {"action": "status"})
-                                )["fast_test"]
+                                )["test"]
                         if not state.get("passed"):
-                            state = await call("java_fast_test", {"action": "result", "test_run_id": state["test_run_id"]})
+                            state = await call("tests", {"action": "result", "test_run_id": state["test_run_id"]})
                         return state
 
                     first = await run_test()
@@ -211,7 +212,7 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                     if cycle == 0:
                         main.write_text(original.replace("return 1", "return 3"))
                         result = await run_test()
-                        assert result.get("failed_count") == 1, json.dumps(result)
+                        assert result.get("failed") == 1, json.dumps(result)
                         assert loads() == count
                         main.write_text(original)
                         assert (await run_test())["passed"]
@@ -219,12 +220,12 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                             original_logic.replace("business-java", "alternate-java")
                         )
                         result = await run_test()
-                        assert result.get("failed_count") == 1, result
+                        assert result.get("failed") == 1, result
                         assert loads() > count
                         helper.write_text(original_logic)
                         assert (await run_test())["passed"]
                     state = await call(
-                        "java_application",
+                        "app",
                         {
                             "action": "launch",
                             "project_path": str(project),
@@ -242,7 +243,7 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                                     and state.get("launch_phase") != "failed"
                                 ), state
                                 await anyio.sleep(0.05)
-                                state = await call("java_status", {"action": "status"})
+                                state = (await call("java_status", {"action": "status"}))["app"]
 
                         def value():
                             with socket.create_connection(
@@ -254,11 +255,11 @@ tasks.withType(Test).configureEach {{ doFirst {{ throw new GradleException('Grad
                         if cycle:
                             state = await call("java_status", {"action": "status", "details": True})
                             assert (
-                                state["probe_cache_reused"]
-                                and state["jdt_bootstrap_reused"]
+                                state["app"]["environment"]["probe_cache_reused"]
+                                and state["app"]["environment"]["workspace_reused"]
                             ), state
                     finally:
-                        await call("java_application", {"action": "stop"})
+                        await call("app", {"action": "stop"})
         assert not (project / "build/classes/java/main").exists()
         assert not (project / "build/classes/java/test").exists()
 

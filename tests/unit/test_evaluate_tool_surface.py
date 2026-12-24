@@ -34,15 +34,13 @@ def test_evaluate_reuses_debugger_tool_and_value_format_options() -> None:
     assert "evaluate" in properties["action"]["enum"]
     assert properties["expression"]["type"] == "string"
     assert {
-        "suspension_id", "thread_name", "frame_index", "timeout", "max_value_depth",
-        "semantic_collections", "item_limit", "map_entry_limit",
+        "suspension_id", "thread_name", "frame_index", "timeout_seconds", "detail"
     } <= properties.keys()
-    assert "side effects" in properties["expression"]["description"]
-    assert "do not automatically retry" in properties["timeout"]["description"]
+    assert "max_value_depth" not in properties
     for name, tool in tools.items():
         if name != "java_debugger":
             assert "expression" not in tool.inputSchema["properties"]
-            assert "evaluate" not in tool.inputSchema["properties"]["action"]["enum"]
+
 
 
 def test_expression_extension_preserves_lineage_defaults() -> None:
@@ -55,7 +53,7 @@ def test_expression_extension_preserves_lineage_defaults() -> None:
     assert "_expression" not in asdict(parsed)
 
 
-@pytest.mark.parametrize("tool_name", ["java_debugger", "java_runtime"])
+@pytest.mark.parametrize("tool_name", ["java_debugger"])
 def test_evaluate_dispatches_frame_expression_and_formatting(monkeypatch, tool_name) -> None:
     boundary, calls = _boundary_with_evaluator(monkeypatch)
     arguments = {
@@ -64,11 +62,7 @@ def test_evaluate_dispatches_frame_expression_and_formatting(monkeypatch, tool_n
         "suspension_id": "susp_1",
         "thread_name": "http-worker",
         "frame_index": 2,
-        "max_value_depth": 3,
-        "semantic_collections": False,
-        "item_limit": 4,
-        "map_entry_limit": 5,
-        "timeout": 12,
+        "detail": True, "timeout_seconds": 12,
     }
 
     async def scenario():
@@ -78,15 +72,17 @@ def test_evaluate_dispatches_frame_expression_and_formatting(monkeypatch, tool_n
     assert result.isError is False
     assert result.structuredContent["value"] == 42
     assert len(calls) == 1
-    for name, value in arguments.items():
+    assert calls[0].max_value_depth == 2 and calls[0].item_limit == 32
+    assert calls[0].timeout == 12
+    for name, value in list(arguments.items())[:-2]:
         assert getattr(calls[0], name) == value
 
 
-@pytest.mark.parametrize("tool_name", ["java_debugger", "java_runtime"])
+@pytest.mark.parametrize("tool_name", ["java_debugger"])
 @pytest.mark.parametrize("expression", [None, "", " \n\t ", 42, ["a + b"]])
 def test_evaluate_requires_nonblank_string_before_dispatch(monkeypatch, tool_name, expression) -> None:
     boundary, calls = _boundary_with_evaluator(monkeypatch)
-    arguments = {"action": "evaluate"}
+    arguments = {"action": "evaluate", "suspension_id":"susp_1"}
     if expression is not None:
         arguments["expression"] = expression
 
@@ -111,7 +107,7 @@ def test_evaluate_ignores_unknown_fields_without_replaying_or_changing_result(mo
 
     async def scenario():
         return await boundary.call_tool("java_debugger", {
-            "action": "evaluate", "expression": "service.run()",
+            "action": "evaluate", "expression": "service.run()", "suspension_id":"susp_1",
             "invented_evaluation_mode": "private", "maxOutputLength": 8000,
         })
 
@@ -132,7 +128,7 @@ def test_non_evaluation_debug_actions_do_not_require_expression(monkeypatch) -> 
     boundary, calls = _boundary_with_evaluator(monkeypatch)
 
     async def scenario():
-        return await boundary.call_tool("java_debugger", {"action": "variables"})
+        return await boundary.call_tool("java_debugger", {"action": "variables", "suspension_id":"susp_1"})
 
     result = anyio.run(scenario)
     assert result.structuredContent["error_code"] == "NO_ACTIVE_SUSPENSION"

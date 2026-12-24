@@ -196,14 +196,7 @@ async def call_payload(
     *,
     tool: str | None = None,
 ) -> dict[str, Any]:
-    if tool is None:
-        action = arguments["action"]
-        if action in {"launch", "attach", "restart", "stop", "detach"}:
-            tool = "java_application"
-        elif action in {"status", "logs", "processes"}:
-            tool = "java_status"
-        else:
-            tool = "java_debugger"
+    tool = tool or "java_debugger"
     result = await session.call_tool(tool, arguments)
     assert result.structuredContent is not None, result
     assert len(result.content) == 1, result
@@ -226,7 +219,7 @@ async def arm_trigger_await(
     armed = assert_ok(await call_payload(session, {
         "action": "wait_event",
         "wait_mode": "arm",
-        "timeout": 15,
+        "timeout_seconds": 15,
     }))
     assert armed["status"] == "armed", armed
     wait_handle = str(armed["wait_handle"])
@@ -236,7 +229,7 @@ async def arm_trigger_await(
         "action": "wait_event",
         "wait_mode": "await",
         "wait_handle": wait_handle,
-        "timeout": 15,
+        "timeout_seconds": 15,
     }))
     assert hit["status"] == "breakpoint_hit", hit
     assert hit["wait_handle"] == wait_handle, hit
@@ -255,7 +248,6 @@ async def attach_with_retry(
             "action": "attach",
             "pid": process.pid,
             "jdwp_port": jdwp_port,
-            "main_class": "DistributionFixture",
         })
         if payload.get("ok") is True:
             return payload
@@ -276,31 +268,27 @@ async def verify_owned_flow(
     jdwp_port = reserve_local_port()
 
     started = assert_ok(await call_payload(session, {
-        "action": "launch",
         "classpath": str(directory),
         "main_class": "DistributionFixture",
-        "app_args": [str(trigger), str(marker), str(stop)],
-        "jdwp_port": jdwp_port,
-    }))
+        "launch_options":{"app_args":[str(trigger), str(marker), str(stop)], "jdwp_port":jdwp_port},
+    }, tool="java_start_app"))
     owned_pid = int(started["pid"])
     assert pid_is_alive(owned_pid)
 
-    status = assert_ok(await call_payload(session, {"action": "status"}))
-    assert status["running"] is True, status
-    assert status["process_state"] == "running", status
+    status = assert_ok(await call_payload(session, {"detail":True}, tool="java_status"))
+    assert status["app"]["running"] is True, status
+    assert status["app"]["process_state"] == "running", status
     assert status["debug_state"] == "attached", status
 
     breakpoint = assert_ok(await call_payload(session, {
-        "action": "breakpoint",
-        "bp_action": "set",
-        "class_pattern": "DistributionFixture",
+        "action": "set_breakpoint", "class_name": "DistributionFixture",
         "line": breakpoint_line,
     }))
     assert breakpoint["matched_class"] == "DistributionFixture", breakpoint
 
     hit = await arm_trigger_await(session, trigger)
     suspension_id = str(hit["suspension_id"])
-    assert hit["location"]["line"] == breakpoint_line, hit
+    assert hit["line"] == breakpoint_line, hit
 
     resumed = assert_ok(await call_payload(session, {
         "action": "resume",
@@ -310,11 +298,11 @@ async def verify_owned_flow(
     await wait_until_async(marker.exists)
 
     cleaned = assert_ok(await call_payload(session, {
-        "action": "cleanup_debug_state",
+        "action": "cleanup",
     }))
     assert cleaned["status"] == "debug_state_cleaned", cleaned
 
-    stopped = assert_ok(await call_payload(session, {"action": "stop"}))
+    stopped = assert_ok(await call_payload(session, {}, tool="java_stop_app"))
     assert stopped["status"] in {"stopped", "not_running"}, stopped
     await wait_until_async(lambda: not pid_is_alive(owned_pid))
 
@@ -345,9 +333,7 @@ async def verify_attached_flow(
         assert attached["status"] == "attached", attached
 
         assert_ok(await call_payload(session, {
-            "action": "breakpoint",
-            "bp_action": "set",
-            "class_pattern": "DistributionFixture",
+            "action": "set_breakpoint", "class_name": "DistributionFixture",
             "line": breakpoint_line,
         }))
         hit = await arm_trigger_await(session, trigger)
@@ -360,7 +346,7 @@ async def verify_attached_flow(
         await wait_until_async(marker.exists)
 
         assert_ok(await call_payload(session, {
-            "action": "cleanup_debug_state",
+            "action": "cleanup",
         }))
         detached = assert_ok(await call_payload(session, {"action": "detach"}))
         assert detached["status"] in {"detached", "not_attached"}, detached
@@ -446,37 +432,33 @@ async def verify_project_flow(session: ClientSession, directory: Path) -> None:
     project, source = project_fixture(directory, port, java_major)
 
     async def status():
-        return assert_ok(await call_payload(session, {"action": "status"}))
+        return assert_ok(await call_payload(session, {"detail":True}, tool="java_status"))["app"]
 
     async def test():
         result = assert_ok(await call_payload(session, {
-            "action": "run", "project_path": str(project), "tests": ["example.ReplyTest"],
-        }, tool="java_fast_test"))
+            "project_path": str(project), "tests": ["example.ReplyTest"],
+        }, tool="java_run_tests"))
         with anyio.fail_after(300):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(0.2)
-                result = (await status())["fast_test"]
+                result = await call_payload(session, {"test_run_id":result["test_run_id"]}, tool="java_status")
         assert result.get("ok") and result.get("passed") and result["tests"] == 1, result
 
-    async def restart(**arguments):
-        result = assert_ok(await call_payload(session, {"action": "restart", **arguments}))
+    async def restart(tool):
+        result = assert_ok(await call_payload(session, {}, tool=tool))
         with anyio.fail_after(180):
-            while result.get("applied") is None:
-                state = await status()
-                finished = state.get("last_reload") or {}
-                if finished.get("reload_id") == result.get("reload_id"):
-                    result = finished
-                    break
+            while result.get("next_action"):
                 await anyio.sleep(0.2)
+                result = await call_payload(session, result["next_action"]["arguments"], tool="java_status")
         assert result.get("ok") and result.get("applied"), result
         assert await anyio.to_thread.run_sync(http_value, port) == "after"
         return result
 
     try:
         assert_ok(await call_payload(session, {
-            "action": "launch", "project_path": str(project), "launch_name": "Distribution",
-            "ready_port": port, "jdwp_port": reserve_local_port(),
-        }))
+            "project_path": str(project), "launch_name": "Distribution",
+            "ready_port": port, "launch_options":{"jdwp_port":reserve_local_port()},
+        }, tool="java_start_app"))
         with anyio.fail_after(300):
             while True:
                 state = await status()
@@ -488,17 +470,17 @@ async def verify_project_flow(session: ClientSession, directory: Path) -> None:
         assert await anyio.to_thread.run_sync(http_value, port) == "before"
         await test()
         source.write_text(source.read_text(encoding="utf-8").replace('"before"', '"after"'), encoding="utf-8")
-        applied = await restart()
-        assert applied["apply_method"] == "hotswap", applied
+        applied = await restart("java_apply_changes")
+        assert applied["method"] == "hotswap", applied
         assert (await status())["pid"] == pid
-        applied = await restart(hotswap=False)
-        assert applied["apply_method"] == "restart", applied
+        applied = await restart("java_restart_app")
+        assert applied["method"] == "restart", applied
         assert (await status())["pid"] != pid
         test_source = project / "src/test/java/example/ReplyTest.java"
         test_source.write_text(test_source.read_text(encoding="utf-8").replace('"before"', '"after"'), encoding="utf-8")
         await test()
     finally:
-        assert_ok(await call_payload(session, {"action": "stop"}))
+        assert_ok(await call_payload(session, {}, tool="java_stop_app"))
 
 
 async def verify_mcp(
@@ -528,7 +510,7 @@ async def verify_mcp(
 
                     listed = await session.list_tools()
                     assert {tool.name for tool in listed.tools} == {
-                        "java_application", "java_fast_test", "java_status", "java_debugger",
+                        "java_start_app", "java_stop_app", "java_restart_app", "java_apply_changes", "java_run_tests", "java_cancel_tests", "java_status", "java_logs", "java_list_processes", "java_project_config", "java_debugger",
                     }
 
                     await verify_owned_flow(session, directory, breakpoint_line)
@@ -674,7 +656,7 @@ def main() -> None:
             "project_jdt_launch",
             "project_hotswap_http",
             "project_restart_http",
-            "java_fast_test_before_and_after_edit",
+            "java_run_tests_before_and_after_edit",
             "status",
             "wait",
             "resume",

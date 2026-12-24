@@ -1,5 +1,6 @@
 """A real Maven model must not be cached under configuration edited mid-Probe."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -135,7 +136,7 @@ def _exercise_configuration_race(tmp_path, multi, entry, *, maven_home=None):
         expected.write_text(value)
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as out:
             out.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
@@ -145,15 +146,15 @@ def _exercise_configuration_race(tmp_path, multi, entry, *, maven_home=None):
             if kind == "test":
                 while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                     await anyio.sleep(.1)
-                    result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                    result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
             else:
                 while result.get("ok") and result.get("launch_phase") not in {"runtime_active", "failed", "cancelled"}:
                     await anyio.sleep(.1)
-                    result = await call(session, "java_status", dict(action="status", details=True))
+                    result = (await call(session, "java_status", dict(action="status", details=True)))["app"]
         return result
 
     async def run(session, kind):
-        return await call(session, "java_fast_test" if kind == "test" else "java_application",
+        return await call(session, "tests" if kind == "test" else "app",
                           test_args if kind == "test" else launch_args if kind == "launch" else dict(action="restart", timeout=0))
 
     async def race(session, kind):
@@ -200,18 +201,18 @@ def _exercise_configuration_race(tmp_path, multi, entry, *, maven_home=None):
                     tested = await finish(session, await run(session, "test"), "test")
                     assert tested.get("passed"), tested
                     cached = await finish(session, await run(session, "test"), "test")
-                    assert cached.get("compiled_source_count") == 0 and "bootstrap_ms" not in cached, cached
+                    assert cached.get("compiled") == 0 and "bootstrap" not in cached.get("timing_ms", {}), cached
                 finally:
                     (gate / "release").write_text("go")
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
         with (tmp_path / "reopen.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
                     tested = await finish(session, await run(session, "test"), "test")
-                    assert tested.get("passed") and tested.get("compiled_source_count") == 0, tested
+                    assert tested.get("passed") and tested.get("compiled") == 0, tested
                     launched = await finish(session, await run(session, "launch"), "launch")
-                    assert launched.get("jdt_bootstrap_reused") is True and http() == "true", launched
+                    assert launched.get("environment",{}).get("workspace_reused") is True and http() == "true", launched
                 finally:
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
 
     anyio.run(scenario)

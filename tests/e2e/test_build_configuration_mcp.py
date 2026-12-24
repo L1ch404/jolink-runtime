@@ -1,5 +1,6 @@
 """Config-only edits must change actual Runtime/Test behavior after re-Probe."""
 
+from java_support import fixture_call
 import http.client
 import os
 import sys
@@ -189,8 +190,8 @@ def test_configuration_changes_refresh_test_and_restart_models(
                     async def call(action, **args):
                         return dict(
                             (
-                                await session.call_tool(
-                                    "java_fast_test" if action == "test" else "java_application",
+                                await fixture_call(session,
+                                    "tests" if action == "test" else "app",
                                     args if action == "test" else {"action": action, **args},
                                 )
                             ).structuredContent
@@ -199,7 +200,7 @@ def test_configuration_changes_refresh_test_and_restart_models(
                     async def status():
                         return dict(
                             (
-                                await session.call_tool(
+                                await fixture_call(session,
                                     "java_status", {"action": "status"}
                                 )
                             ).structuredContent
@@ -220,9 +221,9 @@ def test_configuration_changes_refresh_test_and_restart_models(
                                 "failed",
                             }:
                                 await anyio.sleep(0.1)
-                                result = await status()
+                                result = (await status())["app"]
                         assert result.get("launch_phase") == "runtime_active", result
-                        return dict((await session.call_tool("java_status", {"action": "status", "details": True})).structuredContent)
+                        return dict((await fixture_call(session, "java_status", {"action": "status", "details": True})).structuredContent)["app"]
 
                     async def test():
                         result = await call(
@@ -239,13 +240,13 @@ def test_configuration_changes_refresh_test_and_restart_models(
                                 "running",
                             }:
                                 await anyio.sleep(0.1)
-                                result = (await status())["fast_test"]
+                                result = (await status())["test"]
                         assert result.get("passed") is True, result
 
                     if reopening:
                         cached = await launch()
                         assert (
-                            cached["probe_cache_reused"] is True and response() == "B"
+                            cached["environment"]["probe_cache_reused"] is True and response() == "B"
                         ), cached
                         await call("stop")
                         source.write_text(
@@ -256,7 +257,7 @@ def test_configuration_changes_refresh_test_and_restart_models(
                         )
                         edited = await launch()
                         assert (
-                            edited["probe_cache_reused"] is True and response() == "B!"
+                            edited["environment"]["probe_cache_reused"] is True and response() == "B!"
                         ), edited
                         await call("stop")
                         settings_file = root / "custom-settings.xml"
@@ -266,7 +267,7 @@ def test_configuration_changes_refresh_test_and_restart_models(
                             )
                             refreshed = await launch()
                             assert (
-                                refreshed["probe_cache_reused"] is False
+                                refreshed["environment"]["probe_cache_reused"] is False
                                 and response() == "B!"
                             ), refreshed
                             await call("stop")
@@ -283,18 +284,19 @@ def test_configuration_changes_refresh_test_and_restart_models(
                     )
                     await test()  # New Test model must not bless the old Runtime.
                     updated = await call("restart")
+                    assert updated.get("ok") and updated.get("applied"), (updated, response())
                     with anyio.fail_after(120):
                         while updated.get("launch_phase") not in {"runtime_active", "failed"}:
                             await anyio.sleep(.05)
-                            updated = await status()
+                            updated = (await status())["app"]
                     assert updated["launch_phase"] == "runtime_active", updated
                     assert updated["pid"] != active["pid"], updated
-                    updated = dict((await session.call_tool("java_status", {"action": "status", "details": True})).structuredContent)
+                    updated = dict((await fixture_call(session, "java_status", {"action": "status", "details": True})).structuredContent)["app"]
                     assert (
-                        updated["probe_cache_reused"] is False and response() == "B"
+                        updated["environment"]["probe_cache_reused"] is False and response() == "B"
                     ), updated
-                    started = await call("restart", timeout=0)
-                    assert started["status"] == "restart_started", started
+                    started = await call("restart", hotswap=False, timeout=0)
+                    assert started["status"] == "updating", started
                     with anyio.fail_after(10):
                         while True:
                             result = (await status()).get("last_reload") or {}
@@ -302,11 +304,11 @@ def test_configuration_changes_refresh_test_and_restart_models(
                                 break
                             await anyio.sleep(0.1)
                     assert result["status"] == "restarted", result
-                    assert result["compiled_source_count"] == 0, result
+                    assert result["compiled"] == 0, result
                     restarted = await call("restart")
                     assert restarted["ok"], restarted
                     with anyio.fail_after(15):
-                        while (await status()).get("launch_phase") != "runtime_active":
+                        while (await status())["app"].get("launch_phase") != "runtime_active":
                             await anyio.sleep(0.1)
                     assert response() == "B"
                     await call("stop")

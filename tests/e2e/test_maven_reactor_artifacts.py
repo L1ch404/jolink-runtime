@@ -110,22 +110,22 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
                 async with open_mcp_session(log,environment=env) as session:
                     async def call(tool,**args):return await call_workflow(session,tool,args,tmp_path/'calls.jsonl')
                     async def test():
-                        r=await call('java_fast_test',**common,tests=['example.AppTest'])
-                        if not r.get('passed') and r.get('test_run_id'):r=await call('java_fast_test',action='result',test_run_id=r['test_run_id'])
+                        r=await call("tests",**common,tests=['example.AppTest'])
+                        if not r.get('passed') and r.get('test_run_id'):r=await call("tests",action='result',test_run_id=r['test_run_id'])
                         assert r.get('passed'),r
                         return r
                     try:
                         first = await test()
-                        assert first.get("compile_backend") == ("maven_native" if native_consumer else None), first
-                        assert 'compile_ms' not in await test()
-                        r=await call('java_application',**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
+                        assert first.get("environment", {}).get("backend") == ("maven_native" if native_consumer else "jdt"), first
+                        assert 'compile' not in (await test()).get("timing_ms", {})
+                        r=await call("app",**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
                         assert r.get('ok') and http()==('B' if reopen else 'A'),r
-                        assert r["fast_update"]["strategy"] == ("maven_native" if native_consumer else "jdt_incremental")
+                        assert r["environment"]["backend"] == ("maven_native" if native_consumer else "jdt")
                         count = root / "packed/target/package-count"
                         if mode == "shade":
                             assert count.read_text() == (before_reopen if reopen else "x")
                             if reopen and not native_consumer:
-                                await call("java_application", action="stop")
+                                await call("app", action="stop")
                                 # Only remove the current test input after its JVM has stopped.
                                 world = next((tmp_path/"cache/jolink-runtime/fast-test").glob("*/build-world.json"))
                                 paths = json.loads(world.read_text())["world"]["main_dependencies"]
@@ -142,31 +142,31 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
                                 expected.write_text("A" + suffix)
                                 changed_test = await test()
                                 if not native_consumer:
-                                    assert changed_test["compiled_source_count"] == 1
+                                    assert changed_test["compiled"] == 1
                                 assert http() != expected.read_text()
-                                changed = await call("java_application", action="restart", timeout=30)
-                                assert changed.get("apply_method") == "hotswap" and http() == expected.read_text(), changed
+                                changed = await call("app", action="restart", timeout=30)
+                                assert changed.get("method") == "hotswap" and http() == expected.read_text(), changed
                             assert count.read_text() == "x"
                         edited=producer if mode=='shade' else token if mode=='package-resource' else source
                         edited.write_text('B' if mode=='package-resource' else edited.read_text().replace('"A"','"B"'));expected.write_text('B')
                         await test();assert http()=='A'
-                        r=await call('java_application',action='restart',timeout=30)
+                        r=await call("app",action='restart',timeout=30)
                         assert r.get('ok') and http()=='B',r
-                        assert 'compile_ms' not in await test()
-                        r=await call('java_application',action='restart',hotswap=False,timeout=30)
+                        assert 'compile' not in (await test()).get("timing_ms", {})
+                        r=await call("app",action='restart',hotswap=False,timeout=30)
                         assert r.get('ok') and http()=='B',r
                         saved=edited.read_text()
                         if mode == "shade":
                             assert count.read_text() == "xx"
                         if mode == "shade" and not native_consumer:
                             producer.unlink()
-                            failed = await call("java_fast_test", **common, tests=["example.AppTest"])
+                            failed = await call("tests", **common, tests=["example.AppTest"])
                             assert not failed["ok"] and http() == "B", failed
                             producer.write_text(saved)
                             await test()
                         if mode=='package-resource':edited.unlink()
                         else:edited.write_text('not java')
-                        bad=await call('java_fast_test',**common,tests=['example.AppTest'])
+                        bad=await call("tests",**common,tests=['example.AppTest'])
                         assert bad.get('ok') is False,bad
                         assert http()=='B'
                         edited.write_text(saved);await test()
@@ -174,10 +174,10 @@ def test_reactor_artifact_producers_and_plugin_dependency_scope(tmp_path, mode):
                             before_reopen = count.read_text()
                         if mode=='plugin-library':
                             assert not (root/'unused/target/classes').exists()
-                            bad=await call('java_fast_test',**common,tests=['example.AppIT'])
+                            bad=await call("tests",**common,tests=['example.AppIT'])
                             assert bad.get('ok') is False,bad
                             await test()
-                    finally:await call('java_application',action='stop')
+                    finally:await call("app",action='stop')
         if mode!='plugin-library':assert not (root/'unused/target/classes').exists()
         assert not (root/'raw/target/test-classes').exists()
     anyio.run(scenario)

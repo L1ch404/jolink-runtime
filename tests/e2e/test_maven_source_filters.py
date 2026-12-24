@@ -1,5 +1,6 @@
 """Real MCP: original-path source selection across build, reload and persistence."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -101,50 +102,50 @@ def test_maven_source_patterns_full_incremental_and_reopen(tmp_path, placement, 
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def run(**args):
-                        result = await call("java_fast_test", project_path=str(root), tests=["example.ReadyTest"], **args)
+                        result = await call("tests", project_path=str(root), tests=["example.ReadyTest"], **args)
                         with anyio.fail_after(180):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                                result = await call("tests", action="result", test_run_id=result["test_run_id"])
                         if not result.get("passed"):
-                            result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                            result = await call("tests", action="result", test_run_id=result["test_run_id"])
                         assert result.get("passed") is True, json.dumps(result)
                         return result
 
                     async def launch():
-                        result = await call("java_application", action="launch", project_path=str(root), main_class="example.App",
+                        result = await call("app", action="launch", project_path=str(root), main_class="example.App",
                                             ready_port=port, jdwp_port=reserve_local_port())
                         with anyio.fail_after(180):
                             while result.get("launch_phase") not in {"runtime_active", "failed"} and result.get("ok", True):
                                 await anyio.sleep(.2)
-                                result = await call("java_status", action="status", details=True)
+                                result = (await call("java_status", action="status", details=True))["app"]
                         assert result.get("startup_state") == "ready", result
                         return result
 
                     try:
                         await run()
-                        assert (await run())["compiled_source_count"] == 0
+                        assert (await run())["compiled"] == 0
                         await launch()
                         assert response(port) == "A|" + expected.read_text()
                         # Launch must not dirty an unchanged Test resource model.
                         reused = await run()
-                        assert "bootstrap_ms" not in reused, json.dumps(reused)
+                        assert "bootstrap" not in reused.get("timing_ms", {}), json.dumps(reused)
                         if not cycle:
                             hidden.write_bytes(b"\xff even invalid encoding is excluded")
                             skipped_test.write_text("still invalid")
                             ignored = await run(source_files=[str(hidden.relative_to(root)), str(skipped_test.relative_to(root))])
-                            assert ignored["compiled_source_count"] == 0 and "bootstrap_ms" not in ignored, ignored
+                            assert ignored["compiled"] == 0 and "bootstrap" not in ignored.get("timing_ms", {}), ignored
                             added = write(main / "example/new/Added.java", "package example; public class Added {}")
                             helper.write_text(helper.read_text().replace("v1", "v2"))
                             expected.write_text("v2")
                             incremental = await run()
-                            assert "bootstrap_ms" not in incremental and incremental["compiled_source_count"] >= 1, incremental
+                            assert "bootstrap" not in incremental.get("timing_ms", {}) and incremental["compiled"] >= 1, incremental
                             added.unlink()
                             await run()
-                            result = await call("java_application", action="restart", hotswap=False)
+                            result = await call("app", action="restart", hotswap=False)
                             with anyio.fail_after(180):
                                 while result.get("applied") is None and result.get("ok", True):
                                     await anyio.sleep(.2)
@@ -152,7 +153,7 @@ def test_maven_source_patterns_full_incremental_and_reopen(tmp_path, placement, 
                                     result = status.get("last_reload") or result
                             assert result.get("applied") is True, result
                             assert response(port) == "A|v2"
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             # Change the source set, then restore it. A previously
                             # compiled Hidden.class must not leak from another workspace.
                             hidden.write_text("package example; public class Hidden {}")
@@ -165,7 +166,7 @@ def test_maven_source_patterns_full_incremental_and_reopen(tmp_path, placement, 
                             xml.write(pom, encoding="utf-8")
                             await run()
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
     anyio.run(scenario)
 
 
@@ -182,27 +183,27 @@ def test_model_schema_refresh_preserves_unfiltered_jdt_output(tmp_path):
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
                     try:
-                        launch = await call("java_application", action="launch", project_path=str(root), main_class="example.App",
+                        launch = await call("app", action="launch", project_path=str(root), main_class="example.App",
                                             ready_port=port, jdwp_port=reserve_local_port())
                         with anyio.fail_after(120):
                             while launch.get("launch_phase") not in {"runtime_active", "failed"} and launch.get("ok", True):
                                 await anyio.sleep(.2)
-                                launch = await call("java_status", action="status", details=True)
+                                launch = (await call("java_status", action="status", details=True))["app"]
                         assert launch.get("startup_state") == "ready", launch
                         assert response(port) == "A"
-                        result = await call("java_fast_test", project_path=str(root), tests=["example.ReadyTest"])
+                        result = await call("tests", project_path=str(root), tests=["example.ReadyTest"])
                         with anyio.fail_after(120):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                                result = await call("tests", action="result", test_run_id=result["test_run_id"])
                         assert result.get("passed") is True, result
                         if cycle:
-                            assert launch.get("jdt_bootstrap_reused") is True, launch
-                            assert result["compiled_source_count"] == 0, result
+                            assert launch.get("environment",{}).get("workspace_reused") is True, launch
+                            assert result["compiled"] == 0, result
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
             stamps = {str(p): p.stat().st_mtime_ns for p in cache.rglob("*.class")}
             assert stamps
             if cycle:
@@ -246,16 +247,16 @@ def test_war_module_selection_reports_ambiguity_and_accepts_explicit_module(tmp_
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def run(directory):
-                    result = dict((await session.call_tool("java_fast_test", {
+                    result = dict((await fixture_call(session, "tests", {
                         "project_path": str(directory), "tests": ["example.ReadyTest"],
                     })).structuredContent)
                     with anyio.fail_after(120):
                         while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                             await anyio.sleep(.2)
-                            result = dict((await session.call_tool("java_fast_test", {
+                            result = dict((await fixture_call(session, "tests", {
                                 "action": "result", "test_run_id": result["test_run_id"],
                             })).structuredContent)
-                    return dict((await session.call_tool("java_fast_test", {
+                    return dict((await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": result["test_run_id"],
                     })).structuredContent)
 

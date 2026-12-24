@@ -262,8 +262,8 @@ FIELDS = ("status", "test_run_id", "passed", "passed_count", "tests", "failed_co
 
 
 async def fast_test(session, case, tree, home, process, log, options, *, jdt_edit=False):
-    async def call(**args):
-        result = await session.call_tool("java_fast_test", args)
+    async def call(tool, **args):
+        result = await session.call_tool(tool, {**args, "detail":True})
         if not result.structuredContent:
             raise ValueError(f"MCP returned no structured Fast Test result: {str(result.content)[:300]}")
         return result.structuredContent
@@ -274,22 +274,30 @@ async def fast_test(session, case, tree, home, process, log, options, *, jdt_edi
         start = time.monotonic()
         try:
             async with asyncio.timeout(options.timeout):
-                result = await call(project_path=str(tree / case.root), tests=[case.test],
-                                    build_system=case.build, build_java_home=str(home), timeout=30,
-                                    **({"test_task": case.task} if case.task else {}))
-                if run_id := result.get("test_run_id"):
-                    while True:
-                        result = await call(action="result", test_run_id=run_id)
-                        if result.get("status") not in ("starting", "bootstrapping", "compiling", "running"):
-                            break
-                        await asyncio.sleep(.3)
+                result = await call("java_run_tests", project_path=str(tree / case.root), tests=[case.test],
+                                    **({"gradle_test_task": case.task} if case.task else {}))
+                while result.get("status") == "running":
+                    await asyncio.sleep(.3)
+                    result = await call("java_status", test_run_id=result["test_run_id"])
         except TimeoutError:
             result = {"status": "failed", "error_code": "REGRESSION_CALL_TIMEOUT"}
         elapsed = (time.monotonic() - start) * 1000
     with log.open("rb") as stream:
         stream.seek(offset)
         trace = stream.read().decode("utf-8", errors="replace")
+    # Keep historical report columns stable across the V2 response change.
+    env_info = result.get("environment", {})
     row = {k: result[k] for k in FIELDS if k in result}
+    row.update({key + "_ms": value for key, value in result.get("timing_ms", {}).items()
+                if key + "_ms" in FIELDS})
+    for column, field in (("total_ms", "elapsed_ms"), ("compiled_source_count","compiled"),
+                          ("skipped_count","skipped"), ("failed_count","failed")):
+        if field in result:
+            row[column] = result[field]
+    if env_info.get("backend"):
+        row["compile_backend"] = env_info["backend"]
+    if env_info.get("backend_reasons"):
+        row["compile_backend_reasons"] = env_info["backend_reasons"]
     if row.get("error_code") == "REGRESSION_CALL_TIMEOUT":
         stages = re.findall(r"gradle\.phase operation=(\w+) stage=(\w+)", trace)
         if stages and stages[-1][1] != "finished":
@@ -341,6 +349,12 @@ async def run_lane(case, tree, home, env, directory, lane, options, rounds):
             async with ClientSession(reader, writer) as session:
                 async with asyncio.timeout(options.timeout):
                     await session.initialize()
+                    config = await session.call_tool("java_project_config", {
+                        "project_path":str(tree / case.root), "scope":"session",
+                        "build_system":case.build, "build_jdk_home":str(home),
+                    })
+                    if config.isError:
+                        raise ValueError(str(config.structuredContent))
 
                 async def test(label):
                     jdt_edit = label.startswith("edit-") and rounds["cold"].get("compile_backend") == "jdt"

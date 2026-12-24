@@ -1,5 +1,6 @@
 """Real MCP launch/Test: wait, background continuation, errors and controls."""
 
+from java_support import fixture_call
 import http.client
 import json
 import os
@@ -56,8 +57,8 @@ public class ReadyTest {
                     with anyio.fail_after(40):
                         return dict(
                             (
-                                await session.call_tool(
-                                    "java_fast_test" if "tests" in args or args.get("action") == "cancel" else "java_application", args
+                                await fixture_call(session,
+                                    "tests" if "tests" in args or args.get("action") == "cancel" else "app", args
                                 )
                             ).structuredContent
                         )
@@ -65,7 +66,7 @@ public class ReadyTest {
                 async def status():
                     return dict(
                         (
-                            await session.call_tool("java_status", {"action": "status"})
+                            await fixture_call(session, "java_status", {"action": "status"})
                         ).structuredContent
                     )
 
@@ -96,7 +97,7 @@ public class ReadyTest {
                 assert (
                     passed["status"] == "completed" and passed["passed_count"] == 1
                 ), passed
-                assert (await status())["pid"] == ready["pid"]
+                assert (await status())["app"]["pid"] == ready["pid"]
                 failed = await call({**test, "tests": ["example.ReadyTest#broken"]})
                 assert failed["status"] == "completed" and not failed["passed"], failed
 
@@ -112,7 +113,7 @@ public class ReadyTest {
                 assert "sleep" in pending["suggested_next_step"]
                 with anyio.fail_after(15):
                     while True:
-                        final = (await status())["fast_test"]
+                        final = (await status())["test"]
                         if final["status"] == "completed":
                             break
                         await anyio.sleep(0.2)
@@ -133,7 +134,7 @@ public class ReadyTest {
                     group.start_soon(slow_call)
                     with anyio.fail_after(5):
                         while True:
-                            observed = (await status())["fast_test"]
+                            observed = (await status())["test"]
                             if (
                                 observed["test_run_id"] != final["test_run_id"]
                                 and observed["status"] == "running"
@@ -152,7 +153,7 @@ public class ReadyTest {
                 immediate = await call({**test, "timeout": 0})
                 assert immediate["test_run_id"] != observed["test_run_id"]
                 with anyio.fail_after(10):
-                    while (await status())["fast_test"]["status"] != "completed":
+                    while (await status())["test"]["status"] != "completed":
                         await anyio.sleep(0.1)
                 await call({"action": "stop"})
 
@@ -209,14 +210,14 @@ def test_direct_launch_readiness_and_stop_while_waiting(tmp_path):
                 async def call(args):
                     return dict(
                         (
-                            await session.call_tool("java_application", args)
+                            await fixture_call(session, "app", args)
                         ).structuredContent
                     )
 
                 async def status():
                     return dict(
                         (
-                            await session.call_tool("java_status", {"action": "status"})
+                            await fixture_call(session, "java_status", {"action": "status"})
                         ).structuredContent
                     )
 
@@ -244,7 +245,7 @@ def test_direct_launch_readiness_and_stop_while_waiting(tmp_path):
                 ), pending
                 with anyio.fail_after(8):
                     while True:
-                        observation = await status()
+                        observation = (await status())["app"]
                         if observation["startup_state"] == "ready":
                             break
                         await anyio.sleep(0.1)
@@ -260,7 +261,7 @@ def test_direct_launch_readiness_and_stop_while_waiting(tmp_path):
                     group.start_soon(starting)
                     with anyio.fail_after(6):
                         while True:
-                            observation = await status()
+                            observation = (await status())["app"]
                             if observation.get("process_state") == "running":
                                 break
                             await anyio.sleep(0.1)
@@ -271,7 +272,7 @@ def test_direct_launch_readiness_and_stop_while_waiting(tmp_path):
                     unverified["ok"] and unverified["startup_state"] == "unverified"
                 ), unverified
                 assert "ready_port" in unverified["suggested_next_step"], unverified
-                restarted = await call({"action": "restart"})
+                restarted = await call({"action": "restart", "hotswap":False})
                 assert restarted["ok"] and restarted["startup_state"] == "unverified", restarted
                 assert "ready_port" in restarted["suggested_next_step"], restarted
                 await call({"action": "stop"})
@@ -323,13 +324,13 @@ def test_project_launch_and_restart_preserve_unverified_guidance(tmp_path):
                 await session.initialize()
 
                 async def call(tool, **args):
-                    return dict((await session.call_tool(tool, args)).structuredContent)
+                    return dict((await fixture_call(session, tool, args)).structuredContent)
 
                 async def check_unverified(result):
                     assert result["ok"] and result["startup_state"] == "unverified", result
                     assert result["process_state"] == "running", result
                     assert "ready_port" in result["suggested_next_step"], result
-                    observed = await call("java_status", action="status")
+                    observed = (await call("java_status", action="status"))["app"]
                     assert result["suggested_next_step"] == observed["suggested_next_step"]
                     with pytest.raises(OSError):
                         await anyio.to_thread.run_sync(response)
@@ -346,19 +347,19 @@ def test_project_launch_and_restart_preserve_unverified_guidance(tmp_path):
                     assert value == expected
 
                 try:
-                    launched = await call("java_application", action="launch", project_path=str(project),
+                    launched = await call("app", action="launch", project_path=str(project),
                                           launch_name="Preparation", jdwp_port=reserve_local_port())
                     await check_unverified(launched)
                     await allow_http("old")
                     gate.unlink()
                     reply.write_text(original.replace('"old"', '"new"'))
-                    restarted = await call("java_application", action="restart", hotswap=False)
+                    restarted = await call("app", action="restart", hotswap=False)
                     assert restarted["restart_reason"] == "EXPLICIT_PROCESS_RESTART", restarted
                     assert restarted["pid"] != launched["pid"]
                     await check_unverified(restarted)
                     await allow_http("new")
                 finally:
                     gate.write_text("go")
-                    await call("java_application", action="stop")
+                    await call("app", action="stop")
 
     anyio.run(scenario)

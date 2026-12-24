@@ -1,5 +1,6 @@
 """Real MCP, Probe, JDT and HTTP: headless launch plus cached JDK changes."""
 
+from java_support import fixture_call
 import http.client
 import os
 import shutil
@@ -69,12 +70,12 @@ def test_headless_launch_jdk_changes_cache_and_restart(tmp_path, system, multi):
                 async with (stdio_client(parameters, errlog=log) as (r, w), ClientSession(r, w) as session):
                     await session.initialize()
                     tools = {t.name: t for t in (await session.list_tools()).tools}
-                    assert "java_home" in tools["java_application"].inputSchema["properties"]
+                    assert "app_jdk_home" in tools["java_start_app"].inputSchema["properties"]["launch_options"]["properties"]
                     assert "java_home" not in tools["java_debugger"].inputSchema["properties"]
 
                     async def call(tool, **args):
                         with anyio.fail_after(40):
-                            return dict((await session.call_tool(tool, args)).structuredContent)
+                            return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def details():
                         return await call("java_status", action="status", details=True)
@@ -85,22 +86,22 @@ def test_headless_launch_jdk_changes_cache_and_restart(tmp_path, system, multi):
                         arguments.update(dict(launch_name="example.App") if reopened else
                                          dict(main_class="example.App", app_args=["first"], vm_args=["-Ddemo.flag=first"]))
                         arguments.update(overrides)
-                        result = await call("java_application", **arguments)
+                        result = await call("app", **arguments)
                         with anyio.fail_after(180):
                             while result.get("launch_phase") not in {"runtime_active", "failed"} and result.get("ok"):
                                 await anyio.sleep(.2)
-                                result = await details()
+                                result = (await details())["app"]
                         assert result.get("ok") and result.get("launch_phase") == "runtime_active", await details()
-                        return await details()
+                        return (await details())["app"]
 
                     try:
                         first = await launch()
-                        env_info = first["compile_details"]["environment"]
+                        env_info = first["environment"]
                         assert env_info["application_jvm"]["started"]
                         assert env_info["build_jdk"]["major"] == env_info["build_jvm"]["major"] == 17
                         assert env_info["main"]["target"] == 8
                         if not reopened:
-                            assert not first["probe_cache_reused"]
+                            assert not first["environment"]["probe_cache_reused"]
                             # source/target=8 doesn't select a Java 8 platform or runtime.
                             assert env_info["main"]["target_jdk"] == 17
                             assert env_info["application_jvm"]["source"] == "project_target_jdk"
@@ -108,40 +109,40 @@ def test_headless_launch_jdk_changes_cache_and_restart(tmp_path, system, multi):
                             assert not (root / ".idea").exists()
                         else:
                             # Previous MCP saved JDK17; new IDEA settings must select JDK8.
-                            assert first["probe_cache_reused"]
+                            assert first["environment"]["probe_cache_reused"]
                             assert env_info["application_jvm"]["major"] == 8
-                            assert first["jdt_bootstrap_build_kind"] is None
+                            assert first.get("environment", {}).get("build_kind") is None
                             assert response() == "A|1.8|idea-new|idea-new|v1"
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
                         second = await launch(java_home=jdk17, app_args=["override"], vm_args=["-Ddemo.flag=override"])
-                        assert second["probe_cache_reused"]
-                        assert second["compile_details"]["environment"]["application_jvm"]["source"] == "java_home"
-                        assert second["jdt_bootstrap_build_kind"] is None
+                        assert second["environment"]["probe_cache_reused"]
+                        assert second["environment"]["application_jvm"]["source"] == "java_home"
+                        assert second.get("environment", {}).get("build_kind") is None
                         assert response() == "A|17|override|override|v1"
                         if reopened:
                             source.write_text(text.replace('"|v1"', '"|v2"'))
-                            result = await call("java_application", action="restart")
+                            result = await call("app", action="restart")
                             with anyio.fail_after(90):
                                 while result.get("applied") is None and result.get("ok"):
                                     await anyio.sleep(.2)
                                     result = (await details()).get("last_reload") or result
                             assert result.get("applied") is True, result
                             assert response() == "A|17|override|override|v2"
-                            result = await call("java_application", action="restart", hotswap=False)
+                            result = await call("app", action="restart", hotswap=False)
                             with anyio.fail_after(90):
                                 while result.get("applied") is None and result.get("ok"):
                                     await anyio.sleep(.2)
                                     result = (await details()).get("last_reload") or result
-                            assert result.get("applied") is True and result["apply_method"] == "restart", result
+                            assert result.get("applied") is True and result["method"] == "restart", result
                             assert response() == "A|17|override|override|v2"
-                            tested = await call("java_fast_test", project_path=str(root), tests=["example.ReadyTest"])
+                            tested = await call("tests", project_path=str(root), tests=["example.ReadyTest"])
                             with anyio.fail_after(180):
                                 while tested.get("status") not in {"completed", "failed", "cancelled"}:
                                     await anyio.sleep(.2)
-                                    tested = await call("java_fast_test", action="result", test_run_id=tested["test_run_id"])
+                                    tested = await call("tests", action="result", test_run_id=tested["test_run_id"])
                             assert tested.get("passed") is True, tested
                     finally:
-                        await call("java_application", action="stop")
-                        assert (await details())["process_state"] == "absent"
+                        await call("app", action="stop")
+                        assert (await details())["app"]["process_state"] == "absent"
 
     anyio.run(scenario)

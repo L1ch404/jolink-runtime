@@ -1,5 +1,6 @@
 """Named modules can load new classes only in packages assigned at JVM startup."""
 
+from java_support import fixture_call
 import json
 import os
 from urllib.request import urlopen
@@ -79,29 +80,29 @@ public class App {
         selected_value.write_text(module + "|" + value)
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(dict(tool=tool, arguments=args, result=result)) + "\n")
         return result
 
     async def tests(session):
-        result = await call(session, "java_fast_test", test_args)
+        result = await call(session, "tests", test_args)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.2)
-                result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
         assert result.get("passed") and result.get("tests") == result.get("passed_count") == 1, result
         return result
 
     async def application(session, args):
-        result = await call(session, "java_application", args)
+        result = await call(session, "app", args)
         with anyio.fail_after(180):
             while result.get("ok") and result.get("status") in {
-                "project_launch_started", "project_launch_restarted", "restart_started", "reload_started"
+                "starting", "updating"
             } and result.get("launch_phase") != "runtime_active" and result.get("stage") != "succeeded":
                 await anyio.sleep(.2)
                 status = await call(session, "java_status", dict(action="status", details=True))
-                result = (status.get("last_reload") or result) if result.get("reload_id") else status
+                result = (status.get("last_reload") or result) if result.get("reload_id") else status["app"]
         assert result.get("ok"), result
         return result
 
@@ -124,9 +125,9 @@ public class App {
                     assert "|v1|" in http()
                     assert http(first).startswith("ERR:java.lang.ClassNotFoundException:"), "Fast Test must not publish to the application"
                     updated = await application(session, dict(action="restart", timeout=30))
-                    assert updated["apply_method"] == "hotswap", updated
+                    assert updated["method"] == "hotswap", updated
                     assert first in updated["deferred_classes"], updated
-                    assert (await call(session, "java_status", dict(action="status")))["pid"] == pid
+                    assert (await call(session, "java_status", dict(action="status")))["app"]["pid"] == pid
                     assert "|v2|" in http() and http(first) == module + "|first"
 
                     # A new package changes the running JVM's package-to-module mapping.
@@ -135,11 +136,11 @@ public class App {
                     await tests(session)
                     assert http(fresh).startswith("ERR:java.lang.ClassNotFoundException:")
                     restarted = await application(session, dict(action="restart", timeout=30))
-                    assert restarted["apply_method"] == "restart", restarted
+                    assert restarted["method"] == "restart", restarted
                     assert restarted["restart_reason"] == "MODULE_PACKAGES_CHANGED", restarted
                     state = await call(session, "java_status", dict(action="status"))
-                    assert state["pid"] != pid
-                    pid = state["pid"]
+                    assert state["app"]["pid"] != pid
+                    pid = state["app"]["pid"]
                     assert http(fresh) == module + "|fresh"
 
                     # The new JVM's baseline includes that package; another class can defer.
@@ -148,9 +149,9 @@ public class App {
                     await tests(session)
                     assert http(second).startswith("ERR:java.lang.ClassNotFoundException:")
                     deferred = await application(session, dict(action="restart", timeout=30))
-                    assert deferred["apply_method"] == "class_output", deferred
+                    assert deferred["method"] == "class_output", deferred
                     assert second in deferred["deferred_classes"] and deferred["redefined_classes"] == [], deferred
-                    assert (await call(session, "java_status", dict(action="status")))["pid"] == pid
+                    assert (await call(session, "java_status", dict(action="status")))["app"]["pid"] == pid
                     assert http(second) == module + "|second"
                     assert {p: p.read_bytes() for p in descriptors} == descriptors
                     assert {p: p.read_bytes() for p in poms} == poms

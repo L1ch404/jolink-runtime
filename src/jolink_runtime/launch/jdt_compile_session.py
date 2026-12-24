@@ -538,7 +538,7 @@ class JdtCandidate:
             hint = ("Unset JOLINK_WORKER_JAVA_HOME to use the managed runtime, or set it to "
                     if override else "Use ")
             hint += (f"a 64-bit Java {self.worker_java_minimum}+ runtime and restart joLink MCP. "
-                     "java_home and build_java_home do not select the Worker.")
+                     "app_jdk_home, test_jdk_home and build_jdk_home do not select the Worker.")
             return JdtCompileError("JDT_WORKER_JDK_IDENTITY_MISMATCH", message,
                                    context={"worker_java": worker, "suggested_next_step": hint})
 

@@ -48,21 +48,21 @@ def test_status_and_details_do_not_read_build_log_or_return_mcp_log(product, mon
 
     async def scenario():
         for _ in range(2):
-            reply = await boundary.call_tool("java_status", {"action": "status"})
+            reply = await boundary.call_tool("java_status", {})
             summary = reply.structuredContent
-            assert "diagnostics" not in summary["launch_error"]
-            assert "diagnostics" not in summary["last_reload"]
+            assert len(summary["app"]["diagnostics"]) == 5
+            assert len(summary["last_reload"]["diagnostics"]) == 5
             assert summary["last_reload"]["error_code"] == "JDT_COMPILE_FAILED"
             assert len(reply.content[0].text) < 2000
             for key in ("server_diagnostics", "build_log_tail", "product_timing_ms", "jdt_worker", "overlay_sources"):
                 assert key not in summary
-            assert "log_tail" not in summary["build"]
-            hint = summary["last_reload"]["next_action"]
-            detail = await boundary.call_tool(hint["tool"], hint["arguments"])
+            assert "build" not in summary
+            detail = await boundary.call_tool("java_status", {"detail": True})
             payload = detail.structuredContent
-            assert payload["last_reload"] == state["last_reload"]
-            assert len(payload["launch_error"]["diagnostics"]) == 128
-            assert "log_tail" not in payload["build"]
+            assert payload["last_reload"]["diagnostics"] == state["last_reload"]["diagnostics"]
+            assert payload["last_reload"]["redefined_classes_truncated"]
+            assert len(payload["app"]["diagnostics"]) == 128
+            assert "build" not in payload["app"]
             assert "server_diagnostics" not in payload
             assert json.loads(detail.content[0].text) == payload
     anyio.run(scenario)
@@ -103,24 +103,24 @@ def test_build_logs_are_explicit_bounded_and_redacted(product, newline):
     )
     runtime._log._current_file = str(app_log)
     async def scenario():
-        default = await boundary.call_tool("java_status", {"action": "logs", "tail": 1})
-        assert default.structuredContent["lines"] == [app_line]
+        default = await boundary.call_tool("java_logs", {"detail":True, "tail": 1})
+        assert default.structuredContent["output"] == app_line
         assert default.structuredContent["returned_bytes"] == len(app_line.encode("utf-8"))
-        build = await boundary.call_tool("java_status", {"action": "logs", "source": "build", "tail": 2})
+        build = await boundary.call_tool("java_logs", {"detail":True, "source": "build", "tail": 2})
         assert not build.isError
         payload = build.structuredContent
         assert payload["returned_lines"] == 2
-        assert payload["lines"][-1] == "last" + newline
+        assert payload["output"].endswith("last" + newline)
         assert payload["source"] == "build"
         assert "private-token" not in build.content[0].text
         assert "<redacted>" in build.content[0].text
-        assert payload["max_return_bytes"] == 32 * 1024
+        assert "lines" not in payload
         (directory / "build.log").write_text("x" * 100_000, encoding="utf-8")
-        large = await boundary.call_tool("java_status", {"action": "logs", "source": "build"})
+        large = await boundary.call_tool("java_logs", {"detail":True, "source": "build"})
         assert large.structuredContent["returned_bytes"] <= 32 * 1024
         assert large.structuredContent["truncated"] is True
         (directory / "build.log").unlink()
-        missing = await boundary.call_tool("java_status", {"action": "logs", "source": "build"})
+        missing = await boundary.call_tool("java_logs", {"detail":True, "source": "build"})
         assert missing.isError and missing.structuredContent["error_code"] == "BUILD_LOG_UNAVAILABLE"
     anyio.run(scenario)
 
@@ -149,7 +149,7 @@ def test_summary_preserves_readiness_suspension_and_unknown_apply_outcomes(state
 def test_build_logs_without_a_launch_do_not_create_work():
     dispatcher = Dispatcher()
     try:
-        result = dispatcher.dispatch("java_status", {"action": "logs", "source": "build"})
+        result = dispatcher.dispatch("java_status", {"action":"logs", "source": "build"})
         assert result["error_code"] == "BUILD_LOG_UNAVAILABLE"
         assert dispatcher.sessions.get_runtime()._launch_controller.snapshot()["launch_phase"] == "idle"
     finally:
@@ -162,12 +162,15 @@ def test_deferred_classes_are_counted_without_expanding_compact_status(product):
         "apply_method": "class_output", "deferred_class_count": 300,
         "deferred_classes": [f"example.New{i}" for i in range(300)], "redefined_classes": []}
     async def scenario():
-        summary = (await boundary.call_tool("java_status", {"action": "status"})).structuredContent
-        assert summary["last_reload"]["apply_method"] == "class_output"
+        summary = (await boundary.call_tool("java_status", {})).structuredContent
+        assert summary["last_reload"]["method"] == "class_output"
         assert summary["last_reload"]["deferred_class_count"] == 300
         assert "deferred_classes" not in summary["last_reload"]
-        details = (await boundary.call_tool("java_status", {"action": "status", "details": True})).structuredContent
-        assert details["last_reload"] == state["last_reload"]
+        details = (await boundary.call_tool("java_status", {"detail":True})).structuredContent
+        assert details["last_reload"]["status"] == summary["last_reload"]["status"] == "applied"
+        assert details["last_reload"]["deferred_classes"] == state["last_reload"]["deferred_classes"][:20]
+        assert details["last_reload"]["deferred_classes_truncated"]
+        assert details["last_reload"]["redefined_classes"] == []
     anyio.run(scenario)
 
 
@@ -176,8 +179,8 @@ def test_build_log_reader_keeps_windows_host_encoding(product, monkeypatch):
     monkeypatch.setattr(observation.locale, "getencoding", lambda: "gbk")
     (directory / "build.log").write_bytes("\x1b[31m构建错误\x1b[0m\n".encode("gbk"))
     async def scenario():
-        response = await boundary.call_tool("java_status", {"action": "logs", "source": "build"})
+        response = await boundary.call_tool("java_logs", {"detail":True, "source": "build"})
         assert not response.isError
-        assert response.structuredContent["lines"] == ["构建错误\n"]
+        assert response.structuredContent["output"] == "构建错误\n"
         assert response.structuredContent["encoding"] == "gbk"
     anyio.run(scenario)

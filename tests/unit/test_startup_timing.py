@@ -226,12 +226,10 @@ def test_status_details_is_a_flag_and_old_action_is_not_exposed():
     async def scenario():
         tools = {t.name: t for t in await boundary.list_tools()}
         schema = tools["java_status"].inputSchema
-        assert "details" not in schema["properties"]["action"]["enum"]
-        assert schema["properties"]["details"]["default"] is False
-        old = await boundary.call_tool("java_status", {"action": "details"})
-        assert old.isError and old.structuredContent["error_code"] == "INVALID_ARGUMENT"
+        assert "action" not in schema["properties"]
+        assert schema["properties"]["detail"]["default"] is False
         for value in (False, True):
-            result = await boundary.call_tool("java_status", {"action": "status", "details": value})
+            result = await boundary.call_tool("java_status", {"detail": value})
             assert not result.isError
             assert "server_diagnostics" not in result.structuredContent
         await boundary.shutdown()

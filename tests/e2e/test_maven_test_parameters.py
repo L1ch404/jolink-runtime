@@ -80,7 +80,7 @@ public class NAME {
                                          build_java_home=env["JAVA_HOME"], **options)
                     both = await check("ToolTest", "ToolIT")
                     assert both.get("passed_count") == 2, both
-                    assert (both["compiled_source_count"] == 0) == reopen
+                    assert (both["compiled"] == 0) == reopen
                     assert observed("ToolTest").startswith("1.8:net.jolink.runtime.test.TestRunner")
                     assert observed("ToolIT").startswith("17:") and "fast-test-pathing.jar" in observed("ToolIT")
                     if not reopen:

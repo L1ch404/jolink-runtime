@@ -51,9 +51,12 @@ def test_public_jdk_arguments_reach_attempt(tmp_path, monkeypatch, explicit_acti
             "build_java_home": str(tmp_path / "build"),
             "java_home": str(tmp_path / "test"),
         }
-        if explicit_action:
-            args["action"] = "run"
-        result = await boundary.call_tool("java_fast_test", args)
+        config = await boundary.call_tool("java_project_config", {
+            "project_path": args["project_path"], "scope":"session" if explicit_action else "project",
+            "build_jdk_home":args["build_java_home"], "test_jdk_home":args["java_home"],
+        })
+        assert not config.isError, config
+        result = await boundary.call_tool("java_run_tests", {"project_path":args["project_path"],"tests":args["tests"]})
         assert result.structuredContent["passed"], result
         assert "ignored_arguments" not in result.structuredContent
         assert attempts[0].build_java_home == args["build_java_home"]
@@ -72,15 +75,15 @@ def test_invalid_build_home_does_not_start_runtime(value, tmp_path):
 
     async def scenario():
         result = await boundary.call_tool(
-            "java_fast_test",
+            "java_project_config",
             {
                 "project_path": str(tmp_path),
                 "tests": ["example.Test"],
-                "build_java_home": value,
+                "build_jdk_home": value,
             },
         )
         assert result.isError
-        assert result.structuredContent["argument"] == "build_java_home"
+        assert result.structuredContent["argument"] == "build_jdk_home"
         assert dispatcher.sessions.session_keys == ()
 
     anyio.run(scenario)
@@ -95,13 +98,13 @@ def test_java_home_requires_a_compiler_only_when_used_for_builds(tmp_path):
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario():
-        for tool, arguments, key in (
-            ("java_application", {"action": "launch", "project_path": "."}, "build_java_home"),
-            ("java_fast_test", {"project_path": ".", "tests": ["T"]}, "java_home"),
-            ("java_fast_test", {"project_path": ".", "tests": ["T"]}, "build_java_home"),
-        ):
+        for key in ("test_jdk_home","app_jdk_home","build_jdk_home"):
+            tool, arguments = "java_project_config", {"project_path": str(tmp_path),"scope":"session"}
             result = await boundary.call_tool(tool, {**arguments, key: home, "unused": []})
             data = result.structuredContent
+            if key != "build_jdk_home":
+                assert not result.isError
+                continue
             assert result.isError and data["error_code"] == "JAVA_TOOLCHAIN_NOT_FOUND"
             assert data["argument"] == key and "javac" in data["error"] and home in data["error"]
             assert data["ignored_arguments"] == ["unused"] and data["diagnostic"]["category"] == "environment"
@@ -114,7 +117,7 @@ def test_java_home_requires_a_compiler_only_when_used_for_builds(tmp_path):
     "build,test,expected",
     [
         ("", "", "idea"),
-        ("", "test", "test"),
+        ("", "test", "idea"),
         ("build", "", "build"),
         ("build", "test", "build"),
     ],

@@ -284,7 +284,7 @@ def runtime_options(execution, project, *, java_home=None):
     elif "jdkToolchain" in configured or "testJavaExecutable" in execution:
         raise FastTestError(
             "TEST_JDK_TOOLCHAIN_UNAVAILABLE",
-            "No matching Java executable for the selected test toolchain. Configure Maven toolchains or pass java_home.",
+            "No matching Java executable for the selected test toolchain. Configure Maven toolchains or set test_jdk_home with java_project_config.",
             context={"test_execution_id": execution["id"]},
         )
     else:

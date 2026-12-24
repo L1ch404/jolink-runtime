@@ -64,18 +64,12 @@ async def _await_reload(
     *,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
-    assert started["status"] == "restart_started"
-    reload_id = started["reload_id"]
+    assert started["status"] == "updating"
     with anyio.fail_after(timeout):
-        while True:
-            status = assert_ok(await call_payload(session, {"action": "status"}))
-            terminal = status.get("last_reload")
-            if (
-                isinstance(terminal, dict)
-                and terminal.get("reload_id") == reload_id
-            ):
-                return assert_ok(await call_payload(session, {"action": "status", "details": True}))["last_reload"]
-            await anyio.sleep(0.05)
+        while started.get("next_action"):
+            await anyio.sleep(.1)
+            started = await call_payload(session, {"action":"status", **started["next_action"]["arguments"]})
+        return started
 
 
 @contextmanager
@@ -292,9 +286,7 @@ def test_full_stdio_debug_chain_and_owned_shutdown(tmp_path: Path) -> None:
                     owned_pid = int(started["pid"])
 
                     breakpoint = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "OwnedMcpFixture",
+                        "action": "set_breakpoint", "class_name": "OwnedMcpFixture",
                         "line": breakpoint_line,
                     }))
                     assert breakpoint["matched_class"] == "OwnedMcpFixture"
@@ -306,7 +298,7 @@ def test_full_stdio_debug_chain_and_owned_shutdown(tmp_path: Path) -> None:
                     async def wait_for_hit() -> None:
                         hit_holder.update(assert_ok(await call_payload(session, {
                             "action": "wait_event",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                         })))
 
                     async with anyio.create_task_group() as task_group:
@@ -350,10 +342,9 @@ def test_full_stdio_debug_chain_and_owned_shutdown(tmp_path: Path) -> None:
                         "action": "logs",
                         "tail": 10,
                     }))
-                    assert any("男42" in line for line in logs["lines"])
-                    assert logs["requested_lines"] == 10
-                    assert logs["returned_lines"] <= 10
-                    assert logs["snapshot_size_bytes"] >= logs["scanned_bytes"]
+                    assert "男42" in logs["output"]
+                    assert "lines" not in logs and logs["returned_lines"] <= 10
+                    assert logs["returned_bytes"] == len(logs["output"].encode("utf-8"))
                     assert logs["growth_state"] == "first_observation"
                     assert logs["truncated"] is False
 
@@ -414,9 +405,7 @@ def test_shutdown_resumes_and_detaches_suspended_attached_jvm(
                     assert attached["status"] == "attached"
 
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "AttachedMcpFixture",
+                        "action": "set_breakpoint", "class_name": "AttachedMcpFixture",
                         "line": breakpoint_line,
                     }))
                     hit_holder: dict[str, Any] = {}
@@ -424,7 +413,7 @@ def test_shutdown_resumes_and_detaches_suspended_attached_jvm(
                     async def wait_for_hit() -> None:
                         hit_holder.update(assert_ok(await call_payload(session, {
                             "action": "wait_event",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                         })))
 
                     async with anyio.create_task_group() as task_group:
@@ -478,8 +467,8 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
             with local_cancel_scope:
                 try:
                     await session.call_tool(
-                        "java_runtime",
-                        {"action": "wait_event", "timeout": 30},
+                        "java_debugger",
+                        {"action": "wait_event", "timeout_seconds": 30},
                     )
                 except McpError as error:
                     cancellation_errors.append(str(error))
@@ -523,9 +512,7 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
                         "jdwp_port": jdwp_port,
                     }))
                     breakpoint = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "CancellationMcpFixture",
+                        "action": "set_breakpoint", "class_name": "CancellationMcpFixture",
                         "line": breakpoint_line,
                     }))
                     breakpoint_id = breakpoint["breakpoint_id"]
@@ -546,7 +533,7 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
 
                     timed_out = assert_ok(await call_payload(session, {
                         "action": "wait_event",
-                        "timeout": 0.2,
+                        "timeout_seconds": 0.2,
                     }))
                     assert timed_out["status"] == "timeout"
 
@@ -563,8 +550,7 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
                     assert status.get("suspension_id") in {None, ""}
 
                     listed = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "list",
+                        "action": "list_breakpoints",
                     }))
                     assert [
                         item["breakpoint_id"]
@@ -576,7 +562,7 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
                     async def wait_for_real_hit() -> None:
                         hit_holder.update(assert_ok(await call_payload(session, {
                             "action": "wait_event",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                         })))
 
                     async with anyio.create_task_group() as task_group:
@@ -602,7 +588,7 @@ def test_cancelled_notification_releases_waiter_and_preserves_breakpoint(
                     async def wait_for_second_hit() -> None:
                         second_hit.update(assert_ok(await call_payload(session, {
                             "action": "wait_event",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                         })))
 
                     async with anyio.create_task_group() as task_group:
@@ -646,7 +632,7 @@ def test_two_phase_wait_arms_before_immediate_trigger_and_rearms(
         armed = assert_ok(await call_payload(session, {
             "action": "wait_event",
             "wait_mode": "arm",
-            "timeout": 10,
+            "timeout_seconds": 10,
         }))
         assert armed["status"] == "armed"
         assert armed["armed_breakpoint_ids"] == ["bp_001"]
@@ -660,7 +646,7 @@ def test_two_phase_wait_arms_before_immediate_trigger_and_rearms(
             "action": "wait_event",
             "wait_mode": "await",
             "wait_handle": wait_handle,
-            "timeout": 10,
+            "timeout_seconds": 10,
         }))
         assert hit["status"] == "breakpoint_hit"
         assert hit["breakpoint_id"] == "bp_001"
@@ -679,15 +665,13 @@ def test_two_phase_wait_arms_before_immediate_trigger_and_rearms(
                         "jdwp_port": jdwp_port,
                     }))
                     breakpoint = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "set",
-                        "class_pattern": "CancellationMcpFixture",
+                        "action": "set_breakpoint", "class_name": "CancellationMcpFixture",
                         "line": breakpoint_line,
                     }))
                     assert breakpoint["breakpoint_id"] == "bp_001"
 
                     first = await arm_trigger_await(session, "first")
-                    first_request_id = int(first["jdwp"]["request_id"])
+                    first_suspension = first["suspension_id"]
                     assert_ok(await call_payload(session, {
                         "action": "resume",
                         "suspension_id": first["suspension_id"],
@@ -698,8 +682,8 @@ def test_two_phase_wait_arms_before_immediate_trigger_and_rearms(
                             await anyio.sleep(0.02)
 
                     second = await arm_trigger_await(session, "second")
-                    second_request_id = int(second["jdwp"]["request_id"])
-                    assert second_request_id != first_request_id
+                    second_suspension = second["suspension_id"]
+                    assert second_suspension != first_suspension
                     assert_ok(await call_payload(session, {
                         "action": "resume",
                         "suspension_id": second["suspension_id"],
@@ -709,8 +693,7 @@ def test_two_phase_wait_arms_before_immediate_trigger_and_rearms(
                             await anyio.sleep(0.02)
 
                     listed = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "list",
+                        "action": "list_breakpoints",
                     }))
                     assert [
                         item["breakpoint_id"]
@@ -745,16 +728,14 @@ def test_arm_bound_http_trigger_hits_real_jvm_and_unblocks_after_resume(
                             "jdwp_port": jdwp_port,
                         }))
                         assert_ok(await call_payload(session, {
-                            "action": "breakpoint",
-                            "bp_action": "set",
-                            "class_pattern": "OwnedMcpFixture",
+                            "action": "set_breakpoint", "class_name": "OwnedMcpFixture",
                             "line": breakpoint_line,
                         }))
 
                         armed = assert_ok(await call_payload(session, {
                             "action": "wait_event",
                             "wait_mode": "arm",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                             "http_trigger": {
                                 "method": "POST",
                                 "url": url,
@@ -763,7 +744,7 @@ def test_arm_bound_http_trigger_hits_real_jvm_and_unblocks_after_resume(
                             },
                         }))
                         assert armed["status"] == "armed"
-                        assert armed["required_next_action"] == {
+                        assert armed["required_next_action"]["arguments"] == {
                             "action": "wait_event",
                             "wait_mode": "await",
                             "wait_handle": armed["wait_handle"],
@@ -773,7 +754,7 @@ def test_arm_bound_http_trigger_hits_real_jvm_and_unblocks_after_resume(
                             "action": "wait_event",
                             "wait_mode": "await",
                             "wait_handle": armed["wait_handle"],
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                         }))
                         assert hit["status"] == "breakpoint_hit"
                         assert hit["location"]["line"] == breakpoint_line
@@ -816,16 +797,14 @@ def test_blocking_http_trigger_waits_for_delayed_real_jvm_hit_after_headers(
                             "jdwp_port": jdwp_port,
                         }))
                         assert_ok(await call_payload(session, {
-                            "action": "breakpoint",
-                            "bp_action": "set",
-                            "class_pattern": "DelayedHttpMcpFixture",
+                            "action": "set_breakpoint", "class_name": "DelayedHttpMcpFixture",
                             "line": breakpoint_line,
                         }))
 
                         hit = assert_ok(await call_payload(session, {
                             "action": "wait_event",
                             "wait_mode": "blocking",
-                            "timeout": 10,
+                            "timeout_seconds": 10,
                             "http_trigger": {
                                 "method": "POST",
                                 "url": url,
@@ -881,11 +860,11 @@ def test_run_status_tracks_delayed_tcp_readiness(tmp_path: Path) -> None:
                         "ready_port": ready_port,
                         "timeout": 0.1,
                     }))
-                    assert started["status"] == "process_started"
+                    assert started["status"] == "starting"
                     assert started["process_state"] == "running"
                     assert started["startup_state"] == "starting"
                     assert started["startup_wait_timed_out"] is True
-                    assert started["next_action"] == "status"
+                    assert started["next_action"]["tool"] == "java_status"
 
                     ready: dict[str, Any] = {}
                     with anyio.fail_after(10):
@@ -893,23 +872,19 @@ def test_run_status_tracks_delayed_tcp_readiness(tmp_path: Path) -> None:
                             ready = assert_ok(await call_payload(
                                 session,
                                 {"action": "status"},
-                            ))
+                            ))["app"]
                             if ready.get("startup_state") != "ready":
                                 await anyio.sleep(0.05)
 
                     assert ready["process_state"] == "running"
-                    readiness = ready["readiness"]
-                    assert readiness["type"] == "tcp_port"
-                    assert readiness["host"] == "127.0.0.1"
-                    assert readiness["port"] == ready_port
-                    assert readiness["verified"] is True
-                    observed_at = ready["ready_observed_at"]
+                    assert ready["ready_port"] == ready_port
+                    observed_ms = ready["startup_ms"]
                     stable = assert_ok(await call_payload(
                         session,
                         {"action": "status"},
-                    ))
+                    ))["app"]
                     assert stable["startup_state"] == "ready"
-                    assert stable["ready_observed_at"] == observed_at
+                    assert stable["startup_ms"] == observed_ms
 
                     assert_ok(await call_payload(
                         session,
@@ -918,7 +893,7 @@ def test_run_status_tracks_delayed_tcp_readiness(tmp_path: Path) -> None:
                     absent = assert_ok(await call_payload(
                         session,
                         {"action": "status"},
-                    ))
+                    ))["app"]
                     assert absent["process_state"] == "absent"
                     assert "startup_state" not in absent
 
@@ -1016,19 +991,19 @@ public class ProjectMcpFixture {
                         "ready_port": ready_port,
                         "timeout": 0,
                     }))
-                    assert started["status"] == "project_launch_started"
+                    assert started["status"] == "starting"
                     assert started["process_state"] == "absent"
 
                     active: dict[str, Any] | None = None
                     while active is None:
                         status = assert_ok(await call_payload(session, {
                             "action": "status",
-                        }))
+                        }))["app"]
                         if status["launch_phase"] == "failed":
                             raise AssertionError(status)
                         if (
                             status["launch_phase"] == "runtime_active"
-                            and status.get("fast_update", {}).get("available")
+                            and status.get("compile_ready")
                             is True
                         ):
                             active = status
@@ -1153,14 +1128,14 @@ public class PersistentFixture {{
             while True:
                 status = assert_ok(await call_payload(
                     session, {"action": "status"}
-                ))
+                ))["app"]
                 if status.get("launch_phase") == "failed":
                     raise AssertionError(status)
                 if (
                     status.get("launch_phase") == "runtime_active"
                     and status.get("compile_ready") is True
                 ):
-                    return assert_ok(await call_payload(session, {"action": "status", "details": True}))
+                    return assert_ok(await call_payload(session, {"action": "status", "details": True}))["app"]
                 await anyio.sleep(0.05)
 
     def request_value(request: bytes = b"?") -> str:
@@ -1174,9 +1149,9 @@ public class PersistentFixture {{
                 stderr, environment=environment
             ) as first_session:
                 first = await launch_and_wait(first_session)
-                assert first["jdt_bootstrap_reused"] is False
-                assert first["probe_cache_reused"] is False
-                assert first["jdt_bootstrap_build_kind"] == "FULL"
+                assert first["environment"]["workspace_reused"] is False
+                assert first["environment"]["probe_cache_reused"] is False
+                assert first.get("environment", {}).get("build_kind") == "FULL"
                 states = list(
                     (tmp_path / "cache/jolink-runtime/jdt-workspaces").glob(
                         "*/state.json"
@@ -1214,9 +1189,9 @@ public class PersistentFixture {{
                     stderr, environment=environment
                 ) as noop_session:
                     noop = await launch_and_wait(noop_session)
-                    assert noop["probe_cache_reused"] is True
-                    assert noop["jdt_bootstrap_reused"] is True
-                    assert noop["jdt_bootstrap_build_kind"] is None
+                    assert noop["environment"]["probe_cache_reused"] is True
+                    assert noop["environment"]["workspace_reused"] is True
+                    assert noop.get("environment", {}).get("build_kind") is None
                     assert await anyio.to_thread.run_sync(request_value) == "before"
                     assert_ok(await call_payload(noop_session, {"action": "stop"}))
         assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in config_files} == config_before
@@ -1227,10 +1202,10 @@ public class PersistentFixture {{
                 stderr, environment=environment
             ) as second_session:
                 second = await launch_and_wait(second_session)
-                assert second["jdt_bootstrap_reused"] is True
-                assert second["probe_cache_reused"] is True
-                assert "log_tail" not in second["build"]
-                assert second["jdt_bootstrap_build_kind"] == "INCREMENTAL"
+                assert second["environment"]["workspace_reused"] is True
+                assert second["environment"]["probe_cache_reused"] is True
+                assert "build" not in second
+                assert second.get("environment", {}).get("build_kind") == "INCREMENTAL"
                 assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in config_files} == config_before
                 assert await anyio.to_thread.run_sync(request_value) == (
                     "startup-incremental"
@@ -1242,12 +1217,12 @@ public class PersistentFixture {{
                     started = assert_ok(await call_payload(second_session, {
                         "action": "update",
                     }))
-                assert started["status"] == "restart_started"
+                assert started["status"] == "updating"
                 terminal = await _await_reload(
                     second_session, started, timeout=30
                 )
                 assert terminal["ok"] is True
-                assert terminal["status"] == "reloaded"
+                assert terminal["status"] == "applied"
                 assert terminal["applied"] is True
                 assert await anyio.to_thread.run_sync(request_value) == "after"
 
@@ -1260,7 +1235,7 @@ public class PersistentFixture {{
                     while True:
                         restarted = assert_ok(await call_payload(
                             second_session, {"action": "status"}
-                        ))
+                        ))["app"]
                         if restarted.get("launch_phase") == "failed":
                             raise AssertionError(restarted)
                         if (
@@ -1279,9 +1254,9 @@ public class PersistentFixture {{
                 reapply_terminal = await _await_reload(
                     second_session, reapplied, timeout=30
                 )
-                assert reapply_terminal["status"] == "restarted"
-                assert reapply_terminal["compiled_source_count"] == 0
-                assert reapply_terminal["applied"] is True
+                assert reapply_terminal["status"] == "no_changes"
+                assert reapply_terminal["compiled"] == 0
+                assert reapply_terminal["applied"] is False
                 assert await anyio.to_thread.run_sync(request_value) == "after"
                 assert_ok(await call_payload(second_session, {"action": "stop"}))
 
@@ -1290,10 +1265,10 @@ public class PersistentFixture {{
                 stderr, environment=environment
             ) as third_session:
                 third = await launch_and_wait(third_session)
-                assert third["probe_cache_reused"] is True
-                assert third["jdt_bootstrap_reused"] is True
-                assert third["jdt_bootstrap_build_kind"] is None
-                assert "log_tail" not in third["build"]
+                assert third["environment"]["probe_cache_reused"] is True
+                assert third["environment"]["workspace_reused"] is True
+                assert third.get("environment", {}).get("build_kind") is None
+                assert "build" not in third
                 assert await anyio.to_thread.run_sync(request_value) == "after"
                 assert_ok(await call_payload(third_session, {"action": "stop"}))
 
@@ -1321,14 +1296,15 @@ public class PersistentFixture {{
                     while True:
                         failed = assert_ok(await call_payload(
                             failed_session, {"action": "status"}
-                        ))
+                        ))["app"]
                         assert failed.get("launch_phase") != "runtime_active", failed
                         if failed.get("launch_phase") == "failed":
                             break
                         await anyio.sleep(0.05)
-                assert failed["launch_error"]["error_code"] == (
-                    "JDT_STARTUP_COMPILE_FAILED"
-                )
+                # Reopening a persisted incremental workspace is not a cold build.
+                failure = failed
+                assert failure["error_code"] in {"JDT_STARTUP_COMPILE_FAILED", "JDT_COMPILE_FAILED"}
+                assert failure.get("diagnostics") or failure.get("diagnostic"), failure
                 assert failed["process_state"] == "absent"
                 assert not failed.get("pid")
 
@@ -1497,7 +1473,7 @@ public class LazyValue {
                         started = assert_ok(await call_payload(session, {
                             "action": "update",
                         }))
-                        assert started["status"] == "restart_started"
+                        assert started["status"] == "updating"
                         return await _await_reload(
                             session, started, timeout=30
                         )
@@ -1515,26 +1491,22 @@ public class LazyValue {
                     while active is None:
                         status = assert_ok(await call_payload(session, {
                             "action": "status",
-                        }))
+                        }))["app"]
                         if status["launch_phase"] == "failed":
                             raise AssertionError(status)
                         if (
                             status["launch_phase"] == "runtime_active"
-                            and status.get("fast_update", {}).get("available")
+                            and status.get("compile_ready")
                             is True
                         ):
                             active = status
                             break
                         await anyio.sleep(0.1)
 
-                    assert active["fast_update"]["available"] is True, (
-                        active["fast_update"]
-                    )
+                    assert active["compile_ready"] is True
                     original_breakpoint = assert_ok(
                         await call_payload(session, {
-                            "action": "breakpoint",
-                            "bp_action": "set",
-                            "class_pattern": "example.UpdateMcpFixture",
+                            "action": "set_breakpoint", "class_name": "example.UpdateMcpFixture",
                             "line": breakpoint_line,
                         })
                     )
@@ -1558,20 +1530,16 @@ public class LazyValue {
                         encoding="utf-8",
                     )
                     updated = await reload_source()
-                    assert updated["status"] == "reloaded"
-                    assert updated["persistence"] == "jdt_workspace"
-                    assert updated["runtime_overlay_active"] is True
-                    assert updated["runtime_overlay_state"] == "active"
+                    assert updated["status"] == "applied"
+                    assert updated["method"] == "hotswap"
                     assert updated["verification_state"] == "not_verified"
-                    assert updated["restart_loses_update"] is False
-                    assert updated["restart_will_discard_overlay"] is False
+                    assert updated["framework_state_refreshed"] is False
                     assert updated["stale_breakpoint_ids"] == [
                         original_breakpoint_id
                     ]
                     assert updated["breakpoint_refresh_state"] == "partial"
                     listed = assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "list",
+                        "action": "list_breakpoints",
                     }))
                     assert len(listed["breakpoints"]) == 1
                     stale_definition = listed["breakpoints"][0]
@@ -1584,7 +1552,7 @@ public class LazyValue {
                     )
                     stale_wait = await call_payload(session, {
                         "action": "wait_event",
-                        "timeout": 1,
+                        "timeout_seconds": 1,
                     })
                     assert stale_wait["ok"] is False
                     assert stale_wait["error_code"] == (
@@ -1592,15 +1560,12 @@ public class LazyValue {
                     )
 
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "remove",
+                        "action": "remove_breakpoint",
                         "breakpoint_id": original_breakpoint_id,
                     }))
                     replacement_breakpoint = assert_ok(
                         await call_payload(session, {
-                            "action": "breakpoint",
-                            "bp_action": "set",
-                            "class_pattern": "example.UpdateMcpFixture",
+                            "action": "set_breakpoint", "class_name": "example.UpdateMcpFixture",
                             "line": updated_breakpoint_line,
                         })
                     )
@@ -1608,8 +1573,7 @@ public class LazyValue {
                         original_breakpoint_id
                     )
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint",
-                        "bp_action": "remove",
+                        "action": "remove_breakpoint",
                         "breakpoint_id": replacement_breakpoint[
                             "breakpoint_id"
                         ],
@@ -1621,18 +1585,18 @@ public class LazyValue {
                     )
                     observed = assert_ok(await call_payload(session, {
                         "action": "status", "details": True,
-                    }))
-                    assert observed["runtime_overlay_active"] is True
+                    }))["app"]
+                    assert observed["pid"] == active["pid"]
                     assert observed["code_revision"] == 1
-                    assert observed["generation"] == 1
+                    assert observed["attempt_id"] == active["attempt_id"]
 
                     source.write_text(second_updated_source, encoding="utf-8")
                     second_update = await reload_source()
-                    assert second_update["status"] == "reloaded"
+                    assert second_update["status"] == "applied"
                     second_status = assert_ok(await call_payload(session, {
                         "action": "status", "details": True,
-                    }))
-                    assert second_status["generation"] == 1
+                    }))["app"]
+                    assert second_status["attempt_id"] == active["attempt_id"]
                     assert await anyio.to_thread.run_sync(request_value) == (
                         "second-update"
                     )
@@ -1653,7 +1617,7 @@ public class LazyValue {
                     structural_source = source.read_text(encoding="utf-8")
                     replaced = await reload_source()
                     assert replaced["ok"] is True and replaced["applied"] is True
-                    assert replaced["apply_method"] == "restart"
+                    assert replaced["method"] == "restart"
                     assert replaced["restart_reason"] == "HOT_SWAP_REJECTED"
                     assert not formal_class.exists()
                     assert await anyio.to_thread.run_sync(request_value) == (
@@ -1670,7 +1634,7 @@ public class LazyValue {
                     static_applied = await reload_source()
                     assert static_applied["ok"] is True
                     assert static_applied["framework_state_refreshed"] is False
-                    assert static_applied["apply_method"] == "hotswap"
+                    assert static_applied["method"] == "hotswap"
                     assert await anyio.to_thread.run_sync(request_value, b"S") == "stable"
                     assert not formal_class.exists()
                     assert await anyio.to_thread.run_sync(request_value) == (
@@ -1685,14 +1649,14 @@ public class LazyValue {
                     while True:
                         restarted_status = assert_ok(
                             await call_payload(session, {"action": "status"})
-                        )
+                        )["app"]
                         if restarted_status["launch_phase"] == "failed":
                             raise AssertionError(restarted_status)
                         if restarted_status["launch_phase"] == "runtime_active":
                             break
                         await anyio.sleep(0.1)
-                    restarted_status = assert_ok(await call_payload(session, {"action": "status", "details": True}))
-                    assert restarted_status["generation"] == 1
+                    restarted_status = assert_ok(await call_payload(session, {"action": "status", "details": True}))["app"]
+                    assert restarted_status["pid"] == restarting["pid"]
                     assert await anyio.to_thread.run_sync(request_value) == (
                         "second-update"
                     )
@@ -1942,7 +1906,7 @@ public final class SharedMessage {
     async def scenario() -> None:
         with temporary_stderr() as stderr:
             with anyio.fail_after(120):
-                async with open_mcp_session(stderr) as session:
+                async with open_mcp_session(stderr, environment=_java8_mcp_environment()) as session:
                     started = assert_ok(await call_payload(session, {
                         "action": "run",
                         "project_path": str(project),
@@ -1951,12 +1915,12 @@ public final class SharedMessage {
                         "ready_port": ready_port,
                         "timeout": 0,
                     }))
-                    assert started["status"] == "project_launch_started"
+                    assert started["status"] == "starting"
 
                     while True:
                         status = assert_ok(await call_payload(session, {
                             "action": "status",
-                        }))
+                        }))["app"]
                         if status["launch_phase"] == "failed":
                             raise AssertionError(status)
                         if status["launch_phase"] == "runtime_active":

@@ -7,6 +7,7 @@ so the limitation and its mark must be revisited.
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 import shutil
 import subprocess
@@ -116,18 +117,18 @@ def test_guava_native_then_cold_mcp(tmp_path, java8_home, monkeypatch):
             request["maven_settings"] = settings
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
-                result = dict((await session.call_tool("java_fast_test", request)).structuredContent)
+                result = dict((await fixture_call(session, "tests", request)).structuredContent)
                 with anyio.fail_after(900):
                     while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                         await anyio.sleep(1)
-                        result = dict((await session.call_tool("java_fast_test", {
+                        result = dict((await fixture_call(session, "tests", {
                             "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
-                result = dict((await session.call_tool("java_fast_test", {
+                result = dict((await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                 assert result.get("passed") is True and result["tests"] == count, result
-                if result.get("compile_backend") == "maven_native":
-                    assert "JDT_INITIAL_COMPILE_FAILED" in result["compile_backend_reasons"]
-                warm = dict((await session.call_tool("java_fast_test", request)).structuredContent)
-                assert warm.get("passed") and warm["tests"] == count and warm["compiled_source_count"] == 0, warm
+                if result.get("environment", {}).get("backend") == "maven_native":
+                    assert "JDT_INITIAL_COMPILE_FAILED" in result["environment"]["backend_reasons"]
+                warm = dict((await fixture_call(session, "tests", request)).structuredContent)
+                assert warm.get("passed") and warm["tests"] == count and warm["compiled"] == 0, warm
 
     anyio.run(scenario)

@@ -1,5 +1,6 @@
 """Unchanged native resource preparation must not invalidate another consumer."""
 
+from java_support import fixture_call
 import json
 import os
 
@@ -71,15 +72,15 @@ def test_launch_and_test_preserve_unchanged_resource_outputs(tmp_path, multi, fi
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, **args):
-                        return dict((await session.call_tool(tool, args)).structuredContent)
+                        return dict((await fixture_call(session, tool, args)).structuredContent)
 
                     async def launch():
-                        value = await call("java_application", action="launch", project_path=str(root),
+                        value = await call("app", action="launch", project_path=str(root),
                                            main_class="example.App", ready_port=port, jdwp_port=reserve_local_port())
                         with anyio.fail_after(120):
                             while value.get("launch_phase") not in {"runtime_active", "failed"} and value.get("ok", True):
                                 await anyio.sleep(.2)
-                                value = await call("java_status", action="status", details=True)
+                                value = (await call("java_status", action="status", details=True))["app"]
                         assert value.get("startup_state") == "ready", json.dumps(value)
                         assert response(port) == oracle.read_text()
                         return value
@@ -105,16 +106,16 @@ def test_launch_and_test_preserve_unchanged_resource_outputs(tmp_path, multi, fi
                         assert after == before, "A cold second consumer changed identical resource files"
                         for _ in range(3):
                             warm = await finished(session, root)
-                            assert "bootstrap_ms" not in warm and warm["compiled_source_count"] == 0, warm
-                            await call("java_application", action="stop")
-                            assert (await launch()).get("probe_cache_reused") is True
+                            assert "bootstrap" not in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
+                            await call("app", action="stop")
+                            assert (await launch()).get("environment",{}).get("probe_cache_reused") is True
                             assert outputs() == before
                         if not cycle:
                             # Source timestamp changes legitimately cause preparation,
                             # but identical outputs must keep their own timestamps.
                             binary.write_bytes(binary.read_bytes())
                             await finished(session, root)
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             await launch()
                             assert outputs() == before
                             # Real content change, including same-size replacement,
@@ -123,7 +124,7 @@ def test_launch_and_test_preserve_unchanged_resource_outputs(tmp_path, multi, fi
                             binary.write_bytes(binary.read_bytes()[:-1] + b"!")
                             oracle.write_text("B")
                             await finished(session, root)
-                            await call("java_application", action="stop")
+                            await call("app", action="stop")
                             await launch()
                             assert response(port) == "B"
                             changed = outputs()
@@ -132,11 +133,11 @@ def test_launch_and_test_preserve_unchanged_resource_outputs(tmp_path, multi, fi
                                     assert changed[path][0] == old[0][:-1] + b"!"
                                 elif not path.endswith("value.txt"):
                                     assert changed[path] == old
-                            assert "bootstrap_ms" not in await finished(session, root)
+                            assert "bootstrap" not in (await finished(session, root)).get("timing_ms", {})
                         baseline = outputs()
                         assert not list(resource_cache.glob("resources-*")), "Preparation scratch directories must be removed"
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
     known_issue = anyio.run(scenario)
     if known_issue:
         pytest.xfail(known_issue)

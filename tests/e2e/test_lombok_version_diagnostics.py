@@ -1,4 +1,5 @@
 """Keep legacy project annotations, run only the Worker-managed agent."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
@@ -47,14 +48,14 @@ def test_managed_lombok_version_in_test_launch_and_restart(tmp_path, system):
                     return await call_workflow(session,tool,args,tmp_path/"calls.jsonl")
 
                 async def check(version):
-                    result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    result = await call("tests", **common, tests=["example.ReadyTest"])
                     assert result.get("passed") and "compile_details" not in result, result
-                    detail = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                    detail = await call("tests", action="result", test_run_id=result["test_run_id"])
                     assert_agent(detail, version)
                     return result
 
                 def assert_agent(payload, version):
-                    details = payload["compile_details"]
+                    details = payload.get("app", payload)["environment"]
                     assert details["backend"] == "jdt"
                     info = details["lombok"]
                     assert info["project_versions"] == [version]
@@ -63,8 +64,8 @@ def test_managed_lombok_version_in_test_launch_and_restart(tmp_path, system):
 
                 try:
                     await check(old_version)
-                    assert (await check(old_version))["compiled_source_count"] == 0
-                    result = await call("java_application", **common, action="launch", main_class="example.App",
+                    assert (await check(old_version))["compiled"] == 0
+                    result = await call("app", **common, action="launch", main_class="example.App",
                                         ready_port=port, jdwp_port=reserve_local_port())
                     assert result.get("ok") and http() == "A" and "compile_details" not in result, result
                     assert_agent(await call("java_status",action="status",details=True), old_version)
@@ -72,11 +73,11 @@ def test_managed_lombok_version_in_test_launch_and_restart(tmp_path, system):
                     for version in (new_version, old_version):
                         configure(version)
                         await check(version)
-                        restarted = await call("java_application",action="restart",hotswap=False,timeout=30)
+                        restarted = await call("app",action="restart",hotswap=False,timeout=30)
                         assert restarted.get("ok") and http()=="A", restarted
                         assert_agent(await call("java_status",action="status",details=True), version)
                 finally:
-                    await session.call_tool("java_application",{"action":"stop"})
+                    await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)
 
 
@@ -110,17 +111,17 @@ public class ReadyTest {
     async def scenario():
         with (tmp_path/"mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
-                result = await call_workflow(session, "java_fast_test", dict(args, tests=["example.ReadyTest"]))
+                result = await call_workflow(session, "tests", dict(args, tests=["example.ReadyTest"]))
                 assert result.get("passed"), result
-                detail = await call_workflow(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
-                assert detail["compile_details"]["lombok"]["project_versions"] == ["1.18.20"]
+                detail = await call_workflow(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
+                assert detail["environment"]["lombok"]["project_versions"] == ["1.18.20"]
                 try:
-                    launch = await call_workflow(session, "java_application", dict(args, action="launch",
+                    launch = await call_workflow(session, "app", dict(args, action="launch",
                         main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()))
                     assert launch.get("startup_state") == "ready", launch
                     status = await call_workflow(session, "java_status", dict(action="status", details=True))
-                    assert status["fast_update"]["strategy"] == "jdt_incremental"
-                    assert "lombok" not in status.get("compile_details", {})
+                    assert status["app"]["environment"]["backend"] == "jdt"
+                    assert "lombok" not in status["app"].get("environment", {})
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)

@@ -1,5 +1,6 @@
 """Absent runtime outputs follow Java semantics, not Python/Runner existence checks."""
 
+from java_support import fixture_call
 import json
 import os
 import subprocess
@@ -69,12 +70,12 @@ public class App {
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def call(tool, args):
-                    result = dict((await session.call_tool(tool, args)).structuredContent)
+                    result = dict((await fixture_call(session, tool, args)).structuredContent)
                     with (tmp_path / "calls.jsonl").open("a") as stream:
                         stream.write(json.dumps({"tool": tool, "args": args, "result": result}) + "\n")
                     return result
                 try:
-                    launched = await call("java_application", dict(action="launch", main_class="example.App",
+                    launched = await call("app", dict(action="launch", main_class="example.App",
                         classpath=os.pathsep.join(map(str, (classes, missing, absent_jar))), java_home=str(java),
                         app_args=[str(port)], ready_port=port, jdwp_port=reserve_local_port(), timeout=30))
                     assert launched.get("ok") and launched.get("startup_state") == "ready", launched
@@ -84,33 +85,33 @@ public class App {
                                     java_home=str(java), build_java_home=str(java), timeout=30)
                         if os.environ.get("JOLINK_TEST_MAVEN_SETTINGS"):
                             args["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
-                        result = await call("java_fast_test", args)
+                        result = await call("tests", args)
                         with anyio.fail_after(120):
                             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                                 await anyio.sleep(.2)
-                                result = await call("java_fast_test", {"action": "result", "test_run_id": result["test_run_id"]})
+                                result = await call("tests", {"action": "result", "test_run_id": result["test_run_id"]})
                         assert result.get("passed") and result.get("tests") == 1, result
                         if warm:
-                            assert result["compiled_source_count"] == 0
-                        assert (await call("java_status", {"action": "status"}))["pid"] == launched["pid"]
+                            assert result["compiled"] == 0
+                        assert (await call("java_status", {"action": "status"}))["app"]["pid"] == launched["pid"]
                         assert http() == "ready"
                         assert not missing.exists() and not absent_jar.exists()
-                    restarted = await call("java_application", {"action": "restart", "timeout": 30})
+                    restarted = await call("app", {"action": "restart", "timeout": 30})
                     assert restarted.get("ok") and restarted.get("startup_state") == "ready", restarted
                     assert restarted["pid"] != launched["pid"] and http() == "ready"
-                    await call("java_application", {"action": "stop"})
+                    await call("app", {"action": "stop"})
                     args = dict(action="launch", project_path=str(project), main_class="example.App",
                                 java_home=str(java), build_java_home=str(java), ready_port=port,
                                 jdwp_port=reserve_local_port(), app_args=[str(port)], timeout=30)
                     if os.environ.get("JOLINK_TEST_MAVEN_SETTINGS"):
                         args["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
-                    project_launch = await call("java_application", args)
+                    project_launch = await call("app", args)
                     assert project_launch.get("ok") and project_launch.get("startup_state") == "ready", project_launch
                     assert http() == "ready"
-                    project_restart = await call("java_application", {"action": "restart", "timeout": 30})
+                    project_restart = await call("app", {"action": "restart", "timeout": 30})
                     assert project_restart.get("ok") and project_restart.get("startup_state") == "ready", project_restart
                     assert project_restart["pid"] != project_launch["pid"] and http() == "ready"
                     assert not missing.exists() and not absent_jar.exists()
                 finally:
-                    await call("java_application", {"action": "stop"})
+                    await call("app", {"action": "stop"})
     anyio.run(scenario)

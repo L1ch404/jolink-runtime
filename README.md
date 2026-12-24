@@ -122,61 +122,33 @@ Debug deeper only when necessary.
 
 ## What it can do
 
-joLink exposes four focused MCP tools:
+Reconnect your MCP client after upgrading: V2 replaces the old four-tool API.
 
-- `java_application` — project launch, compile-aware restart (HotSwap by default),
-  stop, and attach;
-- `java_fast_test` — selected Java tests, result details and cancellation, without an application launch;
-- `java_status` — Java process discovery, compact status, on-demand details and logs;
-- `java_debugger` — breakpoints, exception events, stacks, variables, and resume.
+- Run selected tests with `java_run_tests`; cancel a specific run with `java_cancel_tests`.
+- Launch with `java_start_app`. Apply edits with `java_apply_changes`, force a fresh JVM with `java_restart_app`, or stop with `java_stop_app`.
+- Use `java_status` for state or an operation result, `java_logs` for log tails and `java_list_processes` for local JVM discovery.
+- Use `java_debugger` for local attach/detach, breakpoints, exception watches, stacks, variables, expression evaluation and resume.
+- Use `java_project_config` to read, save or reset defaults. You don't need to configure every project first.
 
-After editing a managed project, call `java_application(action=restart)`.
-It compiles changes using the project's selected backend and prefers
-HotSwap; incompatible changes restart the JVM using those same compiled outputs.
-Set `hotswap=false` to force process/application reinitialization. The result's
-`apply_method` distinguishes HotSwap from a real restart. See
-[restart workflow](docs/project-restart.zh-CN.md).
+Example `java_run_tests` request (no app launch or changed-file list required):
 
-Fast Test uses a Maven or Gradle Probe only when its small configuration cache
-is absent or changed. Ordinary Java uses a persistent JDT workspace. If a Gradle
-source set mixes JVM languages, declares extra output directories, or customizes
-its Java compile actions, Gradle builds it; tests and the live application use separate outputs.
-In both cases an isolated runner executes the selected
-JUnit 3/4/5 or TestNG tests:
-
-```text
-java_fast_test(action=run,
-  project_path=/path/to/project,
-  source_files=[src/main/java/example/Service.java],
-  tests=[example.ServiceTest#works], timeout=60)
--> if unfinished, choose a suitable waiting interval, then call java_status(action=status)
--> read diagnostics/failures with java_fast_test(action=result, test_run_id=...)
--> cancel with java_fast_test(action=cancel, test_run_id=...)
+```json
+{"project_path":"/path/to/project","tests":["example.ServiceTest#works"]}
 ```
 
-`java_status(status).fast_test` stays compact. If compilation fails before `run`
-returns, its reply includes compiler diagnostics directly. Errors that occur after
-a timeout reply and failed-test details are available through `result`; follow
-the summary's `next_action` or use its `test_run_id`, without rerunning tests.
-Full compiler file lists are omitted. Only the active
-and most recently completed test attempts are retained in the current MCP session;
-an unavailable ID returns `TEST_RUN_NOT_FOUND`.
+Check `passed`: an assertion failure can have `ok:true`. Failures come with evidence.
+`java_logs({"source":"test"})` reads the current or latest test in this session.
+Use the returned `test_run_id` to query a specific run or cancel it.
 
-`passed=false` means the selected tests executed and found a failure; it is not
-a Tool infrastructure error. Fast Test does not require or modify a running
-application. The current JDT supports Java 8 through 26 source/target levels;
-product regression covers 8, 11, 17 and 21, including separate main/test levels.
-Target libraries and application/test JDKs still follow the project. Supported
-build layouts include Maven jar projects, one
-explicitly selected jar module in a standard Reactor, and Gradle Java builds
-including multi-Project dependencies (tested with 7.4.2, 8.10 and 8.14).
-Maven and Gradle multi-module launch and Fast Test resolve the selected
-module's upstream dependencies into separate JDT projects in one Worker.
-Unchanged modules reuse their output; JavaBuilder propagates changed APIs and
-constants to affected downstream sources. Local module dependencies use current
-workspace output rather than installed JARs; Maven also supports test-jar
-dependencies. See [Gradle multi-module flow and evidence](docs/gradle-modules.zh-CN.md).
+Example `java_start_app` request:
 
+```json
+{"project_path":"/path/to/project","main_class":"example.App","ready_port":8080}
+```
+
+An unambiguous project may need just its path. Use `issues` to fill missing inputs.
+Save `build_jdk_home`, `app_jdk_home` and `test_jdk_home` separately as needed.
+Use `scope:"session"` for temporary settings or `reset:["test_jdk_home"]` to remove a default.
 
 ## Demo
 
@@ -194,7 +166,7 @@ joLink to investigate the execution path.
 
 ### 1. Start the application and check the actual response
 
-The agent uses `java_application` to launch the application and `java_status`
+The agent uses `java_start_app` to launch the application and `java_status`
 to check its state, then sends an HTTP request to a sample risk-scoring endpoint.
 
 For `score=80`, the expected category is `High Risk`, but the agent reports
@@ -228,13 +200,13 @@ macOS/Linux: $XDG_CACHE_HOME/jolink-runtime/logs/mcp.log
                or ~/.cache/jolink-runtime/logs/mcp.log
 ```
 
-`status` does not return `mcp.log` paths or logging configuration, even with `details=true`.
+`status` does not return `mcp.log` paths or logging configuration, even with `detail=true`.
 Read the local file at the path above when diagnosing joLink itself. A diagnostic-file
 failure never prevents the MCP server from starting. The file is limited to
 4 MiB with three rotated backups; stdout remains untouched.
 
 On failure, start with the returned `diagnostic` or the operation summary in
-`java_status(action=status)`. If `outcome=unknown`, the operation may already
+`java_status({})`. If `outcome=unknown`, the operation may already
 have taken effect. Verify behavior before repeating an evaluation or HotSwap.
 When present, `diagnostic_file` points to a local `summary.json`, not a public report.
 
@@ -250,16 +222,11 @@ logs, source, expressions or local paths, and never uploads anything. Omit
 `--output` to preview. Review the draft and add reproduction steps and expected
 behavior before sharing.
 
-`java_status(action=status)` is a compact overview: readiness, process/debug state,
-active operation and recent restart/Test summaries. Read `java_status(action=status, details=true)`
-for current launch errors, full `last_reload`, compiler/cache settings and timings.
-Completed `launch/restart` calls already return their own detailed result; the
-flag is useful when an operation continued after the synchronous reply timeout.
-Neither call reads or embeds build logs. Use `java_status(action=logs, source=build)`
-for the current launch's build log, or omit `source` to read application output;
-both accept `tail`. Restart summaries include a `next_action` pointing to details.
+Use `java_status({})` for a session overview. Follow the returned `next_action` for
+a pending operation. Add `detail:true` to the query for retained evidence without
+repeating work. Use `java_logs({"source":"build"})` for build logs; omit `source` for application logs.
 
-`launch/restart` replies include `previous_startup_ms`: the prior successful JVM
+Pending replies and detailed results may include `previous_startup_ms`: the prior successful JVM
 startup duration saved locally for the same launch, captured before
 the new operation. It excludes Probe/JDT compilation. With `ready_port` it
 measures startup through observed TCP readiness; otherwise it only measures JVM/
@@ -293,7 +260,7 @@ threads
 stack
 variables
 resume
-cleanup_debug_state
+cleanup
 processes / status / logs
 ```
 
@@ -374,9 +341,16 @@ uv --version
 After the MCP server is connected, confirm that these tools are available:
 
 ```text
-java_application
-java_fast_test
+java_start_app
+java_stop_app
+java_restart_app
+java_apply_changes
+java_run_tests
+java_cancel_tests
 java_status
+java_logs
+java_list_processes
+java_project_config
 java_debugger
 ```
 
@@ -414,23 +388,15 @@ For a method-body edit in an application launched with `project_path`, the
 agent can avoid a full Maven rebuild/restart:
 
 ```text
-java_status(action=status; confirm runtime_active and compile_ready=true)
--> java_application(action=restart)
--> if still running, java_status(action=status; observe last_reload)
--> trigger a fresh request
--> verify the new runtime behavior
+java_apply_changes({})
+-> if updating, wait and follow next_action
+-> trigger a fresh request and verify the new runtime behavior
 ```
 
-`restart` automatically detects and incrementally compiles source changes, then
-uses HotSwap by default. Deleted/unloaded classes, generated resource changes or
-explicit JVM rejection select a real restart using those already compiled outputs.
-`hotswap=false` forces process reinitialization. No pending code changes restart
-without compiling. Compilation errors leave the old process running. Lost
-HotSwap replies remain unknown rather than being mistaken for explicit rejection.
-The call waits up to `timeout` (maximum 30 seconds); if unfinished, it returns
-`restart_started` plus the existing `reload_id`, observable through
-`active_operation` and `last_reload`. `apply_method` distinguishes HotSwap from
-process restart. Completed builds immediately save JDT state and source indexes
+`java_apply_changes` detects edits and prefers HotSwap; an incompatible change can
+restart the JVM. No changes leave the JVM alone. Use `java_restart_app` when
+initialization must run again. Check `method`; do not repeat an update whose
+outcome is unknown. Completed builds immediately save JDT state and source indexes
 in the local persistent workspace. There are no extra class-output copies.
 HotSwap does not rerun initialization or refresh Spring metadata; verify with a
 fresh request. Breakpoints in redefined classes become stale and must be reset.
@@ -440,7 +406,7 @@ first use. Valid Eclipse bundles are reused from older joLink caches; missing
 bundles are downloaded and verified, while the product Worker and Equinox
 configuration ship inside the Python package. A changed build configuration or
 unavailable session refreshes via the existing project launch path. Use
-`restart(hotswap=false)` when startup/framework state must be recreated.
+`java_restart_app` when startup/framework state must be recreated.
 
 The product uses Eclipse 4.40 / JDT 3.46 with matching APT bundles. Its Worker
 targets Java 17 bytecode and defaults to a private, pinned Temurin 21 JRE,
@@ -483,9 +449,9 @@ A normal verification flow looks like this:
 ```text
 read the code
 -> change the code
--> java_application(launch or restart, ready_port=<application port>)
--> if startup_state=starting, call java_status(status) until ready
--> if startup_state=failed, inspect java_status(logs)
+-> java_start_app(project_path=..., ready_port=<application port>)
+-> if startup_state=starting, call java_status({}) until ready
+-> if startup_state=failed, inspect java_logs({})
 -> trigger a test or endpoint
 -> inspect the actual result
 -> update the diagnosis
@@ -504,7 +470,7 @@ run or attach
    -> trigger the scenario after status=armed
    -> wait_event(wait_mode=await, wait_handle=...)
 -> inspect stack frames and variables
--> resume or cleanup_debug_state
+-> resume or cleanup
 ```
 
 For a local HTTP endpoint, `blocking` composes the existing
@@ -514,7 +480,7 @@ For a local HTTP endpoint, `blocking` composes the existing
 {
   "action": "wait_event",
   "wait_mode": "blocking",
-  "timeout": 30,
+  "timeout_seconds": 30,
   "http_trigger": {
     "method": "POST",
     "url": "http://127.0.0.1:8080/example",
@@ -537,25 +503,25 @@ startup from application TCP readiness:
   "jar_path": "target/app.jar",
   "jdwp_port": 5005,
   "ready_port": 8080,
-  "timeout": 30
+  "timeout_seconds": 30
 }
 ```
 
-For `java_application(launch/restart)` and `java_fast_test`, `timeout` limits the synchronous result wait, including
+For launches, updates, restarts and tests, `wait_seconds` limits the synchronous result wait, including
 runtime preparation and compilation. It defaults to 30 seconds; larger values
 are accepted but wait only 30 seconds. Zero returns after task submission.
 The original task continues after this reply deadline. Test Runner execution
-has a separate internal 300-second limit; `timeout` no longer configures it.
+has a separate internal 300-second limit; `wait_seconds` never configures it.
 If still running, choose a waiting interval appropriate to the stage (for
 example using sleep or PowerShell Start-Sleep), then query `java_status`.
 Do not rapidly poll or resubmit the task. The old readiness-wait argument has
 been removed, not retained as an alias.
 Direct JAR/classpath launches still perform their existing process creation
-and JDWP handshake before returning a task observation. `timeout=0` skips the
+and JDWP handshake before returning a task observation. `wait_seconds=0` skips the
 additional readiness wait; it does not make that initial handshake asynchronous.
 If the process is alive but the application port is not accepting connections,
 the result remains successful with `startup_state=starting`; the process is
-kept alive and `next_action=status`. Each later `status` call probes the stored
+kept alive and a `next_action` pointing to `java_status`. Each later query probes the stored
 port again. `startup_state=ready` means only that the configured loopback TCP
 port accepted a connection; it does not prove that every dependency, cache, or
 business endpoint is healthy.
@@ -591,11 +557,11 @@ Current safety boundaries:
   joLink does not read or return the response body;
 - cancelling an HTTP client wait closes joLink's side of the connection but
   cannot guarantee that server-side business work has been undone;
-- successful `cleanup_debug_state` includes its own debug-state verification;
+- successful `cleanup` includes its own debug-state verification;
   a separate HTTP cleanup state may remain `settling` without delaying JVM
   cleanup;
 - after receiving a `suspension_id`, the agent must call `resume` or
-  `cleanup_debug_state`.
+  `cleanup`.
 
 Do not expose the JDWP port to an untrusted network.
 
@@ -688,7 +654,7 @@ It performs:
 ```text
 initialize
 -> tools/list
--> java_status(status)
+-> java_status({})
 -> close the stdio client
 -> wait for the server process to exit
 ```
@@ -743,8 +709,7 @@ See [current documentation](docs/README.md), [product Java sources and builds](j
 and [historical research records](docs/archive/README.md). Archived experiment
 commands and limits are not the current product interface.
 
-- MCP v0.1:
-  [`docs/mcp-contract-v0.1.md`](docs/mcp-contract-v0.1.md)
+- [MCP V2 tool definitions](docs/mcp-interaction-design-v2/tools-v2.json) · [Protocol design (Chinese)](docs/mcp-interaction-design-v2.zh-CN.md)
 - Runtime lineage 2.4.0:
   [`docs/runtime-lineage-contract-2.4.0.md`](docs/runtime-lineage-contract-2.4.0.md)
 

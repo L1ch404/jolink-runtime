@@ -1,5 +1,6 @@
 """Lombok's agent does not replace its explicit APT initialization entry."""
 
+from java_support import fixture_call
 import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -80,8 +81,8 @@ def test_lombok_agent_and_explicit_apt_entry_work_together(
         async def run(session):
             result = dict(
                 (
-                    await session.call_tool(
-                        "java_fast_test",
+                    await fixture_call(session,
+                        "tests",
                         {
                             "action": "run",
                             "project_path": str(project),
@@ -102,8 +103,8 @@ def test_lombok_agent_and_explicit_apt_entry_work_together(
                     await anyio.sleep(0.05)
                     result = dict(
                         (
-                            await session.call_tool("java_status", {"action": "status"})
-                        ).structuredContent["fast_test"]
+                            await fixture_call(session, "java_status", {"action": "status"})
+                        ).structuredContent["test"]
                     )
             return result
 
@@ -118,7 +119,7 @@ def test_lombok_agent_and_explicit_apt_entry_work_together(
                     )
                 )
                 failed = await run(session)
-                assert failed.get("failed_count") == 1, failed
+                assert failed.get("failed") == 1, failed
                 source.write_text(original)
                 assert (await run(session))["passed"]
         with temporary_stderr() as stderr:
@@ -144,7 +145,7 @@ def test_lombok_agent_and_explicit_apt_entry_work_together(
                 assert different.get("passed") is True, different
                 unchanged = await run(session)
                 assert (
-                    unchanged["passed"] and unchanged["compiled_source_count"] == 0
+                    unchanged["passed"] and unchanged["compiled"] == 0
                 ), unchanged
         # Selecting only MapStruct must not silently keep Lombok's AST agent
         # enabled just because the Lombok JAR is still on the Factory Path.

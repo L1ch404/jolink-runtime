@@ -1,5 +1,6 @@
 """Real MCP: small polls, explicit details/logs, unchanged application behavior."""
 
+from java_support import fixture_call
 import http.client
 import json
 import os
@@ -56,7 +57,7 @@ def test_status_details_build_logs_and_reload_failures(tmp_path):
                 await session.initialize()
 
                 async def observe(action="status", **args):
-                    reply = await session.call_tool("java_status", {"action": action, **args})
+                    reply = await fixture_call(session, "java_status", {"action": action, **args})
                     assert not reply.isError, reply
                     assert "server_diagnostics" not in reply.structuredContent
                     return reply.structuredContent
@@ -71,12 +72,12 @@ def test_status_details_build_logs_and_reload_failures(tmp_path):
 
                 launch = {"action": "launch", "project_path": str(project), "launch_name": "Preparation",
                           "ready_port": port, "jdwp_port": reserve_local_port()}
-                started = await session.call_tool("java_application", launch)
+                started = await fixture_call(session, "app", launch)
                 assert not started.isError, started
-                assert started.structuredContent["previous_startup_ms"] is None
+                assert started.structuredContent.get("previous_startup_ms") is None
                 try:
-                    state = await poll(lambda s: s.get("startup_state") == "ready" and s.get("launch_phase") == "runtime_active")
-                    pid = state["pid"]
+                    state = await poll(lambda s: s["app"].get("startup_state") == "ready" and s["app"].get("launch_phase") == "runtime_active")
+                    pid = state["app"]["pid"]
                     assert await anyio.to_thread.run_sync(response) == "42"
                     build = await observe("logs", source="build", tail=5)
                     log_path = Path(build["log_file"])
@@ -84,8 +85,8 @@ def test_status_details_build_logs_and_reload_failures(tmp_path):
                         stream.write(("BUILD_SENTINEL " * 70 + "\n") * 30)
                         stream.write("Authorization=Bearer secret-value\nBUILD_END\n")
                     for _ in range(2):
-                        state = await observe()
-                        assert state["startup_state"] == "ready" and state["pid"] == pid
+                        state = (await session.call_tool("java_status", {})).structuredContent
+                        assert state["app"]["startup_state"] == "ready" and state["app"]["pid"] == pid
                         assert "log_tail" not in state.get("build", {})
                         assert "BUILD_SENTINEL" not in json.dumps(state)
                         for key in ("build_log_tail", "product_timing_ms", "jdt_worker", "overlay_sources", "probe_cache_reused"):
@@ -95,28 +96,27 @@ def test_status_details_build_logs_and_reload_failures(tmp_path):
                     assert "BUILD_SENTINEL" in json.dumps(build)
                     assert "secret-value" not in json.dumps(build)
                     assert "<redacted>" in json.dumps(build)
-                    detail = await observe(details=True)
-                    assert "jdt_worker" in detail and "product_timing_ms" in detail
+                    detail = (await observe(details=True))["app"]
+                    assert "jdt_worker" not in detail and "product_timing_ms" not in detail
+                    assert detail["environment"]["backend"] == "jdt" and detail["timing_ms"]["bootstrap"] > 0
                     assert "log_tail" not in detail.get("build", {})
-                    first_startup_ms = detail["startup_elapsed_ms"]
+                    first_startup_ms = detail["startup_ms"]
                     assert first_startup_ms > 0
 
                     for replacement, expected, applied in ((original.replace('"42"', '"43"'), "43", True),
                                                           (original.replace('"42"', 'missingValue'), "43", False),
                                                           (original, "42", True)):
                         source.write_text(replacement)
-                        submitted = await session.call_tool("java_application", {"action": "restart", "timeout": 0})
+                        submitted = await fixture_call(session, "app", {"action": "restart", "timeout": 0})
                         assert not submitted.isError, submitted
                         assert submitted.structuredContent["previous_startup_ms"] == first_startup_ms
                         rid = submitted.structuredContent["reload_id"]
                         state = await poll(lambda s: (s.get("last_reload") or {}).get("reload_id") == rid)
-                        summary = state["last_reload"]
+                        summary = (await session.call_tool("java_status", {"reload_id":rid})).structuredContent
                         assert summary["applied"] is applied
-                        assert state["pid"] == pid
-                        assert "diagnostics" not in summary and "redefined_classes" not in summary
-                        hint = summary["next_action"]
-                        detailed = (await session.call_tool(hint["tool"], hint["arguments"])).structuredContent
-                        full = detailed["last_reload"]
+                        assert state["app"]["pid"] == pid
+                        assert "redefined_classes" not in summary and len(summary.get("diagnostics",[])) <= 5
+                        full = (await session.call_tool("java_status", {"reload_id":rid,"detail":True})).structuredContent
                         assert full["reload_id"] == rid and full["applied"] is applied
                         if applied:
                             assert full["redefined_classes"] == ["example.Reply"]
@@ -125,40 +125,40 @@ def test_status_details_build_logs_and_reload_failures(tmp_path):
                             assert full["diagnostics"]
                         assert await anyio.to_thread.run_sync(response) == expected
 
-                    restarted = await session.call_tool("java_application", {"action": "restart", "hotswap": False})
+                    restarted = await fixture_call(session, "app", {"action": "restart", "hotswap": False})
                     assert not restarted.isError, restarted
                     assert restarted.structuredContent["previous_startup_ms"] == first_startup_ms
-                    state = await poll(lambda s: s.get("startup_state") == "ready" and s["pid"] != pid)
-                    previous_ms = (await observe(details=True))["startup_elapsed_ms"]
+                    state = await poll(lambda s: s["app"].get("startup_state") == "ready" and s["app"]["pid"] != pid)
+                    previous_ms = (await observe(details=True))["app"]["startup_ms"]
                     assert previous_ms > 0
-                    await session.call_tool("java_application", {"action": "stop"})
-                    relaunched = await session.call_tool("java_application", {**launch, "timeout": 0})
+                    await fixture_call(session, "app", {"action": "stop"})
+                    relaunched = await fixture_call(session, "app", {**launch, "timeout": 0})
                     assert not relaunched.isError, relaunched
                     assert relaunched.structuredContent["previous_startup_ms"] == previous_ms
-                    state = await poll(lambda s: s.get("startup_state") == "ready" and s.get("launch_phase") == "runtime_active")
+                    state = await poll(lambda s: s["app"].get("startup_state") == "ready" and s["app"].get("launch_phase") == "runtime_active")
                     assert await anyio.to_thread.run_sync(response) == "42"
-                    previous_ms = (await observe(details=True))["startup_elapsed_ms"]
+                    previous_ms = (await observe(details=True))["app"]["startup_ms"]
                     assert (cache / "jolink-runtime/logs/mcp.log").stat().st_size > 0
                     print(json.dumps({"status_chars": len(json.dumps(state)),
                                       "reload_summary_chars": len(json.dumps(summary)),
                                       "build_logs_on_demand": True, "mcp_log_still_written": True,
                                       "previous_startup_ms": previous_ms}))
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
                 # Failed initial compilation still exposes its error and logs on demand.
                 source.write_text(original.replace('"42"', 'missingValue'))
-                rejected = await session.call_tool("java_application", launch)
+                rejected = await fixture_call(session, "app", launch)
                 assert rejected.structuredContent["previous_startup_ms"] == previous_ms
-                failed = await poll(lambda s: s.get("launch_phase") == "failed")
-                assert "diagnostics" not in failed["launch_error"]
-                hint = failed["launch_error"]["next_action"]
-                details = (await session.call_tool(hint["tool"], hint["arguments"])).structuredContent
-                assert details["launch_error"]["error_code"] == failed["launch_error"]["error_code"]
+                failed = await poll(lambda s: s["app"].get("launch_phase") == "failed")
+                brief = (await session.call_tool("java_status", {"attempt_id": failed["app"]["attempt_id"]})).structuredContent
+                assert not brief["ok"] and len(brief.get("diagnostics",[])) <= 5
+                details = (await session.call_tool("java_status", {"attempt_id":failed["app"]["attempt_id"], "detail":True})).structuredContent
+                assert details["error_code"] == failed["app"]["error_code"]
                 assert "log_tail" not in failed.get("build", {})
                 # This warm launch reuses the model, so no new Maven build.log
                 # exists. Missing logs must not masquerade as a successful read.
-                missing_log = await session.call_tool("java_status", {"action": "logs", "source": "build"})
+                missing_log = await fixture_call(session, "java_status", {"action": "logs", "source": "build"})
                 assert missing_log.isError
                 assert missing_log.structuredContent["error_code"] == "BUILD_LOG_UNAVAILABLE"
 
@@ -185,22 +185,22 @@ def test_direct_launch_previous_duration_is_not_the_process_uptime(tmp_path):
                 launch = {"action": "launch", "classpath": str(tmp_path), "main_class": "StartupTiming",
                           "jdwp_port": reserve_local_port(), "timeout": 0}
                 started = time.monotonic()
-                first = await session.call_tool("java_application", launch)
+                first = await fixture_call(session, "app", launch)
                 roundtrip_ms = (time.monotonic() - started) * 1000
                 assert not first.isError, first
-                assert first.structuredContent["previous_startup_ms"] is None
+                assert first.structuredContent.get("previous_startup_ms") is None
                 try:
                     await anyio.sleep(1)
                     # stop removes the process; the observed duration survives.
-                    await session.call_tool("java_application", {"action": "stop"})
-                    second = await session.call_tool("java_application", launch)
+                    await fixture_call(session, "app", {"action": "stop"})
+                    second = await fixture_call(session, "app", launch)
                     assert not second.isError, second
                     assert 0 < second.structuredContent["previous_startup_ms"] <= roundtrip_ms
-                    restarted = await session.call_tool("java_application", {"action": "restart"})
+                    restarted = await fixture_call(session, "app", {"action": "restart", "hotswap":False})
                     assert not restarted.isError, restarted
                     assert restarted.structuredContent["previous_startup_ms"] > 0
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)
 
 
@@ -250,10 +250,10 @@ def test_previous_startup_survives_new_mcp_process_without_a_final_status_call(t
                     ClientSession(read, write) as session,
                 ):
                     await session.initialize()
-                    result = await session.call_tool("java_application", {
+                    result = await fixture_call(session, "app", {
                         **launch, "timeout": 30 if generation == 2 else 0,
                     })
-                    assert result.structuredContent["previous_startup_ms"] == previous
+                    assert result.structuredContent.get("previous_startup_ms") == previous
                     if generation == 2:
                         assert result.isError, result
                         assert store.previous(None, launch) == previous
@@ -270,9 +270,9 @@ def test_previous_startup_survives_new_mcp_process_without_a_final_status_call(t
                     else:
                         with anyio.fail_after(120):
                             while True:
-                                state = (await session.call_tool("java_status", {"action": "status"})).structuredContent
-                                if state.get("startup_state") == "ready":
-                                    previous = state["startup_elapsed_ms"]
+                                state = (await fixture_call(session, "java_status", {"action": "status"})).structuredContent
+                                if state["app"].get("startup_state") == "ready":
+                                    previous = state["app"]["startup_ms"]
                                     break
                                 await anyio.sleep(.1)
                         assert store.previous(None, launch) == previous

@@ -1,5 +1,6 @@
 """Real Gradle SourceSet outputs must stay distinct in one incremental JDT workspace."""
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -153,22 +154,22 @@ public class ApiTest BASE {
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def test():
-                    r = await call("java_fast_test", **common, tests=["example.ApiTest"])
-                    assert r.get("compile_backend", "jdt") == "jdt", r
+                    r = await call("tests", **common, tests=["example.ApiTest"])
+                    assert r.get("environment", {}).get("backend") == "jdt", r
                     return r
 
                 try:
                     first = await test()
                     assert first.get("passed"), first
                     if reopen:
-                        assert first["compiled_source_count"] == 0
-                    assert (await test())["compiled_source_count"] == 0
-                    start = await call("java_application", **common, action="launch", main_class="example.App",
+                        assert first["compiled"] == 0
+                    assert (await test())["compiled"] == 0
+                    start = await call("app", **common, action="launch", main_class="example.App",
                                        ready_port=port, jdwp_port=reserve_local_port())
                     assert start.get("startup_state") == "ready" and http() == expected.read_text(), start
-                    assert start["fast_update"]["strategy"] == "jdt_incremental"
+                    assert start["environment"]["backend"] == "jdt"
                     if reopen:
-                        assert start["jdt_bootstrap_reused"]
+                        assert start["environment"]["workspace_reused"]
                         return
 
                     if mode == "output":
@@ -182,20 +183,20 @@ public class ApiTest BASE {
                         assert (await test()).get("passed")
                     producer.write_text(original.replace('"A"', '"B"'))
                     red = await test()
-                    assert red.get("failed_count") == 1 and red["compiled_source_count"] == 1, red
+                    assert red.get("failed") == 1 and red["compiled"] == 1, red
                     expected.write_text("B:one")
                     assert (await test()).get("passed") and http() == "A:one"
-                    updated = await call("java_application", action="restart", timeout=30)
-                    assert updated.get("apply_method") == "hotswap" and http() == "B:one", updated
+                    updated = await call("app", action="restart", timeout=30)
+                    assert updated.get("method") == "hotswap" and http() == "B:one", updated
 
                     payload.write_text("two")
                     expected.write_text("B:two")
                     refreshed = await test()
                     assert refreshed.get("passed"), refreshed
-                    restarted = await call("java_application", action="restart", hotswap=False, timeout=30)
+                    restarted = await call("app", action="restart", hotswap=False, timeout=30)
                     assert restarted.get("startup_state") == "ready" and http() == "B:two", restarted
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario, False)
     anyio.run(scenario, True)

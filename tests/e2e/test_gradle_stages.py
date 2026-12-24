@@ -1,4 +1,5 @@
 """A Java generator reads compiled code, writes Java AND filtered runtime resources."""
+from java_support import fixture_call
 import json
 import os
 from urllib.request import urlopen
@@ -105,18 +106,18 @@ public class Make {
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def check():
-                    result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
-                    assert result.get("passed") and result.get("compile_backend") != "gradle_native", result
-                    return result["compiled_source_count"]
+                    result = await call("tests", **common, tests=["example.ReadyTest"])
+                    assert result.get("passed") and result.get("environment", {}).get("backend") != "gradle_native", result
+                    return result["compiled"]
 
                 try:
                     before = events.read_text() if reopen else ""
                     count = await check()
                     assert count == 0 if reopen else count >= 5
-                    app_result = await call("java_application", **common, action="launch", main_class="example.App",
+                    app_result = await call("app", **common, action="launch", main_class="example.App",
                                             ready_port=port, jdwp_port=reserve_local_port())
                     assert app_result.get("ok") and http() == "A1", app_result
-                    assert app_result["fast_update"]["strategy"] == "jdt_incremental"
+                    assert app_result["environment"]["backend"] == "jdt"
                     if not reopen:
                         assert not (root / "build/classes/java").exists()
                         return
@@ -130,7 +131,7 @@ public class Make {
                     if tool_scope == "tooling":
                         assert mirror.stat().st_mtime_ns == stamp
                     assert http() == "A1"
-                    assert (await call("java_application", action="restart", hotswap=False))["ok"]
+                    assert (await call("app", action="restart", hotswap=False))["ok"]
                     assert http() == "B1"
                     before = events.read_text()
                     test.write_text(test.read_text() + "\n// only the test changed")
@@ -138,7 +139,7 @@ public class Make {
                     assert events.read_text() == before
                     schema.write_text("2")
                     await check()
-                    assert (await call("java_application", action="restart", hotswap=False))["ok"]
+                    assert (await call("app", action="restart", hotswap=False))["ok"]
                     assert http() == "B2"
                     assert not list((tmp_path / "cache").rglob("bin/example/Extra.class"))
                     assert events.read_text().count("jolinkExportBuildWorld") == 2
@@ -147,15 +148,15 @@ public class Make {
                     assert events.read_text() == before
                     if tool_scope == "main":
                         schema.write_text("fail")
-                        failure = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                        failure = await call("tests", **common, tests=["example.ReadyTest"])
                         assert failure.get("error_code") == "GRADLE_GENERATION_FAILED", failure
                         assert http() == "B2"
                         schema.write_text("3")
                         await check()
-                        assert (await call("java_application", action="restart", hotswap=False))["ok"]
+                        assert (await call("app", action="restart", hotswap=False))["ok"]
                         assert http() == "B3"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)

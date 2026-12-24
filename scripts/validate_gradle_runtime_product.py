@@ -97,12 +97,10 @@ async def _status(
 ) -> dict[str, object]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        status = await _payload(session, "java_status", {"action": "status", "details": True})
+        status = await _payload(session, "java_status", {"detail":True})
         active = status.get("active_operation")
         reload_active = isinstance(active, dict) and active.get("operation") in {"reload", "restart"}
-        if status.get("launch_phase") == "failed" and not reload_active:
-            raise RuntimeError(status)
-        if status.get("jdt_bootstrap_state") == "unavailable":
+        if status["app"].get("launch_phase") == "failed" and not reload_active:
             raise RuntimeError(status)
         if predicate(status):
             return status
@@ -198,14 +196,14 @@ async def _run(
                 await session.initialize()
                 launched = await _payload(
                     session,
-                    "java_application",
+                    "java_start_app",
                     {
-                        "action": "launch",
+                        "detail": True,
                         "project_path": str(project),
                         "launch_name": "GradleRuntimeApp",
-                        "jdwp_port": jdwp_port,
+                        "launch_options":{"jdwp_port":jdwp_port},
                         "ready_port": ready_port,
-                        "timeout": 20,
+                        "wait_seconds": 20,
                     },
                 )
                 if launched.get("ok") is not True:
@@ -213,19 +211,19 @@ async def _run(
                 status = await _status(
                     session,
                     lambda value: (
-                        value.get("compile_ready") is True
-                        and value.get("launch_phase") == "runtime_active"
-                        and value.get("startup_state") == "ready"
+                        value["app"].get("compile_ready") is True
+                        and value["app"].get("launch_phase") == "runtime_active"
+                        and value["app"].get("startup_state") == "ready"
                     ),
                 )
-                if status.get("startup_state") != "ready":
+                if status["app"].get("startup_state") != "ready":
                     raise RuntimeError(status)
-                initial_details = await _payload(session, "java_status", {"action": "status", "details": True})
-                if initial_details.get("fast_update", {}).get("build_system") != "gradle":
+                initial_details = (await _payload(session, "java_status", {"detail":True}))["app"]["environment"]
+                if initial_details.get("build_system") != "gradle":
                     raise RuntimeError(initial_details)
-                if initial_details.get("fast_update", {}).get("offline") is not offline:
+                if initial_details.get("offline") is not offline:
                     raise RuntimeError(initial_details)
-                log_result = await _payload(session, "java_status", {"action": "logs", "source": "build"})
+                log_result = await _payload(session, "java_logs", {"detail":True, "source": "build"})
                 build_log = Path(log_result["log_file"])
                 private_model = (
                     build_log.parent
@@ -242,7 +240,7 @@ async def _run(
                 if prepared_resource.read_text().strip() != "resource-v1":
                     raise RuntimeError("Gradle resource preparation did not produce the expected data")
 
-                await _payload(session, "java_application", {"action": "stop"})
+                await _payload(session, "java_stop_app", {})
                 source.write_text(
                     source.read_text(encoding="utf-8").replace(
                         'return "before";', 'return "startup-incremental";'
@@ -252,28 +250,28 @@ async def _run(
                 for expected_kind in ("INCREMENTAL", None):
                     launched = await _payload(
                         session,
-                        "java_application",
+                        "java_start_app",
                         {
-                            "action": "launch",
+                            "detail": True,
                             "project_path": str(project),
                             "launch_name": "GradleRuntimeApp",
-                            "jdwp_port": jdwp_port,
+                            "launch_options":{"jdwp_port":jdwp_port},
                             "ready_port": ready_port,
-                            "timeout": 20,
+                            "wait_seconds": 20,
                         },
                     )
                     if launched.get("ok") is not True:
                         raise RuntimeError(launched)
                     status = await _status(
                         session,
-                        lambda value: value.get("launch_phase") == "runtime_active"
-                        and value.get("startup_state") == "ready",
+                        lambda value: value["app"].get("launch_phase") == "runtime_active"
+                        and value["app"].get("startup_state") == "ready",
                     )
-                    status = await _payload(session, "java_status", {"action": "status", "details": True})
+                    status = await _payload(session, "java_status", {"detail":True})
                     if (
-                        status.get("probe_cache_reused") is not True
-                        or status.get("jdt_bootstrap_reused") is not True
-                        or status.get("jdt_bootstrap_build_kind") != expected_kind
+                        status["app"]["environment"].get("probe_cache_reused") is not True
+                        or status["app"]["environment"].get("workspace_reused") is not True
+                        or status["app"]["environment"].get("build_kind") != expected_kind
                         or "log_tail" in status.get("build", {})
                     ):
                         raise RuntimeError(status)
@@ -281,7 +279,7 @@ async def _run(
                         raise RuntimeError("Gradle JDT-first cached startup mismatch")
                     if expected_kind is not None:
                         await _payload(
-                            session, "java_application", {"action": "stop"}
+                            session, "java_stop_app", {}
                         )
 
                 source.write_text(
@@ -292,14 +290,13 @@ async def _run(
                 )
                 hot = await _payload(
                     session,
-                    "java_application",
+                    "java_apply_changes",
                     {
-                        "action": "restart", "timeout": 0,
-                        "source_files": ["src/main/java/example/GradleRuntimeApp.java"],
+                        "detail": True, "wait_seconds": 0,
                     },
                 )
                 hot_id = hot.get("reload_id")
-                if hot.get("status") != "restart_started" or not hot_id:
+                if hot.get("status") != "updating" or not hot_id:
                     raise RuntimeError(hot)
                 hot_status = await _status(
                     session,
@@ -307,7 +304,7 @@ async def _run(
                     and value.get("last_reload", {}).get("reload_id") == hot_id,
                 )
                 hot = hot_status["last_reload"]
-                if hot.get("ok") is not True or hot.get("apply_method") != "hotswap":
+                if hot.get("ok") is not True or hot.get("method") != "hotswap":
                     raise RuntimeError(hot_status)
                 if _message(ready_port) != "after:resource-v1":
                     raise RuntimeError("Gradle HotSwap behavior mismatch")
@@ -322,17 +319,16 @@ async def _run(
                     .replace('return "after";', "return VERSION;"),
                     encoding="utf-8",
                 )
-                old_pid = int(status["pid"])
+                old_pid = int(status["app"]["pid"])
                 structural = await _payload(
                     session,
-                    "java_application",
+                    "java_apply_changes",
                     {
-                        "action": "restart", "timeout": 0,
-                        "source_files": ["src/main/java/example/GradleRuntimeApp.java"],
+                        "detail": True, "wait_seconds": 0,
                     },
                 )
                 structural_id = structural.get("reload_id")
-                if structural.get("status") != "restart_started" or not structural_id:
+                if structural.get("status") != "updating" or not structural_id:
                     raise RuntimeError(structural)
                 status = await _status(
                     session,
@@ -343,9 +339,9 @@ async def _run(
                     ),
                 )
                 if (
-                    status.get("last_reload", {}).get("apply_method") != "restart"
+                    status.get("last_reload", {}).get("method") != "restart"
                     or status.get("last_reload", {}).get("applied") is not True
-                    or status.get("pid") == old_pid
+                    or status["app"].get("pid") == old_pid
                 ):
                     raise RuntimeError(status)
                 if _message(ready_port) != "structural:resource-v1":
@@ -354,22 +350,22 @@ async def _run(
                 resource_source = project / "src/main/resources/message.txt"
                 resource_source.write_text("resource-v2\n", encoding="utf-8")
                 stopped = await _payload(
-                    session, "java_application", {"action": "stop"}
+                    session, "java_stop_app", {}
                 )
                 if stopped.get("ok") is not True:
                     raise RuntimeError(stopped)
-                refreshed = await _payload(session, "java_application", {
-                    "action": "launch", "project_path": str(project), "launch_name": "GradleRuntimeApp",
-                    "jdwp_port": jdwp_port, "ready_port": ready_port, "timeout": 20,
+                refreshed = await _payload(session, "java_start_app", {
+                    "detail": True, "project_path": str(project), "launch_name": "GradleRuntimeApp",
+                    "launch_options":{"jdwp_port":jdwp_port}, "ready_port": ready_port, "wait_seconds": 20,
                 })
                 if refreshed.get("ok") is not True:
                     raise RuntimeError(refreshed)
-                refreshed = await _status(session, lambda value: value.get("startup_state") == "ready")
-                if not refreshed.get("jdt_bootstrap_reused") or refreshed.get("jdt_bootstrap_build_kind") is not None:
+                refreshed = await _status(session, lambda value: value["app"].get("startup_state") == "ready")
+                if not refreshed["app"]["environment"].get("workspace_reused") or refreshed["app"]["environment"].get("build_kind") is not None:
                     raise RuntimeError("Resource preparation unnecessarily rebuilt Java: " + str(refreshed))
                 if _message(ready_port) != "structural:resource-v2":
                     raise RuntimeError("Runtime did not read the prepared resource")
-                await _payload(session, "java_application", {"action": "stop"})
+                await _payload(session, "java_stop_app", {})
                 build_file = project / "build.gradle"
                 with build_file.open("a", encoding="utf-8") as stream:
                     stream.write(
@@ -387,29 +383,29 @@ compileJava.doLast {
                 # The build-file edit must invalidate the model without deleting caches.
                 transformed = await _payload(
                     session,
-                    "java_application",
+                    "java_start_app",
                     {
-                        "action": "launch",
+                        "detail": True,
                         "project_path": str(project),
                         "launch_name": "GradleRuntimeApp",
-                        "jdwp_port": jdwp_port,
+                        "launch_options":{"jdwp_port":jdwp_port},
                         "ready_port": ready_port,
-                        "timeout": 20,
+                        "wait_seconds": 20,
                     },
                 )
                 if transformed.get("ok") is not True:
                     raise RuntimeError(transformed)
-                await _status(session, lambda value: value.get("startup_state") == "ready")
+                await _status(session, lambda value: value["app"].get("startup_state") == "ready")
                 observed = _message(ready_port)
                 if observed != "doLast-ran:resource-v2":
                     raise RuntimeError(f"Application did not load the doLast-transformed class: {observed}")
-                stopped = await _payload(session, "java_application", {"action": "stop"})
+                stopped = await _payload(session, "java_stop_app", {})
                 if stopped.get("ok") is not True:
                     raise RuntimeError(stopped)
                 return {
                     "ok": True,
                     "build_system": "gradle",
-                    "target_java": int(initial_details["fast_update"]["target_level"]),
+                    "target_java": int(initial_details["main"]["target"]),
                     "baseline_ready": True,
                     "warm_probe_cache_reused": True,
                     "warm_incremental_startup": True,

@@ -13,9 +13,13 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import subprocess
+from pathlib import Path
 from typing import Any
+
+import psutil
+
+from ...launch.toolchain import JavaToolchainCandidate
 
 
 logger = logging.getLogger(__name__)
@@ -57,81 +61,21 @@ def _find_jps() -> str:
     return "jps"
 
 
-def _resolve_macos_java_home() -> str | None:
-    """Return the active macOS JDK path, when available."""
-    if os.path.isfile("/usr/libexec/java_home"):
-        try:
-            result = subprocess.run(
-                ["/usr/libexec/java_home"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            return result.stdout.strip() or None
-        except Exception:
-            logger.debug("macOS Java home discovery failed", exc_info=True)
-    return None
-
-
-def _detect_runtime() -> str:
-    """Detect the local Java distribution and version."""
-    configured_java_home = os.environ.get("JAVA_HOME")
-    java_home = configured_java_home or _resolve_macos_java_home()
-    java_bin = os.path.join(java_home, "bin", "java") if java_home else "java"
-
+def _process_runtime(pid: int) -> str | None:
+    """Read the target installation's release file without starting or attaching to a JVM."""
     try:
-        result = subprocess.run(
-            [java_bin, "-version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except Exception:
-        logger.debug("Java runtime detection failed", exc_info=True)
-        return "Java"
-
-    # ``java -version`` normally writes to stderr.
-    output = (result.stderr + result.stdout).strip()
-    lines = output.split("\n")
-    if not lines:
-        return "Java"
-
-    version_match = re.search(r'version\s+"?([\d._]+)', output)
-    version = version_match.group(1) if version_match else "?"
-    runtime_line = lines[1].strip() if len(lines) > 1 else ""
-    runtime_lower = runtime_line.lower()
-
-    distributions = (
-        ("zulu", "Zulu"),
-        ("temurin", "Temurin"),
-        ("corretto", "Corretto"),
-        ("graalvm", "GraalVM"),
-        ("liberica", "Liberica"),
-        ("sapmachine", "SAP Machine"),
-        ("openjdk", "OpenJDK"),
-        ("java(tm)", "Oracle JDK"),
-    )
-    for marker, name in distributions:
-        if marker in runtime_lower:
-            return f"{name} {version}"
-    return f"Java {version}"
-
-
-_runtime_cache: str | None = None
-
-
-def _get_runtime() -> str:
-    """Return the detected Java runtime, cached for this Python process."""
-    global _runtime_cache
-    if _runtime_cache is None:
-        _runtime_cache = _detect_runtime()
-    return _runtime_cache
+        executable = Path(psutil.Process(pid).exe())
+        if executable.name.lower() not in {"java", "java.exe", "javaw.exe"}:
+            return None
+        major = JavaToolchainCandidate.from_home(executable.parent.parent, "process").major_version
+    except (psutil.Error, OSError):
+        return None
+    return f"Java {major}" if major else None
 
 
 def _run_jps(full: bool) -> list[dict[str, Any]]:
     """Run ``jps -l`` or ``jps -lv`` and parse its process list."""
     jps_bin = _find_jps()
-    runtime = _get_runtime()
     processes: list[dict[str, Any]] = []
     try:
         result = subprocess.run(
@@ -151,7 +95,6 @@ def _run_jps(full: bool) -> list[dict[str, Any]]:
             entry: dict[str, Any] = {
                 "pid": int(pid),
                 "main_class": class_and_args[0],
-                "runtime": runtime,
             }
             if full and len(class_and_args) > 1:
                 entry["jvm_args"] = class_and_args[1]
@@ -166,7 +109,6 @@ def _run_jps(full: bool) -> list[dict[str, Any]]:
 
 def _run_ps(_full: bool = False) -> list[dict[str, Any]]:
     """Run ``ps aux`` and return commands containing ``java``."""
-    runtime = _get_runtime()
     processes: list[dict[str, Any]] = []
     try:
         result = subprocess.run(
@@ -189,7 +131,6 @@ def _run_ps(_full: bool = False) -> list[dict[str, Any]]:
                 {
                     "pid": pid,
                     "main_class": parts[10][:200],
-                    "runtime": runtime,
                 }
             )
         return processes
@@ -201,6 +142,8 @@ def _run_ps(_full: bool = False) -> list[dict[str, Any]]:
 def discover_java_processes(
     filter_text: str | None = None,
     full: bool = False,
+    *,
+    detail: bool = False,
 ) -> dict[str, Any]:
     """Return local Java processes using the existing joLink result shape.
 
@@ -241,6 +184,12 @@ def discover_java_processes(
             "processes": processes,
             "count": len(processes),
         }
+
+    if detail:
+        result["source"] = source
+        for process in processes:
+            if runtime := _process_runtime(process["pid"]):
+                process["runtime"] = runtime
 
     logger.info(
         "java_processes.discovery.finish source=%s count=%s",

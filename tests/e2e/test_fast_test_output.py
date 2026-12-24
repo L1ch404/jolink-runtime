@@ -1,5 +1,6 @@
 """Real console output through MCP: encoding, errors, live reads and execution groups."""
 
+from java_support import fixture_call, read_test_evidence
 import json
 import os
 import time
@@ -114,28 +115,20 @@ def test_result_console_output(tmp_path, jdk_variable, charset):
                 )
                 assert result["passed"] is True and result["tests"] == 1, result
                 assert result["output"].replace("\r\n", "\n") == expected
-                assert result["output_truncated"] is False
+                assert result["truncated"] is False
                 print(json.dumps({"demo_result": result}, ensure_ascii=False))
                 run_id = result["test_run_id"]
-                args = {"action": "result", "test_run_id": run_id}
-                assert (
-                    dict(
-                        (
-                            await session.call_tool("java_fast_test", args)
-                        ).structuredContent
-                    )
-                    == result
-                )
+                assert await read_test_evidence(session, run_id) == result
                 assert len(result["log_files"]) == 1
                 log_file = Path(result["log_files"][0])
                 assert log_file.is_absolute() and log_file.is_file()
                 assert_console_file(log_file, expected)
                 status = dict(
                     (
-                        await session.call_tool("java_status", {"action": "status"})
+                        await fixture_call(session, "java_status", {"action": "status"})
                     ).structuredContent
                 )
-                assert not {"output", "log_files"} & status["fast_test"].keys()
+                assert not {"output", "log_files"} & status["test"].keys()
                 request = {
                     "project_path": str(root),
                     "tests": ["example.OutputTest#prints"],
@@ -145,7 +138,7 @@ def test_result_console_output(tmp_path, jdk_variable, charset):
                     request["maven_settings"] = os.environ["JOLINK_TEST_MAVEN_SETTINGS"]
                 summary = dict(
                     (
-                        await session.call_tool("java_fast_test", request)
+                        await fixture_call(session, "tests", request)
                     ).structuredContent
                 )
                 assert "output" not in summary and summary["passed"] is True, summary
@@ -158,10 +151,10 @@ def test_result_console_output(tmp_path, jdk_variable, charset):
 
                 failed = await selected("failed")
                 assert (
-                    failed["failed_test_count"] == 1
+                    failed["failed"] == 1
                     and "断言之前的业务输出" in failed["output"]
                 )
-                assert failed["failed_tests"]
+                assert failed["failures"]
                 exited = await selected("exits")
                 assert (
                     exited["ok"] is False and "before System.exit" in exited["output"]
@@ -170,26 +163,26 @@ def test_result_console_output(tmp_path, jdk_variable, charset):
                 assert lines["output"].splitlines() == [
                     f"line-{i}" for i in range(50, 100)
                 ]
-                assert lines["output_truncated"] is True
+                assert lines["truncated"] is True
                 all_lines = Path(lines["log_files"][0]).read_text(encoding="ascii")
                 assert all_lines.splitlines() == [f"line-{i}" for i in range(100)]
                 long = await selected("longLine")
                 assert (
                     long["output"].endswith("after-long-line\n")
-                    and long["output_truncated"]
+                    and long["truncated"]
                 )
                 assert len(long["output"].encode()) <= 16 * 1024
                 quiet = await selected("quiet")
                 assert (
                     quiet["passed"]
                     and quiet["output"] == ""
-                    and not quiet["output_truncated"]
+                    and not quiet["truncated"]
                 )
 
                 pending = dict(
                     (
-                        await session.call_tool(
-                            "java_fast_test",
+                        await fixture_call(session,
+                            "tests",
                             {
                                 **request,
                                 "tests": ["example.OutputTest#slow"],
@@ -201,25 +194,17 @@ def test_result_console_output(tmp_path, jdk_variable, charset):
                 live_args = {"action": "result", "test_run_id": pending["test_run_id"]}
                 with anyio.fail_after(30):
                     while True:
-                        live = dict(
-                            (
-                                await session.call_tool("java_fast_test", live_args)
-                            ).structuredContent
-                        )
+                        live = await read_test_evidence(session, pending["test_run_id"])
                         if "live-start" in live.get("output", ""):
                             break
                         await anyio.sleep(0.1)
                 assert live["status"] == "running"
-                await session.call_tool(
-                    "java_fast_test", {**live_args, "action": "cancel"}
+                await fixture_call(session,
+                    "tests", {**live_args, "action": "cancel"}
                 )
                 with anyio.fail_after(15):
                     while True:
-                        cancelled = dict(
-                            (
-                                await session.call_tool("java_fast_test", live_args)
-                            ).structuredContent
-                        )
+                        cancelled = await read_test_evidence(session, pending["test_run_id"])
                         if cancelled["status"] == "cancelled":
                             break
                         await anyio.sleep(0.1)

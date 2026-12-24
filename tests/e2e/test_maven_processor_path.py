@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -259,8 +260,8 @@ public class Generator extends AbstractProcessor {
         async def run(session):
             result = dict(
                 (
-                    await session.call_tool(
-                        "java_fast_test",
+                    await fixture_call(session,
+                        "tests",
                         {
                             "action": "run",
                             "project_path": str(project),
@@ -281,8 +282,8 @@ public class Generator extends AbstractProcessor {
                     await anyio.sleep(0.05)
                     result = dict(
                         (
-                            await session.call_tool("java_status", {"action": "status"})
-                        ).structuredContent["fast_test"]
+                            await fixture_call(session, "java_status", {"action": "status"})
+                        ).structuredContent["test"]
                     )
             return result
 
@@ -292,12 +293,12 @@ public class Generator extends AbstractProcessor {
                 assert cold.get("passed") is True and cold["tests"] == 1, cold
                 unchanged = await run(session)
                 assert (
-                    unchanged["passed"] and unchanged["compiled_source_count"] == 0
+                    unchanged["passed"] and unchanged["compiled"] == 0
                 ), unchanged
                 original = main.read_text()
                 main.write_text(original.replace("VALUE=10", "VALUE=20"))
                 failed = await run(session)
-                assert failed.get("failed_count") == 1, failed
+                assert failed.get("failed") == 1, failed
                 main.write_text(original)
                 assert (await run(session))["passed"]
                 test_source = test.read_text()
@@ -310,11 +311,11 @@ public class Generator extends AbstractProcessor {
             async with open_mcp_session(stderr, environment=env) as session:
                 warm = await run(session)
                 assert warm.get("passed") is True, warm
-                assert warm["compiled_source_count"] == 0, warm
+                assert warm["compiled"] == 0, warm
                 result = dict(
                     (
-                        await session.call_tool(
-                            "java_application",
+                        await fixture_call(session,
+                            "app",
                             {
                                 "action": "launch",
                                 "project_path": str(project),
@@ -337,7 +338,7 @@ public class Generator extends AbstractProcessor {
                             await anyio.sleep(0.05)
                             result = dict(
                                 (
-                                    await session.call_tool(
+                                    await fixture_call(session,
                                         "java_status", {"action": "status"}
                                     )
                                 ).structuredContent
@@ -351,7 +352,7 @@ public class Generator extends AbstractProcessor {
 
                     assert await anyio.to_thread.run_sync(running_value) == str(answer)
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
         assert not (project / "target").exists()
 
     anyio.run(scenario)

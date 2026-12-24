@@ -1,5 +1,6 @@
 """Application JDK selection, inheritance and replacement through real MCP/JVMs."""
 
+from java_support import fixture_call
 import http.client
 import os
 import shutil
@@ -69,17 +70,17 @@ def http_response(port):
 
 async def call(session, tool, **arguments):
     with anyio.fail_after(180):
-        result = dict((await session.call_tool(tool, arguments)).structuredContent)
+        result = dict((await fixture_call(session, tool, arguments)).structuredContent)
         while result.get("ok") and (
             result.get("status")
-            in {"project_launch_started", "project_launch_restarted", "restart_started"}
+            in {"starting", "updating"}
             and result.get("launch_phase") != "runtime_active"
             and result.get("stage") != "succeeded"
         ):
             await anyio.sleep(0.1)
             status = dict(
                 (
-                    await session.call_tool(
+                    await fixture_call(session,
                         "java_status", {"action": "status", "details": True}
                     )
                 ).structuredContent
@@ -87,7 +88,7 @@ async def call(session, tool, **arguments):
             result = (
                 (status.get("last_reload") or result)
                 if result.get("reload_id")
-                else status
+                else status["app"]
             )
         return result
 
@@ -150,7 +151,7 @@ def test_direct_jdk_selection_and_restart_inheritance(tmp_path, mode):
                 try:
                     result = await call(
                         session,
-                        "java_application",
+                        "app",
                         action="launch",
                         java_home=homes[8],
                         **args,
@@ -172,7 +173,7 @@ def test_direct_jdk_selection_and_restart_inheritance(tmp_path, mode):
                     ]
                     for major, overrides in selections:
                         result = await call(
-                            session, "java_application", action="restart", **overrides
+                            session, "app", action="restart", hotswap=False, **overrides
                         )
                         assert (
                             result.get("ok") and result.get("startup_state") == "ready"
@@ -180,23 +181,23 @@ def test_direct_jdk_selection_and_restart_inheritance(tmp_path, mode):
                         assert result["pid"] != previous_pid
                         previous_pid = result["pid"]
                         verify(major)
-                    await call(session, "java_application", action="stop")
-                    result = await call(session, "java_application", action="restart")
+                    await call(session, "app", action="stop")
+                    result = await call(session, "app", action="restart", hotswap=False)
                     assert (
                         result.get("ok") and result.get("startup_state") == "ready"
                     ), result
                     verify(8)
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                     # A new launch without java_home still uses the original PATH policy.
                     result = await call(
-                        session, "java_application", action="launch", **args
+                        session, "app", action="launch", **args
                     )
                     assert result.get("ok"), result
                     verify(17)
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                     failed = await call(
                         session,
-                        "java_application",
+                        "app",
                         action="launch",
                         java_home=str(root / "missing-jdk"),
                         **args,
@@ -209,14 +210,14 @@ def test_direct_jdk_selection_and_restart_inheritance(tmp_path, mode):
                     ]
                     recovered = await call(
                         session,
-                        "java_application",
-                        action="restart",
+                        "app",
+                        action="restart", hotswap=False,
                         java_home=homes[8],
                     )
                     assert recovered.get("ok"), recovered
                     verify(8)
                 finally:
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
     anyio.run(scenario)
 
@@ -295,7 +296,7 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
             async with open_mcp_session(log, environment=env) as session:
                 try:
                     launched = await call(
-                        session, "java_application", action="launch", **args
+                        session, "app", action="launch", **args
                     )
                     assert (
                         launched.get("ok") and launched.get("startup_state") == "ready"
@@ -305,8 +306,8 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
                     assert stamps
                     switched = await call(
                         session,
-                        "java_application",
-                        action="restart",
+                        "app",
+                        action="restart", hotswap=False,
                         java_home=homes[17],
                     )
                     assert (
@@ -314,36 +315,31 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
                         and switched.get("restart_reason") == "APPLICATION_JDK_CHANGED"
                     ), switched
                     assert (
-                        switched["apply_method"] == "restart"
+                        switched["method"] == "restart"
                         and switched["pid"] != launched["pid"]
                     )
                     assert (
-                        switched["compiled_source_count"] == 0 and classes() == stamps
+                        switched["compiled"] == 0 and classes() == stamps
                     )
                     verify(17, "v1")
                     status = await call(session, "java_status", action="status", details=True)
-                    details = status["compile_details"]
+                    details = status["app"]
                     assert "compile_details" not in status["last_reload"]
                     runtime = details["environment"]["application_jvm"]
                     assert runtime["major"] == 17 and runtime["source"] == "java_home"
-                    assert details["cache_reason"] == "memory"
+                    assert details["environment"]["cache_reason"] == "memory"
                     assert "worker_start" not in details.get("timing_ms", {})
                     inherited = await call(
-                        session, "java_application", action="restart"
+                        session, "app", action="restart", hotswap=False
                     )
                     assert (
-                        inherited.get("ok") and inherited["apply_method"] == "restart"
+                        inherited.get("ok") and inherited["method"] == "restart"
                     ), inherited
                     assert classes() == stamps
                     verify(17, "v1")
                     source.write_text(original.replace('"|v1"', '"|v2"'))
-                    same = await call(
-                        session,
-                        "java_application",
-                        action="restart",
-                        java_home=homes[17],
-                    )
-                    assert same.get("ok") and same["apply_method"] == "hotswap", same
+                    same = await call(session, "java_apply_changes")
+                    assert same.get("ok") and same["method"] == "hotswap", same
                     assert (await call(session, "java_status", action="status"))[
                         "pid"
                     ] == inherited["pid"]
@@ -351,8 +347,8 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
                     source.write_text(original.replace('"|v1"', '"|v3"'))
                     changed = await call(
                         session,
-                        "java_application",
-                        action="restart",
+                        "app",
+                        action="restart", hotswap=False,
                         java_home=homes[8],
                     )
                     assert (
@@ -360,8 +356,8 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
                         and changed.get("restart_reason") == "APPLICATION_JDK_CHANGED"
                     ), changed
                     assert (
-                        changed["apply_method"] == "restart"
-                        and changed["compiled_source_count"] > 0
+                        changed["method"] == "restart"
+                        and changed["compiled"] > 0
                     )
                     verify(8, "v3")
                     logs = "\n".join(
@@ -369,28 +365,28 @@ def test_project_restart_switches_jdk_without_rebuilding_workspace(
                     )
                     assert logs.count("jdt.worker.ready ") == 1, logs
                     stamps = classes()
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
                     reopened = await call(
                         session,
-                        "java_application",
-                        action="restart",
+                        "app",
+                        action="restart", hotswap=False,
                         java_home=homes[17],
                     )
-                    assert reopened.get("ok") and reopened["probe_cache_reused"], (
+                    assert reopened.get("ok") and reopened["environment"]["probe_cache_reused"], (
                         reopened
                     )
                     assert (
-                        reopened.get("jdt_bootstrap_build_kind") != "FULL"
+                        reopened.get("environment", {}).get("build_kind") != "FULL"
                         and classes() == stamps
                     ), reopened
                     verify(17, "v3")
                     inherited = await call(
-                        session, "java_application", action="restart"
+                        session, "app", action="restart", hotswap=False
                     )
                     assert inherited.get("ok"), inherited
                     verify(17, "v3")
                 finally:
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
     anyio.run(scenario)
 
@@ -416,7 +412,7 @@ def test_incompatible_class_version_fails_on_the_selected_jdk(tmp_path):
                 try:
                     result = await call(
                         session,
-                        "java_application",
+                        "app",
                         action="launch",
                         classpath=str(tmp_path),
                         main_class="ModernTarget",
@@ -432,13 +428,13 @@ def test_incompatible_class_version_fails_on_the_selected_jdk(tmp_path):
                     assert "UnsupportedClassVersionError" in str(diagnostic)
                     assert Path(diagnostic["diagnostic_file"]).is_file()
                     output = await call(session, "java_status", action="logs")
-                    assert "UnsupportedClassVersionError" in "".join(output["lines"]), (
+                    assert "UnsupportedClassVersionError" in "".join(output["output"].splitlines(keepends=True)), (
                         output
                     )
                     assert not (await call(session, "java_status", action="status"))[
                         "running"
                     ]
                 finally:
-                    await call(session, "java_application", action="stop")
+                    await call(session, "app", action="stop")
 
     anyio.run(scenario)

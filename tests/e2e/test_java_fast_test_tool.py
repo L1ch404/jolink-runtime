@@ -1,5 +1,6 @@
 """Discover and exercise the standalone Test tool through real stdio MCP."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -72,16 +73,8 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                     tools = {
                         tool.name: tool for tool in (await session.list_tools()).tools
                     }
-                    assert "java_fast_test" in tools
-                    assert (
-                        "No application launch" in tools["java_fast_test"].description
-                    )
-                    assert (
-                        "test"
-                        not in tools["java_application"].inputSchema["properties"][
-                            "action"
-                        ]["enum"]
-                    )
+                    assert "java_run_tests" in tools
+                    assert "tests" not in tools["java_start_app"].inputSchema["properties"]
                     assert (
                         "tests" not in tools["java_debugger"].inputSchema["properties"]
                     )
@@ -89,7 +82,7 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                     async def status():
                         return dict(
                             (
-                                await session.call_tool(
+                                await fixture_call(session,
                                     "java_status", {"action": "status"}
                                 )
                             ).structuredContent
@@ -101,8 +94,8 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                             "tests": ["example.ReadyTest#ready"],
                             **extra,
                         }
-                        result = await session.call_tool(
-                            "java_fast_test", args
+                        result = await fixture_call(session,
+                            "tests", args
                         )  # no action
                         payload = dict(result.structuredContent)
                         with anyio.fail_after(120):
@@ -113,10 +106,10 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                                 "running",
                             }:
                                 await anyio.sleep(0.1)
-                                payload = (await status())["fast_test"]
+                                payload = (await status())["test"]
                         return result, payload
 
-                    assert (await status())["process_state"] == "absent"
+                    assert (await status())["app"]["process_state"] == "absent"
                     if not reopened:
                         source.write_text("this is not valid Java")
                         cold_error, cold_failed = await run()
@@ -124,20 +117,20 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                         assert cold_failed["error_code"] == "JDT_TEST_FULL_COMPILE_FAILED", cold_failed
                         assert cold_failed["diagnostics"] and cold_failed["error_count"] > 0
                         assert "next_action" not in cold_failed
-                        assert "runner_ms" not in cold_failed
-                        assert "diagnostics" not in (await status())["fast_test"]
+                        assert "runner" not in cold_failed.get("timing_ms", {})
+                        assert "diagnostics" not in (await status())["test"]
                         source.write_text(original)
                     _, passed = await run()
                     assert passed["passed"] and passed["tests"] == 1, passed
                     assert passed["framework"] == framework, passed
-                    assert (await status())["process_state"] == "absent"
+                    assert (await status())["app"]["process_state"] == "absent"
                     if reopened:
-                        assert passed["compiled_source_count"] == 0, passed
+                        assert passed["compiled"] == 0, passed
                         continue
                     _, warm = await run(timeout=1000)
                     assert (
                         warm["status"] == "completed"
-                        and warm["compiled_source_count"] == 0
+                        and warm["compiled"] == 0
                     ), warm
                     source.write_text("this is not valid Java")
                     error, failed = await run()
@@ -150,8 +143,8 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                     assert any(d["line"] > 0 and d["resource"] for d in failed["diagnostics"])
                     assert "next_action" not in failed
                     assert "compiled_source_units" not in failed
-                    assert "diagnostics" not in (await status())["fast_test"]
-                    detail = await session.call_tool("java_fast_test", {
+                    assert "diagnostics" not in (await status())["test"]
+                    detail = await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": failed["test_run_id"],
                     })
                     assert detail.isError and detail.structuredContent["diagnostics"] == failed["diagnostics"]
@@ -169,17 +162,17 @@ def test_fast_test_without_idea_or_application_and_cached_reopen(tmp_path, frame
                         and failed["status"] == "completed"
                         and not failed["passed"]
                     ), failed
-                    assert "failed_tests" not in failed
-                    detail = await session.call_tool("java_fast_test", {
+                    assert failed["failures"] and failed["failures"]
+                    detail = await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": failed["test_run_id"],
                     })
                     assert not detail.isError
-                    assert detail.structuredContent["failed_tests"]
+                    assert detail.structuredContent["failures"]
                     assert "suggested_next_step" not in detail.structuredContent
                     source.write_text(original)
                     _, recovered = await run()
                     assert recovered["passed"], recovered
-                    assert (await status())["process_state"] == "absent"
+                    assert (await status())["app"]["process_state"] == "absent"
 
     anyio.run(scenario)
 
@@ -222,15 +215,15 @@ def test_status_stays_small_with_281_sources_and_26_compile_errors(tmp_path):
                 await session.initialize()
 
                 async def status():
-                    return await session.call_tool("java_status", {"action": "status"})
+                    return await session.call_tool("java_status", {})
 
                 async def run():
-                    reply = await session.call_tool("java_fast_test", {
+                    reply = await fixture_call(session, "tests", {
                         "project_path": str(project), "tests": ["example.ReadyTest"], "timeout": 0,
                     })
                     original_id = reply.structuredContent["test_run_id"]
                     # result is also an immediate observation of an in-flight run.
-                    observation = await session.call_tool("java_fast_test", {
+                    observation = await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": original_id,
                     })
                     assert observation.structuredContent["test_run_id"] == original_id
@@ -238,11 +231,11 @@ def test_status_stays_small_with_281_sources_and_26_compile_errors(tmp_path):
                     with anyio.fail_after(180):
                         while payload["status"] in {"starting", "bootstrapping", "compiling", "running"}:
                             await anyio.sleep(0.2)
-                            payload = (await status()).structuredContent["fast_test"]
+                            payload = (await status()).structuredContent["test"]
                     assert payload["test_run_id"] == original_id
                     return payload
 
-                launched = await session.call_tool("java_application", {
+                launched = await fixture_call(session, "app", {
                     "action": "launch", "project_path": str(project), "launch_name": "Preparation",
                     "ready_port": port, "jdwp_port": reserve_local_port(),
                 })
@@ -251,7 +244,8 @@ def test_status_stays_small_with_281_sources_and_26_compile_errors(tmp_path):
                     with anyio.fail_after(180):
                         while True:
                             state = (await status()).structuredContent
-                            assert state.get("launch_phase") != "failed", state
+                            state = state["app"]
+                            assert state.get("status") != "failed", state
                             if state.get("startup_state") == "ready":
                                 break
                             await anyio.sleep(0.2)
@@ -264,13 +258,14 @@ def test_status_stays_small_with_281_sources_and_26_compile_errors(tmp_path):
                     failed = await run()
                     assert failed["status"] == "compile_failed", failed
                     assert failed["error_count"] == 26
-                    assert failed["compiled_source_count"] == 281
+                    assert failed["compiled"] == 281
                     for _ in range(2):
                         response = await status()
                         state = response.structuredContent
-                        summary = state["fast_test"]
+                        summary = state["test"]
+                        state = state["app"]
                         assert state["startup_state"] == "ready" and state["pid"] == pid
-                        assert not {"diagnostics", "failed_tests", "compiled_source_units"} & summary.keys()
+                        assert not {"diagnostics", "failures", "compiled_source_units"} & summary.keys()
                         assert len(json.dumps(summary)) < 2000
                         hint = summary["next_action"]
                         detail = await session.call_tool(hint["tool"], hint["arguments"])
@@ -279,23 +274,23 @@ def test_status_stays_small_with_281_sources_and_26_compile_errors(tmp_path):
                         assert len(result["diagnostics"]) == 26
                         assert all(d["line"] > 0 and "missingValue" in d["message"] for d in result["diagnostics"])
                         assert "compiled_source_units" not in result
-                        assert result["total_ms"] == summary["total_ms"]  # read did not rerun
+                        assert result["elapsed_ms"] == summary["elapsed_ms"]  # read did not rerun
                         assert json.loads(detail.content[0].text) == result
                     print(json.dumps({
                         "status_chars": len(response.content[0].text),
                         "fast_test_summary_chars": len(json.dumps(summary, separators=(",", ":"))),
                         "detail_chars": len(detail.content[0].text),
-                        "errors": result["error_count"], "compiled_sources": result["compiled_source_count"],
+                        "errors": result["error_count"], "compiled_sources": result["compiled"],
                     }))
                     write_cases(False)
                     recovered = await run()
                     assert recovered["passed"] is True, recovered
-                    missing = await session.call_tool("java_fast_test", {
+                    missing = await fixture_call(session, "tests", {
                         "action": "result", "test_run_id": failed["test_run_id"],
                     })
                     assert missing.structuredContent["error_code"] == "TEST_RUN_NOT_FOUND"
                 finally:
-                    stopped = await session.call_tool("java_application", {"action": "stop"})
+                    stopped = await fixture_call(session, "app", {"action": "stop"})
                     assert not stopped.isError
 
     anyio.run(scenario)

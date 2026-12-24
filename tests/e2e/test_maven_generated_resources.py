@@ -1,4 +1,5 @@
 """Run a Maven plugin's own tests and app against JDT classes + fresh Maven metadata."""
+from java_support import fixture_call
 import os
 import shutil
 import subprocess
@@ -107,15 +108,15 @@ public class ReadyTest {
             with (tmp_path / "mcp.log").open("a") as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def check(post):
-                        result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]))
-                        assert result.get("passed") and not result.get("compile_backend"), result
-                        assert ("post_test_ms" in result) == post, result
+                        result = await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]))
+                        assert result.get("passed") and result["environment"]["backend"] == "jdt", result
+                        assert ("post_test" in result.get("timing_ms", {})) == post, result
                         return result
 
                     await check(not reopened)
-                    assert (await check(False))["compiled_source_count"] == 0
+                    assert (await check(False))["compiled"] == 0
                     try:
-                        app = await call_workflow(session, "java_application", dict(
+                        app = await call_workflow(session, "app", dict(
                             common, action="launch", main_class="example.App", jdwp_port=reserve_local_port(), ready_port=port))
                         assert app.get("startup_state") == "ready", app
                         assert http() == expected.read_text()
@@ -123,22 +124,22 @@ public class ReadyTest {
                             # A lost descriptor must be regenerated even without source edits.
                             metadata = next((tmp_path / "cache/").rglob("fast-test/*/workspace/*/post-test/*/main-resources/META-INF/maven/plugin.xml"))
                             metadata.unlink()
-                            assert (await check(True))["compiled_source_count"] == 0
+                            assert (await check(True))["compiled"] == 0
                             prior = http()
                             valid = mojo.read_text()
                             mojo.write_text(valid.replace('@Mojo(name="beta")', ''))
                             for action in ("run", "run", "restart"):
                                 if action == "run":
-                                    failed = await call_workflow(session, "java_fast_test",
+                                    failed = await call_workflow(session, "tests",
                                         dict(common, tests=["example.ReadyTest"]))
                                 else:
-                                    failed = await call_workflow(session, "java_application",
+                                    failed = await call_workflow(session, "app",
                                         dict(action=action, hotswap=False, timeout=30))
                                 assert not failed.get("ok") and failed.get("error_code") == "MAVEN_PLUGIN_DESCRIPTOR_FAILED", failed
                                 assert http() == prior
                             mojo.write_text(valid)
                             await check(True)
-                            restored = await call_workflow(session, "java_application",
+                            restored = await call_workflow(session, "app",
                                 dict(action="restart", hotswap=False, timeout=30))
                             assert restored.get("ok") and http() == prior, restored
                             # Removing the goal must retire its old file, not the unrelated native output.
@@ -151,9 +152,9 @@ public class ReadyTest {
                             assert http() == prior
                             continue
                         mojo.write_text(original.replace("body", "new body"))
-                        assert (await check(False))["compiled_source_count"] == 1
+                        assert (await check(False))["compiled"] == 1
                         test.write_text(test.read_text().replace("public class ReadyTest {", "public class ReadyTest { int extra;"))
-                        assert (await check(False))["compiled_source_count"] == 1
+                        assert (await check(False))["compiled"] == 1
                         for text, value in ((original.replace("alpha", "beta"), "helloB1"),
                                             (original.replace("alpha", "beta").replace("Initial", "New"), "helloB2")):
                             prior = http()
@@ -161,11 +162,11 @@ public class ReadyTest {
                             expected.write_text(value)
                             await check(True)
                             assert http() == prior
-                            updated = await call_workflow(session, "java_application",
+                            updated = await call_workflow(session, "app",
                                 dict(action="restart", hotswap=False, timeout=30))
                             assert updated.get("ok"), updated
                             assert http() == value
                     finally:
-                        await session.call_tool("java_application", {"action":"stop"})
+                        await fixture_call(session, "app", {"action":"stop"})
     anyio.run(scenario)
     assert stale.read_text() == "old"

@@ -10,41 +10,10 @@ from jolink_runtime.server.tool_schema import get_mcp_tools
 
 def test_test_tool_is_discoverable_and_its_schema_is_focused():
     tools = {tool.name: tool for tool in get_mcp_tools()}
-    testing = tools["java_fast_test"]
-    assert "Run selected Java tests" in testing.description
-    for signal in (
-        "Maven",
-        "Gradle",
-        "JUnit",
-        "TestNG",
-        "No application",
-        "first",
-        "minutes",
-        "java_status",
-    ):
-        assert signal.lower() in testing.description.lower()
-    properties = testing.inputSchema["properties"]
-    assert set(properties) == {
-        "action",
-        "project_path",
-        "tests",
-        "source_files",
-        "build_system",
-        "java_home",
-        "build_java_home",
-        "maven_home",
-        "maven_settings",
-        "timeout",
-        "test_run_id",
-        "test_task",
-    }
-    assert properties["action"]["default"] == "run"
-    assert "tail" not in properties
-    assert "log_files" in testing.description
-    assert "tail" in tools["java_status"].inputSchema["properties"]
-    for name in ("java_application", "java_debugger"):
-        assert "tests" not in tools[name].inputSchema["properties"]
-        assert "test_run_id" not in tools[name].inputSchema["properties"]
+    assert "tests" in tools["java_run_tests"].inputSchema["required"]
+    assert "test_run_id" in tools["java_cancel_tests"].inputSchema["required"]
+    assert "tail" in tools["java_logs"].inputSchema["properties"]
+    assert "tail" not in tools["java_run_tests"].inputSchema["properties"]
 
 
 @pytest.mark.parametrize("explicit_action", [False, True])
@@ -77,16 +46,16 @@ def test_default_and_explicit_run_and_cancel_use_same_manager(
         arguments = {
             "project_path": str(tmp_path),
             "tests": ["example.Test#works"],
-            "timeout": 90,
-            "test_task": ":app:integrationTest",
+            "wait_seconds": 90,
+            "gradle_test_task": ":app:integrationTest",
         }
         if explicit_action:
             arguments["action"] = "run"
-        result = await boundary.call_tool("java_fast_test", arguments)
+        result = await boundary.call_tool("java_run_tests", arguments)
         assert result.structuredContent["test_run_id"] == "test_same"
         assert result.structuredContent["passed"] is True
         cancelled = await boundary.call_tool(
-            "java_fast_test", {"action": "cancel", "test_run_id": "test_same"}
+            "java_cancel_tests", { "test_run_id": "test_same"}
         )
         assert cancelled.structuredContent["status"] == "cancel_requested"
         assert dispatcher.sessions.get_runtime("default")._fast_tests is manager
@@ -110,20 +79,20 @@ def test_default_and_explicit_run_and_cancel_use_same_manager(
 @pytest.mark.parametrize(
     "tool,args",
     [
-        ("java_fast_test", {}),
-        ("java_fast_test", {"project_path": "/fixture"}),
-        ("java_fast_test", {"tests": ["example.Test"]}),
-        ("java_fast_test", {"action": "cancel"}),
-        ("java_fast_test", {"action": "result"}),
+        ("java_run_tests", {}),
+        ("java_run_tests", {"project_path": "/fixture"}),
+        ("java_run_tests", {"tests": ["example.Test"]}),
+        ("java_run_tests", {"action": "cancel"}),
+        ("java_run_tests", {"action": "result"}),
         (
-            "java_fast_test",
+            "java_run_tests",
             {"action": "test", "project_path": "/fixture", "tests": ["example.Test"]},
         ),
         (
-            "java_application",
+            "java_start_app",
             {"action": "test", "project_path": "/fixture", "tests": ["example.Test"]},
         ),
-        ("java_application", {"action": "cancel_test", "test_run_id": "test_same"}),
+        ("java_start_app", {"action": "cancel_test", "test_run_id": "test_same"}),
     ],
 )
 def test_invalid_or_old_public_calls_do_not_allocate_runtime(tool, args):
@@ -152,7 +121,7 @@ def test_unrelated_launch_parameter_does_not_block_fast_test(tmp_path, monkeypat
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario():
-        result = await boundary.call_tool("java_fast_test", {
+        result = await boundary.call_tool("java_run_tests", {
             "project_path": str(tmp_path), "tests": ["example.Test"], "ready_port": 8080,
         })
         assert not result.isError and result.structuredContent["passed"]
@@ -171,11 +140,11 @@ def test_unrelated_test_selector_preserves_debugger_business_error():
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario():
-        result = await boundary.call_tool("java_debugger", {"action": "threads", "tests": ["example.Test"]})
+        result = await boundary.call_tool("java_debugger", {"action": "threads", "suspension_id":"susp_1", "tests": ["example.Test"]})
         assert result.isError
         assert result.structuredContent["error_code"] == "NO_ACTIVE_SUSPENSION"
         assert result.structuredContent["ignored_arguments"] == ["tests"]
-        plain = await boundary.call_tool("java_debugger", {"action": "threads"})
+        plain = await boundary.call_tool("java_debugger", {"action": "threads", "suspension_id":"susp_1"})
         assert plain.structuredContent == {key: value for key, value in result.structuredContent.items()
                                            if key != "ignored_arguments"}
 

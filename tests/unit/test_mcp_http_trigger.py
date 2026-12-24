@@ -264,7 +264,7 @@ def test_blocking_http_trigger_composes_arm_trigger_and_await() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 _blocking_arguments(url),
             )
@@ -278,7 +278,7 @@ def test_blocking_http_trigger_composes_arm_trigger_and_await() -> None:
             wait_handle = str(payload["wait_handle"])
             assert boundary._find_wait(wait_handle) is None
 
-            consumed = await boundary.call_tool(
+            consumed = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -292,7 +292,7 @@ def test_blocking_http_trigger_composes_arm_trigger_and_await() -> None:
                 "WAIT_HANDLE_NOT_FOUND"
             )
 
-            resumed = await boundary.call_tool(
+            resumed = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -321,9 +321,9 @@ def test_http_trigger_uses_blocking_when_wait_mode_is_omitted() -> None:
         async def scenario() -> None:
             arguments = _blocking_arguments(url)
             arguments.pop("wait_mode")
-            hit = await boundary.call_tool("java_runtime", arguments)
+            hit = await boundary._call_tool("java_runtime", arguments)
             assert hit.structuredContent["status"] == "breakpoint_hit"
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -349,7 +349,7 @@ def test_blocking_http_trigger_returns_and_consumes_exception_hit() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 _blocking_arguments(url),
             )
@@ -362,7 +362,7 @@ def test_blocking_http_trigger_returns_and_consumes_exception_hit() -> None:
             assert payload["suspension_id"] == "susp_http_exception"
             assert boundary._find_wait(str(payload["wait_handle"])) is None
 
-            resumed = await boundary.call_tool(
+            resumed = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -397,7 +397,7 @@ def test_http_trigger_is_sent_only_after_arm_and_does_not_block_arm() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool(
+            armed = await boundary._call_tool(
                 "java_runtime",
                 _arm_arguments(url),
             )
@@ -420,7 +420,7 @@ def test_http_trigger_is_sent_only_after_arm_and_does_not_block_arm() -> None:
                     await anyio.sleep(0.005)
             assert received_body == [{"id": 7}]
 
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -434,7 +434,7 @@ def test_http_trigger_is_sent_only_after_arm_and_does_not_block_arm() -> None:
             assert hit_payload["suspension_id"] == "susp_http_trigger"
             assert hit_payload["http_trigger"]["status"] == "running"
 
-            resumed = await boundary.call_tool(
+            resumed = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -454,7 +454,7 @@ def test_http_trigger_is_rejected_while_application_is_starting() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        result = await boundary.call_tool(
+        result = await boundary._call_tool(
             "java_runtime",
             _arm_arguments("http://127.0.0.1:8080/trigger"),
         )
@@ -476,7 +476,7 @@ def test_blocking_http_trigger_is_rejected_before_waiter_while_starting() -> Non
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        result = await boundary.call_tool(
+        result = await boundary._call_tool(
             "java_runtime",
             _blocking_arguments("http://127.0.0.1:8080/trigger"),
         )
@@ -506,7 +506,7 @@ def test_http_trigger_is_rejected_during_project_build_without_fake_readiness() 
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        result = await boundary.call_tool(
+        result = await boundary._call_tool(
             "java_runtime",
             _blocking_arguments("http://127.0.0.1:8080/trigger"),
         )
@@ -535,7 +535,7 @@ def test_unverified_readiness_allows_http_trigger_with_warning() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool(
+            armed = await boundary._call_tool(
                 "java_runtime",
                 _arm_arguments(url),
             )
@@ -548,7 +548,7 @@ def test_unverified_readiness_allows_http_trigger_with_warning() -> None:
                 for warning in payload["warnings"]
             )
 
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -558,7 +558,7 @@ def test_unverified_readiness_allows_http_trigger_with_warning() -> None:
                 },
             )
             assert hit.structuredContent["status"] == "breakpoint_hit"
-            resumed = await boundary.call_tool(
+            resumed = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -581,7 +581,7 @@ def test_blocking_result_preserves_unverified_readiness_warning() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 _blocking_arguments(url),
             )
@@ -592,7 +592,7 @@ def test_blocking_result_preserves_unverified_readiness_warning() -> None:
                 "readiness is unverified" in warning.lower()
                 for warning in payload["warnings"]
             )
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -615,9 +615,9 @@ def test_http_response_without_event_keeps_wait_active() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool("java_runtime", _arm_arguments(url))
+            armed = await boundary._call_tool("java_runtime", _arm_arguments(url))
             wait_handle = str(armed.structuredContent["wait_handle"])
-            waiting = await boundary.call_tool(
+            waiting = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -634,7 +634,7 @@ def test_http_response_without_event_keeps_wait_active() -> None:
             }
             assert boundary._active_background_waiter() is not None
 
-            cleaned = await boundary.call_tool(
+            cleaned = await boundary._call_tool(
                 "java_runtime",
                 {"action": "cleanup_debug_state"},
             )
@@ -656,7 +656,7 @@ def test_blocking_await_timeout_keeps_handle_for_later_event() -> None:
         async def scenario() -> None:
             arguments = _blocking_arguments(url)
             arguments["timeout"] = 0.1
-            waiting = await boundary.call_tool("java_runtime", arguments)
+            waiting = await boundary._call_tool("java_runtime", arguments)
             payload = dict(waiting.structuredContent or {})
 
             assert payload["status"] == "waiting"
@@ -671,7 +671,7 @@ def test_blocking_await_timeout_keeps_handle_for_later_event() -> None:
             }
 
             dispatcher.event_triggered.set()
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -681,7 +681,7 @@ def test_blocking_await_timeout_keeps_handle_for_later_event() -> None:
                 },
             )
             assert hit.structuredContent["status"] == "breakpoint_hit"
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -704,7 +704,7 @@ def test_definite_http_connection_failure_cancels_runtime_wait() -> None:
             f"http://127.0.0.1:{port}/missing"
         )
         blocking_arguments["http_trigger"]["timeout_seconds"] = 0.5
-        failed = await boundary.call_tool(
+        failed = await boundary._call_tool(
             "java_runtime",
             blocking_arguments,
         )
@@ -746,7 +746,7 @@ def test_cancelling_blocking_http_trigger_cleans_wait_and_client() -> None:
                 with anyio.CancelScope() as scope:
                     holder["scope"] = scope
                     try:
-                        await boundary.call_tool(
+                        await boundary._call_tool(
                             "java_runtime",
                             _blocking_arguments(url),
                         )
@@ -788,7 +788,7 @@ def test_cleanup_preempts_passive_await_with_running_http_trigger() -> None:
         )
 
         async def scenario() -> None:
-            armed = await boundary.call_tool("java_runtime", _arm_arguments(url))
+            armed = await boundary._call_tool("java_runtime", _arm_arguments(url))
             wait_handle = str(armed.structuredContent["wait_handle"])
             control = boundary._find_wait(wait_handle)
             assert control is not None
@@ -797,7 +797,7 @@ def test_cleanup_preempts_passive_await_with_running_http_trigger() -> None:
             await_result: list[dict[str, Any]] = []
 
             async def await_event() -> None:
-                result = await boundary.call_tool(
+                result = await boundary._call_tool(
                     "java_runtime",
                     {
                         "action": "wait_event",
@@ -815,7 +815,7 @@ def test_cleanup_preempts_passive_await_with_running_http_trigger() -> None:
                         await anyio.sleep(0.005)
                 with anyio.fail_after(1):
                     started_at = time.monotonic()
-                    cleaned = await boundary.call_tool(
+                    cleaned = await boundary._call_tool(
                         "java_runtime",
                         {"action": "cleanup_debug_state"},
                     )
@@ -879,7 +879,7 @@ def test_event_ready_before_arm_response_skips_http_trigger(
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool("java_runtime", _arm_arguments(url))
+            armed = await boundary._call_tool("java_runtime", _arm_arguments(url))
             payload = dict(armed.structuredContent or {})
             assert payload["result_ready"] is True
             assert payload["http_trigger"]["status"] == (
@@ -887,7 +887,7 @@ def test_event_ready_before_arm_response_skips_http_trigger(
             )
             assert request_count == 0
 
-            hit = await boundary.call_tool(
+            hit = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -897,7 +897,7 @@ def test_event_ready_before_arm_response_skips_http_trigger(
                 },
             )
             assert hit.structuredContent["status"] == "breakpoint_hit"
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "resume",
@@ -967,7 +967,7 @@ def test_http_trigger_validation_errors_do_not_echo_sensitive_values() -> None:
 
     async def scenario() -> None:
         invalid_header = await boundary.call_tool(
-            "java_runtime",
+            "java_debugger",
             {
                 "action": "wait_event",
                 "wait_mode": "arm",
@@ -985,14 +985,13 @@ def test_http_trigger_validation_errors_do_not_echo_sensitive_values() -> None:
             json.dumps(header_payload)
             + str(invalid_header.content[0].text)
         )
-        assert header_payload["argument"] == "http_trigger.headers.<header>"
-        assert header_payload["validation_rule"] == "type"
-        assert header_payload["expected"] == "string"
+        assert header_payload["argument"] == "http_trigger.headers"
+        assert header_payload["issues"][0]["expected"] == {"type":"string"}
         assert header_name_secret not in header_output
         assert header_value_secret not in header_output
 
         invalid_url = await boundary.call_tool(
-            "java_runtime",
+            "java_debugger",
             {
                 "action": "wait_event",
                 "wait_mode": "arm",
@@ -1010,13 +1009,13 @@ def test_http_trigger_validation_errors_do_not_echo_sensitive_values() -> None:
         url_payload = dict(invalid_url.structuredContent or {})
         url_output = json.dumps(url_payload) + str(invalid_url.content[0].text)
         assert url_payload["argument"] == "http_trigger.url"
-        assert url_payload["validation_rule"] == "maxLength"
+        assert url_payload["issues"][0]["expected"] == {"maxLength":2048}
         assert url_secret not in url_output
         assert "http://127.0.0.1/" not in url_output
 
         body_secret = "BODY_SECRET_VALUE"
         invalid_body = await boundary.call_tool(
-            "java_runtime",
+            "java_debugger",
             {
                 "action": "wait_event",
                 "wait_mode": "arm",
@@ -1092,7 +1091,7 @@ def test_runtime_terminal_result_cancels_unobservable_http_client_wait() -> None
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool(
+            armed = await boundary._call_tool(
                 "java_runtime",
                 _arm_arguments(url),
             )
@@ -1102,7 +1101,7 @@ def test_runtime_terminal_result_cancels_unobservable_http_client_wait() -> None
                     await anyio.sleep(0.005)
             dispatcher.finish_wait.set()
 
-            terminal = await boundary.call_tool(
+            terminal = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -1177,7 +1176,7 @@ def test_http_trigger_does_not_follow_redirects() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool("java_runtime", _arm_arguments(url))
+            armed = await boundary._call_tool("java_runtime", _arm_arguments(url))
             wait_handle = str(armed.structuredContent["wait_handle"])
             with anyio.fail_after(1):
                 while paths != ["/trigger"]:
@@ -1185,7 +1184,7 @@ def test_http_trigger_does_not_follow_redirects() -> None:
             await anyio.sleep(0.05)
             assert paths == ["/trigger"]
 
-            waiting = await boundary.call_tool(
+            waiting = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -1196,7 +1195,7 @@ def test_http_trigger_does_not_follow_redirects() -> None:
             )
             assert waiting.structuredContent["status"] == "waiting"
             assert waiting.structuredContent["http_trigger"]["http_status"] == 302
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {"action": "cleanup_debug_state"},
             )
@@ -1226,7 +1225,7 @@ def test_http_trigger_is_rejected_outside_blocking_or_arm_mode() -> None:
                 },
             },
         ):
-            result = await boundary.call_tool("java_runtime", arguments)
+            result = await boundary._call_tool("java_runtime", arguments)
             assert result.isError is True
             assert result.structuredContent["error_code"] == (
                 "INVALID_WAIT_ARGUMENTS"
@@ -1240,7 +1239,7 @@ def test_only_one_await_call_can_own_a_wait_handle() -> None:
     boundary = RuntimeMCPBoundary(dispatcher)
 
     async def scenario() -> None:
-        armed = await boundary.call_tool(
+        armed = await boundary._call_tool(
             "java_runtime",
             {"action": "wait_event", "wait_mode": "arm", "timeout": 5},
         )
@@ -1248,7 +1247,7 @@ def test_only_one_await_call_can_own_a_wait_handle() -> None:
         first_result: list[dict[str, Any]] = []
 
         async def first_await() -> None:
-            result = await boundary.call_tool(
+            result = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -1268,7 +1267,7 @@ def test_only_one_await_call_can_own_a_wait_handle() -> None:
                 while not control.await_in_progress:
                     await anyio.sleep(0.005)
 
-            duplicate = await boundary.call_tool(
+            duplicate = await boundary._call_tool(
                 "java_runtime",
                 {
                     "action": "wait_event",
@@ -1282,7 +1281,7 @@ def test_only_one_await_call_can_own_a_wait_handle() -> None:
             assert duplicate.structuredContent["error_code"] == (
                 "WAIT_HANDLE_IN_USE"
             )
-            await boundary.call_tool(
+            await boundary._call_tool(
                 "java_runtime",
                 {"action": "cleanup_debug_state"},
             )
@@ -1305,7 +1304,7 @@ def test_shutdown_cancels_http_client_wait_and_runtime_waiter() -> None:
         boundary = RuntimeMCPBoundary(dispatcher)
 
         async def scenario() -> None:
-            armed = await boundary.call_tool(
+            armed = await boundary._call_tool(
                 "java_runtime",
                 _arm_arguments(url),
             )

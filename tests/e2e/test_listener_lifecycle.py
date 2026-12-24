@@ -1,4 +1,5 @@
 """Declared listeners run in the test JVM, not in the compiler or live application."""
+from java_support import fixture_call
 import os
 import shutil
 import subprocess
@@ -107,40 +108,40 @@ def test_provider_and_spi_listeners_across_test_launch_and_restart(tmp_path, sys
                     return await run(session, root, ["example.ReadyTest" + suffix], timeout=30)
 
                 async def app_call(action, **args):
-                    return await call_workflow(session, "java_application", dict(action=action, timeout=30, **args))
+                    return await call_workflow(session, "app", dict(action=action, timeout=30, **args))
 
                 try:
                     fresh = await check()
                     assert fresh.get("passed_count") == 1 and fresh["passed"], fresh
-                    assert fresh["framework"] == "testng" and not fresh.get("compile_backend")
+                    assert fresh["framework"] == "testng" and fresh["environment"]["backend"] == "jdt"
                     if reopen:
-                        assert fresh["compiled_source_count"] == 0
+                        assert fresh["compiled"] == 0
                         if system == "gradle":
                             assert events.read_text() == scheduled
                     warm = await check("#needsListener")
-                    assert warm.get("passed") and warm["compiled_source_count"] == 0, warm
+                    assert warm.get("passed") and warm["compiled"] == 0, warm
                     for row in (fresh, warm):
                         for token in ("AFTER:needsListener", "SESSION-END", "SPI-END", "REPORTED:1"):
                             assert row["output"].count(token) == 1, row
                     launched = await app_call("launch", project_path=str(root), main_class="example.App",
                                               ready_port=port, jdwp_port=reserve_local_port())
                     assert launched.get("startup_state") == "ready" and http() == "A", launched
-                    assert launched["fast_update"]["strategy"] == "jdt_incremental"
+                    assert launched["environment"]["backend"] == "jdt"
                     if reopen:
                         return
                     before = events.read_text() if events.exists() else ""
                     original = trace.read_text()
                     trace.write_text(original.replace("m.getTestMethod().getMethodName()", '"changed"'))
                     red = await check()
-                    assert red.get("failed_count") == 1 and red.get("compiled_source_count") == 1, red
+                    assert red.get("failed") == 1 and red.get("compiled") == 1, red
                     assert http() == "A"
                     trace.write_text(original)
                     assert (await check())["passed"]
                     saved = app.read_text()
                     app.write_text(saved.replace("return Character", 'if(true) return "B"; return Character'))
-                    assert (await check())["failed_count"] == 1 and http() == "A"
+                    assert (await check())["failed"] == 1 and http() == "A"
                     update = await app_call("restart")
-                    assert update.get("apply_method") == "hotswap" and http() == "B", update
+                    assert update.get("method") == "hotswap" and http() == "B", update
                     app.write_text(saved)
                     assert (await check())["passed"] and http() == "B"
                     restart = await app_call("restart", hotswap=False)
@@ -156,7 +157,7 @@ def test_provider_and_spi_listeners_across_test_launch_and_restart(tmp_path, sys
                     config.write_text(setup)
                     assert (await check()).get("passed")
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario, False)
     scheduled = events.read_text() if events.exists() else ""

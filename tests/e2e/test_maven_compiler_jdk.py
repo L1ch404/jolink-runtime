@@ -1,4 +1,5 @@
 """A Maven JVM, the two compilers and the application/test JVMs need not coincide."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -81,14 +82,14 @@ def test_maven_compiler_jdk_is_shared_by_launch_and_test(tmp_path, selection):
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def check():
-                    return await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]),
+                    return await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]),
                                                tmp_path / "calls.jsonl")
                 try:
                     first = await check()
-                    assert first.get("passed") and first.get("compiled_source_count") == 2, first
-                    result = await call_workflow(session, "java_fast_test",
+                    assert first.get("passed") and first.get("compiled") == 2, first
+                    result = await call_workflow(session, "tests",
                         dict(action="result", test_run_id=first["test_run_id"]), tmp_path / "calls.jsonl")
-                    facts = result["compile_details"]["environment"]
+                    facts = result["environment"]
                     assert facts["build_jdk"]["major"] == facts["build_jvm"]["major"] == 11
                     assert facts["main"]["compiler_jdk"] == (11 if split else 17)
                     assert facts["test"]["compiler_jdk"] == 17
@@ -108,16 +109,16 @@ def test_maven_compiler_jdk_is_shared_by_launch_and_test(tmp_path, selection):
                     for _, name, major in expected:
                         output = next(cache.rglob("bin/example/" + name + ".class"))
                         assert int.from_bytes(output.read_bytes()[6:8], "big") == major
-                    assert (await check())["compiled_source_count"] == 0
-                    app = await call_workflow(session, "java_application", dict(common, action="launch",
+                    assert (await check())["compiled"] == 0
+                    app = await call_workflow(session, "app", dict(common, action="launch",
                         main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()), tmp_path / "calls.jsonl")
                     assert app.get("startup_state") == "ready", app
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                         assert response.read() == b"A"
                     source.write_text(source.read_text().replace("Character.toString((char)s.read())", '"B"'))
-                    restart = await call_workflow(session, "java_application", dict(action="restart", hotswap=False),
+                    restart = await call_workflow(session, "app", dict(action="restart", hotswap=False),
                                                   tmp_path / "calls.jsonl")
-                    assert restart.get("ok") and restart.get("compiled_source_count") == 1, restart
+                    assert restart.get("ok") and restart.get("compiled") == 1, restart
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                         assert response.read() == b"B"
                     if selection == "inline":
@@ -126,14 +127,14 @@ def test_maven_compiler_jdk_is_shared_by_launch_and_test(tmp_path, selection):
                         tc.write_text("<toolchains/>")
                         failed = await check()
                         assert failed.get("error_code") == "FAST_COMPILE_JDK_INCOMPATIBLE", failed
-                        failed = await call_workflow(session, "java_application",
+                        failed = await call_workflow(session, "app",
                             dict(action="restart", hotswap=False), tmp_path / "calls.jsonl")
                         assert failed.get("error_code") == "FAST_COMPILE_JDK_INCOMPATIBLE", failed
                         tools(java17)
                         source.write_text(source.read_text().replace('return "B";', 'return "A";'))
                         assert (await check()).get("passed")
                 finally:
-                    await session.call_tool("java_application", {"action":"stop"})
+                    await fixture_call(session, "app", {"action":"stop"})
 
     anyio.run(run)
 
@@ -161,30 +162,30 @@ def test_only_active_custom_compiler_uses_maven(tmp_path):
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def check():
-                    return await call_workflow(session, "java_fast_test", dict(common, tests=["example.ReadyTest"]),
+                    return await call_workflow(session, "tests", dict(common, tests=["example.ReadyTest"]),
                                                tmp_path / "calls.jsonl")
 
                 try:
                     first = await check()
-                    assert first.get("passed") and first.get("compiled_source_count") == 2, first
-                    app = await call_workflow(session, "java_application", dict(common, action="launch",
+                    assert first.get("passed") and first.get("compiled") == 2, first
+                    app = await call_workflow(session, "app", dict(common, action="launch",
                         main_class="example.App", ready_port=port, jdwp_port=reserve_local_port()), tmp_path / "calls.jsonl")
                     assert app.get("startup_state") == "ready" and not executed.exists(), app
                     pom.write_text(config.replace("<fork>false", "<fork>true"))
                     result = await check()
-                    assert result.get("passed") and result.get("compile_backend") == "maven_native", result
+                    assert result.get("passed") and result.get("environment", {}).get("backend") == "maven_native", result
                     assert executed.is_file()
                     executed.unlink()
                     # The preceding native test already built A. Force a real
                     # source change so Maven must invoke the launcher again.
                     source.write_text(source.read_text().replace("Character.toString((char)s.read())", '"B"'))
-                    restart = await call_workflow(session, "java_application", dict(action="restart", hotswap=False),
+                    restart = await call_workflow(session, "app", dict(action="restart", hotswap=False),
                                                   tmp_path / "calls.jsonl")
-                    assert restart.get("ok") and restart.get("compile_backend") == "maven_native", restart
+                    assert restart.get("ok") and restart.get("environment", {}).get("backend") == "maven_native", restart
                     assert executed.is_file()
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                         assert response.read() == b"B"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)

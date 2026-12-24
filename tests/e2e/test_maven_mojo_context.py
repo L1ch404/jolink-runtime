@@ -1,4 +1,5 @@
 """A non-Javadoc Mojo exercises native direct/transitive dependencies and parameter defaults."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -131,17 +132,17 @@ def test_mojo_context_and_default_inputs_across_test_launch_restart(tmp_path,pac
                 async with open_mcp_session(log,environment=env) as s:
                     async def call(tool,**args):
                         result=await call_workflow(s,tool,args,tmp_path/'calls.jsonl')
-                        if tool=='java_fast_test' and result.get('test_run_id'):
-                            result=dict((await s.call_tool(tool,{'action':'result','test_run_id':result['test_run_id']})).structuredContent)
+                        if tool=="tests" and result.get('test_run_id'):
+                            result=dict((await fixture_call(s, tool,{'action':'result','test_run_id':result['test_run_id']})).structuredContent)
                         return result
                     async def test(ok=True):
-                        result=await call('java_fast_test',**common,tests=['example.ReadyTest'])
+                        result=await call("tests",**common,tests=['example.ReadyTest'])
                         assert result.get('passed') is ok,result
                         return result
                     try:
                         first=await test()
                         # Maven packages only the producer; the app stays on JDT.
-                        assert not first.get('compile_backend'), first
+                        assert first["environment"]["backend"] == "jdt", first
                         world = next((tmp_path / "cache/jolink-runtime/fast-test").glob("*/build-world.json"))
                         modules = json.loads(world.read_text())["world"]["modules"]
                         artifacts = next(m for m in modules if Path(m["module_root"]) == app).get("prepared_artifacts", {})
@@ -149,18 +150,18 @@ def test_mojo_context_and_default_inputs_across_test_launch_restart(tmp_path,pac
                         if package_goal:
                             with zipfile.ZipFile(artifacts[str(lib)]) as jar:
                                 assert "context.txt" in jar.namelist()
-                        warm=await test();assert warm.get('compiled_source_count')==0,warm
-                        launch=await call('java_application',**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
+                        warm=await test();assert warm.get('compiled')==0,warm
+                        launch=await call("app",**common,action='launch',main_class='example.App',ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get('ok') and http()==('B' if reopened else 'A'),launch
                         if not reopened:
                             # Only the file reached via a missing property's default changes.
                             spec.write_text('B');expected.write_text('B')
                             await test();assert http()=='A'
-                            r=await call('java_application',action='restart',timeout=30)
+                            r=await call("app",action='restart',timeout=30)
                             assert r.get('ok') and http()=='B',r
                             spec.write_text('broken');await test(False);assert http()=='B'
                             spec.write_text('B');await test()
-                        r=await call('java_application',action='restart',hotswap=False,timeout=30)
+                        r=await call("app",action='restart',hotswap=False,timeout=30)
                         assert r.get('ok') and http()=='B',r
-                    finally:await s.call_tool('java_application',{'action':'stop'})
+                    finally:await fixture_call(s, "app",{'action':'stop'})
     anyio.run(scenario)

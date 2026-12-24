@@ -1,5 +1,6 @@
 """Actual MCP/JVM redefine latency, not a mocked successful HotSwap."""
 
+from java_support import fixture_call
 import json
 import subprocess
 import urllib.request
@@ -85,7 +86,7 @@ public class SlowAgent {
 
                 async def call(tool, arguments):
                     return dict(
-                        (await session.call_tool(tool, arguments)).structuredContent
+                        (await fixture_call(session, tool, arguments)).structuredContent
                         or {}
                     )
 
@@ -93,7 +94,7 @@ public class SlowAgent {
                     with anyio.fail_after(100):
                         while True:
                             state = await call("java_status", {"action": "status", "details": True})
-                            assert state.get("launch_phase") != "failed", json.dumps(
+                            assert state["app"].get("launch_phase") != "failed", json.dumps(
                                 state
                             )
                             if predicate(state):
@@ -102,7 +103,7 @@ public class SlowAgent {
 
                 try:
                     accepted = await call(
-                        "java_application",
+                        "app",
                         {
                             "action": "launch",
                             "project_path": str(project),
@@ -114,15 +115,15 @@ public class SlowAgent {
                     )
                     assert accepted["ok"], accepted
                     await poll(
-                        lambda state: state.get("launch_phase") == "runtime_active"
+                        lambda state: state["app"].get("launch_phase") == "runtime_active"
                     )
                     assert await anyio.to_thread.run_sync(response) == b"1"
                     source.write_text(original.replace("return 1", "return 2"))
                     accepted = await call(
-                        "java_application",
+                        "app",
                         {"action": "restart", "timeout": 0},
                     )
-                    assert accepted["status"] == "restart_started", accepted
+                    assert accepted["status"] == "updating", accepted
                     state = await poll(
                         lambda state: (
                             (state.get("last_reload") or {}).get("reload_id")
@@ -141,10 +142,10 @@ public class SlowAgent {
                         archived = json.loads(path.read_text(encoding="utf-8"))
                         assert archived["operation_id"] == accepted["reload_id"]
                         assert archived["diagnostic"]["applied"] is None
-                        assert result["total_ms"] - result["compile_total_ms"] >= 29000
+                        assert result["elapsed_ms"] - result["timing_ms"]["compile"] >= 29000
                     else:
                         assert result["applied"] is True, result
-                        assert result["apply_method"] == "hotswap"
+                        assert result["method"] == "hotswap"
                         assert "diagnostic" not in result
                     # Timing out does not cancel the real JVM command. Verify
                     # success/unknown against actual fresh requests in both cases.
@@ -156,7 +157,7 @@ public class SlowAgent {
                         assert state["last_reload"]["applied"] is None
                         assert state["last_reload"]["diagnostic"]["diagnostic_file"] == str(path)
                 finally:
-                    assert (await call("java_application", {"action": "stop"}))["ok"]
+                    assert (await call("app", {"action": "stop"}))["ok"]
                     source.write_text(original)
 
     anyio.run(scenario)

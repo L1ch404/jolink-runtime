@@ -10,7 +10,7 @@ from ..core.models import RuntimeAction
 WAIT_NEXT_STEP = (
     "The task is still running in the background. Choose a suitable waiting "
     "interval based on its current stage; you can use sleep or PowerShell "
-    "Start-Sleep before calling java_status(action='status'). Avoid rapid "
+    "Start-Sleep before calling java_status. Avoid rapid "
     "repeated queries and do not submit this task again."
 )
 _LAUNCH_FINISHED = {"runtime_active", "completed", "failed", "cancelled", "stopped"}
@@ -36,7 +36,7 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 return None
         return ApplicationWait(
             pending=lambda: not attempt.done.is_set(),
-            result=attempt.run_response,
+            result=attempt.snapshot,
         )
     if action not in {"launch", "restart"}:
         return None

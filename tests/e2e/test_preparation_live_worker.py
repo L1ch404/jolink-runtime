@@ -1,4 +1,5 @@
 """Preparation refresh keeps a live compiler, including generated-source/error deltas."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -66,33 +67,33 @@ public class ReadyTest {@org.junit.Test public void verify()throws Exception {
                 async with open_mcp_session(log,environment=env) as session:
                     async def call(tool,**args): return await call_workflow(session,tool,args,tmp_path/"calls.jsonl")
                     async def test(ok=True):
-                        result=await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                        result=await call("tests",**common,tests=["example.ReadyTest"])
                         assert result.get("passed") is ok,result
                         return result
                     async def restart(value=None,ok=True,**args):
-                        result=await call("java_application",action="restart",timeout=30,**args)
+                        result=await call("app",action="restart",timeout=30,**args)
                         assert result.get("ok") is ok,result
                         if ok: assert http()==value,result
                         return result
                     try:
                         initial=await test()
-                        if reopened: assert initial["compiled_source_count"]==0,initial
-                        launch=await call("java_application",**common,action="launch",main_class="example.App",
+                        if reopened: assert initial["compiled"]==0,initial
+                        launch=await call("app",**common,action="launch",main_class="example.App",
                                           ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get("ok") and http()==("G3/C" if reopened else "G1/A"),launch
                         pids=workers();assert len(pids)==2,pids
-                        warm=await test();assert warm["compiled_source_count"]==0 and "bootstrap_ms" not in warm,warm
+                        warm=await test();assert warm["compiled"]==0 and "bootstrap" not in warm.get("timing_ms", {}),warm
                         if reopened:
                             await restart("G3/C",hotswap=False)
                             assert workers()==pids
                             continue
                         source.write_text(source.read_text().replace('return "A";','return "B";'))
                         expected.write_text("G1/B")
-                        result=await test();assert result["compiled_source_count"]==1,result
+                        result=await test();assert result["compiled"]==1,result
                         assert workers()==pids and http()=="G1/A"
                         result=await restart("G1/B")
-                        status=dict((await session.call_tool("java_status",{"action":"status"})).structuredContent)
-                        assert result["apply_method"]=="hotswap" and status["pid"]==launch["pid"],result
+                        status=dict((await fixture_call(session, "java_status",{"action":"status"})).structuredContent)
+                        assert result["method"]=="hotswap" and status["app"]["pid"]==launch["pid"],result
                         assert workers()==pids
 
                         origin.write_text("G2");expected.write_text("G2/B")
@@ -113,9 +114,9 @@ public class ReadyTest {@org.junit.Test public void verify()throws Exception {
                         expected.write_text("G3/C")
                         await test();await restart("G3/C");assert workers()==pids
                         await restart("G3/C",hotswap=False);assert workers()==pids
-                        warm=await test();assert warm["compiled_source_count"]==0 and "bootstrap_ms" not in warm,warm
+                        warm=await test();assert warm["compiled"]==0 and "bootstrap" not in warm.get("timing_ms", {}),warm
                     finally:
-                        await session.call_tool("java_application",{"action":"stop"})
+                        await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)
 
 
@@ -142,31 +143,31 @@ def test_preparation_changing_compiler_configuration_replaces_worker(tmp_path):
             async with open_mcp_session(log,environment=env) as s:
                 async def call(tool,**args):
                     result=await call_workflow(s,tool,args,tmp_path/"calls.jsonl")
-                    if tool=="java_fast_test" and result.get("test_run_id"):
-                        result=dict((await s.call_tool(tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
+                    if tool=="tests" and result.get("test_run_id"):
+                        result=dict((await fixture_call(s, tool,{"action":"result","test_run_id":result["test_run_id"]})).structuredContent)
                     return result
                 try:
-                    tested=await call("java_fast_test",**common,tests=["example.ReadyTest"])
+                    tested=await call("tests",**common,tests=["example.ReadyTest"])
                     assert tested.get("passed"),tested
-                    launched=await call("java_application",**common,action="launch",main_class="example.App",
+                    launched=await call("app",**common,action="launch",main_class="example.App",
                                         ready_port=port,jdwp_port=reserve_local_port())
                     assert launched.get("ok") and http()=="A",launched
                     flag.write_text("maven.compiler.parameters=true\n")
-                    started=dict((await s.call_tool("java_application",{"action":"restart","timeout":0})).structuredContent)
-                    assert started.get("status")=="restart_started",started
+                    started=dict((await fixture_call(s, "app",{"action":"restart","timeout":0})).structuredContent)
+                    assert started.get("status")=="updating",started
                     deadline=anyio.current_time()+25
                     while True:
-                        status=dict((await s.call_tool("java_status",{"action":"status","details":True})).structuredContent)
+                        status=dict((await fixture_call(s, "java_status",{"action":"status","details":True})).structuredContent)
                         restarted=status.get("last_reload") or {}
                         if restarted.get("reload_id")==started["reload_id"] and restarted.get("stage") in {"succeeded","failed"}: break
                         assert anyio.current_time()<deadline,status
                         await anyio.sleep(.1)
                     assert restarted.get("ok") and http()=="A",restarted
-                    assert restarted["apply_method"]=="restart" and restarted["pid"]!=launched["pid"],restarted
+                    assert restarted["method"]=="restart" and restarted["pid"]!=launched["pid"],restarted
                     assert restarted.get("restart_reason")=="BUILD_WORLD_CHANGED",restarted
-                    tested=await call("java_fast_test",**common,tests=["example.ReadyTest"])
-                    assert tested.get("passed") and tested["compiled_source_count"]>0,tested
-                    warm=await call("java_fast_test",**common,tests=["example.ReadyTest"])
-                    assert warm["compiled_source_count"]==0 and "bootstrap_ms" not in warm,warm
-                finally:await s.call_tool("java_application",{"action":"stop"})
+                    tested=await call("tests",**common,tests=["example.ReadyTest"])
+                    assert tested.get("passed") and tested["compiled"]>0,tested
+                    warm=await call("tests",**common,tests=["example.ReadyTest"])
+                    assert warm["compiled"]==0 and "bootstrap" not in warm.get("timing_ms", {}),warm
+                finally:await fixture_call(s, "app",{"action":"stop"})
     anyio.run(scenario)

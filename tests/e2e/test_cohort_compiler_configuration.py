@@ -98,24 +98,24 @@ compileJava.dependsOn('generateDomain')
                 async with open_mcp_session(log, environment=env) as session:
                     async def call(tool, args):
                         result = await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-                        if tool == "java_fast_test" and not result.get("ok", True) and result.get("test_run_id"):
+                        if tool == "tests" and not result.get("ok", True) and result.get("test_run_id"):
                             result = await call_workflow(session, tool, dict(action="result", test_run_id=result["test_run_id"]), tmp_path / "calls.jsonl")
                         return result
                     async def test():
-                        return await call("java_fast_test", dict(common, tests=["example.ReadyTest"]))
+                        return await call("tests", dict(common, tests=["example.ReadyTest"]))
                     try:
                         first = await test()
                         assert first.get("passed") is True, first
                         assert first.get("tests") == (2 if mode == "jupiter-mixed" else 1), first
                         warm = await test()
                         assert warm.get("passed") is True, warm
-                        assert warm.get("compiled_source_count") == 0, warm
+                        assert warm.get("compiled") == 0, warm
                         if strict:
                             for result in (first, warm):
                                 assert result.get("skipped_compiler_checks") == [check], result
                                 assert any("Warnings were not treated as errors" in w for w in result["warnings"])
-                                assert not result.get("compile_backend")
-                        started = await call("java_application", dict(common, action="launch", main_class="example.App",
+                                assert result["environment"]["backend"] == "jdt"
+                        started = await call("app", dict(common, action="launch", main_class="example.App",
                             ready_port=port, jdwp_port=reserve_local_port()))
                         assert started.get("ok") is True and http() == ("B" if reopened else "A"), started
                         if strict:
@@ -127,13 +127,13 @@ compileJava.dependsOn('generateDomain')
                             warning.write_text('package example; class Warning { java.util.List raw; }')
                             warned = await test()
                             assert warned["passed"] and warned["skipped_compiler_checks"] == [check], warned
-                            restart = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                            restart = await call("app", dict(action="restart", hotswap=False, timeout=30))
                             assert restart.get("ok") and http() == "A", restart
                             assert any(check in w for w in restart["warnings"]), restart
                             warning.write_text('package example; class Warning { MissingType broken; }')
                             failed = await test()
                             assert failed.get("error_code") == "JDT_TEST_COMPILE_FAILED", failed
-                            restart = await call("java_application", dict(action="restart", hotswap=False, timeout=30))
+                            restart = await call("app", dict(action="restart", hotswap=False, timeout=30))
                             assert restart.get("error_code") == "JDT_COMPILE_FAILED", restart
                             assert http() == "A"  # No failed compiler output published to the running application.
                             warning.write_text('package example; class Warning { java.util.List raw; }')
@@ -146,11 +146,11 @@ compileJava.dependsOn('generateDomain')
                         changed = await test()
                         assert changed.get("passed") is True, changed
                         assert http() == "A", "Fast Test must not update the running application"
-                        restarted = await call("java_application", dict(action="restart", hotswap=strict, timeout=30))
+                        restarted = await call("app", dict(action="restart", hotswap=strict, timeout=30))
                         assert restarted.get("ok") is True and http() == "B", restarted
                         if strict:
-                            assert restarted["apply_method"] == "hotswap"
+                            assert restarted["method"] == "hotswap"
                             assert any(check in w for w in restarted["warnings"]), restarted
                     finally:
-                        await call("java_application", dict(action="stop"))
+                        await call("app", dict(action="stop"))
     anyio.run(scenario)

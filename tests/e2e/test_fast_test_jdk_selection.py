@@ -1,5 +1,6 @@
 """Real MCP: separate build/test JVMs, persistent reuse and per-run precedence."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -111,17 +112,17 @@ def test_jvm_failure_keeps_current_build_and_runtime_choices(tmp_path, system):
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 try:
-                    await call_workflow(session, "java_application", dict(action="launch",
+                    await call_workflow(session, "app", dict(action="launch",
                         project_path=str(root), main_class="example.App", ready_port=reserve_local_port(),
                         jdwp_port=reserve_local_port(), java_home=homes[8], build_java_home=homes[17]))
                     status = await call_workflow(session, "java_status", dict(action="status", details=True))
-                    error = status["launch_error"]
+                    error = status["app"]
                     assert error["exit_code"] == 22, error
-                    info = error["compile_details"]["environment"]
+                    info = error["diagnostic"]["environment"]
                     assert info["build_jdk"]["major"] == info["build_jvm"]["major"] == 17
                     assert info["application_jvm"]["major"] == 8
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -150,26 +151,26 @@ def test_default_build_jdk_changes_across_mcp_processes(tmp_path, system, origin
                 async with open_mcp_session(log, environment=current) as session:
                     result = await run(session, root, ["example.ReadyTest"])
                     assert result["passed"] and f"test-jdk={version}" in result["output"], result
-                    assert (result["compiled_source_count"] == 0) == (reason == "disk")
+                    assert (result["compiled"] == 0) == (reason == "disk")
                     try:
-                        launch = await call_workflow(session, "java_application", dict(
+                        launch = await call_workflow(session, "app", dict(
                             action="launch", project_path=str(root), main_class="example.App",
                             app_args=[str(port), "check"], ready_port=port, jdwp_port=reserve_local_port()))
                         assert launch["startup_state"] == "ready" and http_response(port)[0] == version, launch
                         status = await call_workflow(session, "java_status", dict(action="status", details=True))
-                        for details in (result["compile_details"], status["compile_details"]):
+                        for details in (result["environment"], status["app"]["environment"]):
                             assert details["cache_reason"] == reason
                             assert details["probe_cache_reused"] == (reason == "disk")
-                            info = details["environment"]
+                            info = details
                             assert info["build_jdk"]["source"] == origin
                             assert info["build_jdk"]["major"] == info["build_jvm"]["major"] == major
                             assert info["main"]["target_jdk"] == major
                             assert info["main"]["target"] == 8
-                        restart = await call_workflow(session, "java_application", dict(
+                        restart = await call_workflow(session, "app", dict(
                             action="restart", hotswap=False, timeout=30))
                         assert restart["applied"] and http_response(port)[0] == version, restart
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -205,7 +206,10 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
         oracle.write_text(
             f"{homes[expected_test]}\n{homes[build]}\n{value}\n", encoding="utf-8"
         )
-        args = {} if legacy else {"build_java_home": homes[build]}
+        args = {} if legacy and not test else {"build_java_home": homes[build]}
+        if not test:
+            await session.call_tool("java_project_config", {"project_path":str(root),"scope":"session",
+                "reset":["test_jdk_home","build_jdk_home"] if legacy else ["test_jdk_home"]})
         if test:
             args["java_home"] = homes[test]
         result = await run(session, root, ["example.ReadyTest"], **args)
@@ -214,19 +218,19 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
         assert "ignored_arguments" not in result
         expected_version = "1.8" if expected_test == 8 else str(expected_test)
         assert "test-jdk=" + expected_version in result["output"], result
-        env_info = result["compile_details"]["environment"]
+        env_info = result["environment"]
         assert env_info["build_jdk"]["source"] == (
-            ("java_home" if test else "JAVA_HOME") if legacy else "build_java_home"
+            "JAVA_HOME" if legacy and not test else "build_java_home"
         )
         assert env_info["build_jdk"]["major"] == env_info["build_jvm"]["major"] == build
         assert env_info["test_jvm"]["started"] and env_info["test_jvm"]["major"] == expected_test
         assert env_info["main"]["compiler_jdk"] == env_info["test"]["compiler_jdk"] == build
-        assert env_info["worker_java"]["major"] == 21
+        assert "worker_java" not in env_info
         if multi:
-            assert len(env_info["modules"]) >= 2
-        if "freshness_ms" in result:
-            assert result["compile_details"]["cache_reason"] == "memory"
-            assert "worker_start" not in result["compile_details"].get("timing_ms", {})
+            assert env_info["module_count"] >= 2
+        if "freshness" in result.get("timing_ms", {}):
+            assert result["environment"]["cache_reason"] == "memory"
+            assert "worker_start" not in result.get("timing_ms", {})
         if test:
             assert env_info["test_jvm"]["source"] == "java_home"
         elif explicit_project_jvm:
@@ -248,31 +252,31 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
                     for version in [17, *([21] if 21 in homes else []), None, 8]:
                         result = await verify(session, 17, version)
                         assert (
-                            result["compiled_source_count"] == 0
-                            and "freshness_ms" in result
+                            result["compiled"] == 0
+                            and "freshness" in result.get("timing_ms", {})
                         ), result
                         assert classes() == stamps and world().read_bytes() == model
                 async with open_mcp_session(log, environment=env) as session:
                     # Change only the Runner JDK across MCP process lifetimes.
                     result = await verify(session, 17, 17)
                     assert (
-                        result["compiled_source_count"] == 0 and classes() == stamps
+                        result["compiled"] == 0 and classes() == stamps
                     ), result
                     result = await verify(session, 17)
-                    assert result["compiled_source_count"] == 0 and classes() == stamps
+                    assert result["compiled"] == 0 and classes() == stamps
                     source.write_text(
                         source.read_text().replace("return ", "return 1+")
                     )
                     result = await verify(session, 17, 8, value=43)
-                    assert result["compiled_source_count"] > 0, result
+                    assert result["compiled"] > 0, result
                     # Change the actual build JDK: re-export resources/model, no stale reuse.
                     await verify(session, 8, 8, value=43)
                     await verify(session, 8, value=43)
                     # Legacy one-parameter calls still choose the preparation JDK too.
                     result = await verify(session, 8, 8, value=43, legacy=True)
                     assert (
-                        result["compiled_source_count"] == 0
-                        and "freshness_ms" in result
+                        result["compiled"] == 0
+                        and "freshness" in result.get("timing_ms", {})
                     )
                     # Neither explicit bad path may silently fall back to another JDK.
                     for key in ("java_home", "build_java_home"):
@@ -281,12 +285,12 @@ def test_separate_build_and_test_jdks_reuse_and_reopen(
                             "build_java_home": homes[8],
                             key: str(tmp_path / "missing JDK"),
                         }
-                        bad = await call_workflow(session, "java_fast_test", {
+                        bad = await call_workflow(session, "tests", {
                             "project_path": str(root), "tests": ["example.ReadyTest"], **args,
                         })
                         evidence.append(bad)
                         assert not bad["ok"] and bad["error_code"] == "JAVA_TOOLCHAIN_NOT_FOUND", bad
-                        assert bad["argument"] == key and args[key] in bad["error"]
+                        assert bad["argument"] == {"java_home":"test_jdk_home","build_java_home":"build_jdk_home"}[key] and args[key] in bad["error"]
                         assert bad["diagnostic"]["category"] == "environment" and "test_run_id" not in bad
                         await verify(session, 8, 8, value=43)
                     # Both omitted: no sticky values from previous calls.
@@ -349,7 +353,7 @@ def test_incompatible_test_jvm_fails_then_reuses_compiled_outputs(tmp_path, syst
                     java_home=homes[17],
                 )
                 assert (
-                    recovered.get("passed") and recovered["compiled_source_count"] == 0
+                    recovered.get("passed") and recovered["compiled"] == 0
                 ), recovered
                 assert before == {
                     str(p): p.stat().st_mtime_ns

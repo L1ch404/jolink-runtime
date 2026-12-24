@@ -1,5 +1,6 @@
 """Native Gradle evaluation must not be cached under a later configuration."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -116,7 +117,7 @@ def test_gradle_configuration_edit_during_probe_is_not_published(tmp_path, entry
             return response.read().decode("utf-8")
 
     async def call(session, tool, args):
-        result = dict((await session.call_tool(tool, args)).structuredContent)
+        result = dict((await fixture_call(session, tool, args)).structuredContent)
         with (tmp_path / "calls.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(dict(tool=tool, arguments=args, result=result), ensure_ascii=False) + "\n")
         return result
@@ -126,20 +127,20 @@ def test_gradle_configuration_edit_during_probe_is_not_published(tmp_path, entry
             if kind == "test":
                 while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                     await anyio.sleep(.1)
-                    result = await call(session, "java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                    result = await call(session, "tests", dict(action="result", test_run_id=result["test_run_id"]))
             else:
                 while result.get("launch_phase") not in {"runtime_active", "failed", "cancelled"} and result.get("ok"):
                     await anyio.sleep(.1)
-                    result = await call(session, "java_status", dict(action="status", details=True))
+                    result = (await call(session, "java_status", dict(action="status", details=True)))["app"]
         return result
 
     async def tests(session):
-        result = await settled(session, await call(session, "java_fast_test", test), "test")
+        result = await settled(session, await call(session, "tests", test), "test")
         assert result.get("passed") and result.get("tests") == 1, result
         return result
 
     async def start(session):
-        result = await settled(session, await call(session, "java_application", launch), "launch")
+        result = await settled(session, await call(session, "app", launch), "launch")
         assert result.get("startup_state") == "ready", result
         assert http() == "true"
         return result
@@ -164,7 +165,7 @@ def test_gradle_configuration_edit_during_probe_is_not_published(tmp_path, entry
         with (tmp_path / "first-mcp.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    tool = "java_fast_test" if entry == "test" else "java_application"
+                    tool = "tests" if entry == "test" else "app"
                     rejected = await raced_request(session, tool, test if entry == "test" else launch, entry)
                     observations["raced"] = rejected
                     (tmp_path / "observations.json").write_text(json.dumps(observations, indent=2))
@@ -172,43 +173,43 @@ def test_gradle_configuration_edit_during_probe_is_not_published(tmp_path, entry
                     error = rejected if "retryable" in rejected else rejected.get("launch_error", {})
                     assert error.get("retryable") is True, rejected
                     # No poisoned Build World may be published before retrying.
-                    assert rejected.get("compiled_source_count", 0) == 0, rejected
+                    assert rejected.get("compiled", 0) == 0, rejected
                     assert not list((tmp_path / "cache").rglob("build-world.json"))
                     if entry == "test":
                         observations["retry"] = await tests(session)
-                        assert (await tests(session))["compiled_source_count"] == 0
+                        assert (await tests(session))["compiled"] == 0
                         await start(session)
                     else:
                         observations["retry"] = await start(session)
                         await tests(session)
-                        assert (await tests(session))["compiled_source_count"] == 0
-                    pid = (await call(session, "java_status", dict(action="status")))["pid"]
+                        assert (await tests(session))["compiled"] == 0
+                    pid = (await call(session, "java_status", dict(action="status")))["app"]["pid"]
                     assert http() == "true"
-                    assert (await tests(session))["compiled_source_count"] == 0
-                    assert (await call(session, "java_status", dict(action="status")))["pid"] == pid
+                    assert (await tests(session))["compiled"] == 0
+                    assert (await call(session, "java_status", dict(action="status")))["app"]["pid"] == pid
                     if entry == "launch":
                         # A rejected re-Probe must not overwrite an existing good
                         # model either. Restore true during a restart's false-model
                         # preparation, then explicitly launch again from true.
                         config.write_text(config.read_text().replace("parameterNames = true", "parameterNames = false"))
-                        again = await raced_request(session, "java_application", dict(action="restart"), "launch")
+                        again = await raced_request(session, "app", dict(action="restart"), "launch")
                         observations["raced_restart"] = again
                         assert _error(again) == "BUILD_CONFIGURATION_CHANGED", again
                         await start(session)
                         await tests(session)
                 finally:
                     (gate / "release").touch()
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
         with (tmp_path / "reopen-mcp.log").open("w", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 try:
-                    assert (await tests(session))["compiled_source_count"] == 0
+                    assert (await tests(session))["compiled"] == 0
                     reopened = await start(session)
-                    assert reopened.get("probe_cache_reused") is True
-                    assert reopened.get("jdt_bootstrap_reused") is True
-                    assert reopened.get("jdt_bootstrap_build_kind") is None
+                    assert reopened.get("environment",{}).get("probe_cache_reused") is True
+                    assert reopened.get("environment",{}).get("workspace_reused") is True
+                    assert reopened.get("environment", {}).get("build_kind") is None
                 finally:
-                    await call(session, "java_application", dict(action="stop"))
+                    await call(session, "app", dict(action="stop"))
         (tmp_path / "observations.json").write_text(json.dumps(observations, indent=2))
 
     anyio.run(scenario)

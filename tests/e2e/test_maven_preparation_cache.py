@@ -1,4 +1,5 @@
 """Real stdio MCP: distinguish Maven preparation from JDT source changes."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import urlopen
@@ -60,41 +61,41 @@ def test_generated_source_refresh_is_shared_across_test_and_application(tmp_path
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def check():
-                    r = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                    r = await call("tests", **common, tests=["example.ReadyTest"])
                     assert r.get("passed"), r
                     return r
 
                 try:
                     first = await check()
                     if reopen:
-                        assert first["compiled_source_count"] == 0
-                    launch = await call("java_application", action="launch", main_class="example.App",
+                        assert first["compiled"] == 0
+                    launch = await call("app", action="launch", main_class="example.App",
                                         ready_port=port, jdwp_port=reserve_local_port(), **common)
                     assert launch.get("startup_state") == "ready" and http(port) == ("B!" if reopen else "A"), launch
                     if reopen:
-                        assert launch.get("probe_cache_reused") and launch.get("jdt_bootstrap_reused"), launch
+                        assert launch.get("environment",{}).get("probe_cache_reused") and launch.get("environment",{}).get("workspace_reused"), launch
                         return
                     stamp = generated.stat()
                     os.utime(generated, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 5_000_000_000))
                     warm = await check()
-                    assert "bootstrap_ms" not in warm and warm["compiled_source_count"] == 0, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
                     changed = src.read_text().replace("return Value.get();", 'return Value.get()+"!";')
                     src.write_text(changed)
                     expected.write_text("A!")
-                    assert "bootstrap_ms" not in await check()
-                    hot = await call("java_application", action="restart", timeout=30)
-                    assert hot.get("apply_method") == "hotswap" and http(port) == "A!", hot
+                    assert "bootstrap" not in (await check()).get("timing_ms", {})
+                    hot = await call("app", action="restart", timeout=30)
+                    assert hot.get("method") == "hotswap" and http(port) == "A!", hot
                     assert generated.stat().st_mtime_ns == stamp.st_mtime_ns + 5_000_000_000
                     generated.unlink()
-                    assert "bootstrap_ms" in await check()
+                    assert "bootstrap" in (await check()).get("timing_ms", {})
                     assert generated.read_bytes() == template.read_bytes()
                     template.write_text(template.read_text().replace('"A"', '"B"'))
                     expected.write_text("B!")
-                    updated = await call("java_application", action="restart", timeout=30)
+                    updated = await call("app", action="restart", timeout=30)
                     assert updated.get("ok") and http(port) == "B!", updated
-                    assert "bootstrap_ms" in await check()
+                    assert "bootstrap" in (await check()).get("timing_ms", {})
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run, False)
     anyio.run(run, True)
@@ -124,14 +125,14 @@ def test_whitespace_does_not_own_java_edits_or_rewrite_sources(tmp_path):
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 async def check():
-                    result = await call("java_fast_test", tests=["example.ReadyTest"], **common)
+                    result = await call("tests", tests=["example.ReadyTest"], **common)
                     assert result.get("passed"), result
                     return result
 
                 try:
                     assert {trim, verify} <= set((await check())["skipped_build_steps"])
                     assert src.read_text() == original
-                    app = await call("java_application", action="launch", main_class="example.App",
+                    app = await call("app", action="launch", main_class="example.App",
                                      ready_port=port, jdwp_port=reserve_local_port(), **common)
                     assert app.get("startup_state") == "ready" and http(port) == "A", app
                     assert trim in str(app.get("warnings")) and verify not in str(app.get("warnings"))
@@ -139,9 +140,9 @@ def test_whitespace_does_not_own_java_edits_or_rewrite_sources(tmp_path):
                     edited = original.replace("Character.toString((char)s.read())", '"B"')
                     src.write_text(edited)
                     test.write_text(test.read_text().replace('System.getProperty("expected")', '"B"'))
-                    assert "bootstrap_ms" not in await check()
+                    assert "bootstrap" not in (await check()).get("timing_ms", {})
                     assert http(port) == "A"
-                    update = await call("java_application", action="restart", hotswap=False, timeout=30)
+                    update = await call("app", action="restart", hotswap=False, timeout=30)
                     assert update.get("ok") and http(port) == "B", update
                     assert src.read_text() == edited
 
@@ -151,7 +152,7 @@ def test_whitespace_does_not_own_java_edits_or_rewrite_sources(tmp_path):
                     assert verify in override["skipped_build_steps"] and trim not in override["skipped_build_steps"]
                     assert src.read_text() == edited.replace(";   \n", ";\n")
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)
 
@@ -192,9 +193,9 @@ def test_development_defaults_override_plugin_metadata_but_not_project_instructi
                     return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
 
                 try:
-                    result = await call("java_fast_test", tests=["example.ReadyTest"], **common)
+                    result = await call("tests", tests=["example.ReadyTest"], **common)
                     assert result.get("passed") and steps <= set(result["skipped_build_steps"]), result
-                    launched = await call("java_application", action="launch", main_class="example.App",
+                    launched = await call("app", action="launch", main_class="example.App",
                                           ready_port=port, jdwp_port=reserve_local_port(), **common)
                     assert launched.get("startup_state") == "ready" and http(port) == "A", launched
                     assert all(step in str(launched.get("warnings")) for step in steps), launched
@@ -203,14 +204,14 @@ def test_development_defaults_override_plugin_metadata_but_not_project_instructi
 
                     # Explicit project action wins over both development and JAR defaults.
                     pom.write_text(config.replace("<id>do-apply", "<?m2e execute?><id>do-apply"))
-                    refreshed = await call("java_application", action="restart", timeout=30)
+                    refreshed = await call("app", action="restart", timeout=30)
                     assert refreshed.get("ok") and http(port) == "A", refreshed
                     assert sample.read_bytes().strip(b"\r\n") == b"unformatted"
                     sample.write_bytes(b"again   \n")
-                    result = await call("java_fast_test", tests=["example.ReadyTest"], **common)
+                    result = await call("tests", tests=["example.ReadyTest"], **common)
                     assert result.get("passed") and sample.read_bytes().strip(b"\r\n") == b"again", result
                     assert set(result["skipped_build_steps"]) == {step for step in steps if ":apply@" not in step}
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)

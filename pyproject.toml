@@ -37,6 +37,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 jolink_runtime = [
+  "server/tools.json",
   "launch/jdt-product-candidate.json",
   "launch/jdt-product-config.ini",
   "launch/jdt-product-worker.jar.b64",

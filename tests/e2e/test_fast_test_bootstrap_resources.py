@@ -1,5 +1,6 @@
 """Real MCP: resource filters retain the live compiler; bootstrap work is reported."""
 
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -79,15 +80,15 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
                "build_java_home": java8, "java_home": java8, "timeout": 30}
 
     async def run(session, *, expect_pass=True, **extra):
-        result = dict((await session.call_tool("java_fast_test", {**options, **extra})).structuredContent)
+        result = dict((await fixture_call(session, "tests", {**options, **extra})).structuredContent)
         with anyio.fail_after(180):
             while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
                 await anyio.sleep(.25)
-                result = dict((await session.call_tool("java_fast_test", {
+                result = dict((await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": result["test_run_id"],
                 })).structuredContent)
         if result.get("passed") is not True:
-            result = dict((await session.call_tool("java_fast_test", {
+            result = dict((await fixture_call(session, "tests", {
                 "action": "result", "test_run_id": result["test_run_id"],
             })).structuredContent)
         assert result.get("passed") is expect_pass, json.dumps(result, ensure_ascii=True)
@@ -97,8 +98,8 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 cold = await run(session)
-                assert cold["compiled_source_count"] == 6, cold
-                assert cold["compile_ms"] > 0 and cold["bootstrap_ms"] > 0, cold
+                assert cold["compiled"] == 6, cold
+                assert cold["timing_ms"]["compile"] > 0 and cold["timing_ms"]["bootstrap"] > 0, cold
                 snapshots = list((tmp_path / "cache/jolink-runtime/fast-test").glob("*/build-world.json"))
                 saved = json.loads(snapshots[0].read_text(encoding="utf-8"))
                 assert len(saved["preparation_resource_sets"]) == 3
@@ -115,11 +116,11 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
                         else:
                             write(path, change)
                     warm = await run(session)
-                    assert "bootstrap_ms" not in warm and warm["compiled_source_count"] == 0, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}) and warm["compiled"] == 0, warm
                 edit_main(root, "v2")
                 changed = await run(session)
-                assert "bootstrap_ms" not in changed and changed["compiled_source_count"] == 5, changed
-                assert changed["compile_ms"] > 0
+                assert "bootstrap" not in changed.get("timing_ms", {}) and changed["compiled"] == 5, changed
+                assert changed["timing_ms"]["compile"] > 0
                 # Edit, delete, and add matching resources in every supported scope.
                 for value in ("<changed/>", "MISSING", "<restored/>"):
                     for scope, name in (("src/main/java", "main.xml"), ("src/test/java", "test.xml"), ("extra resources 中文", "copy.xml")):
@@ -129,10 +130,10 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
                             write(root / scope / name, value)
                         write(root / f"expected-{name}.txt", value)
                     refreshed = await run(session)
-                    assert "bootstrap_ms" in refreshed, refreshed
-                    assert refreshed["compiled_source_count"] == 0, refreshed
+                    assert "bootstrap" in refreshed.get("timing_ms", {}), refreshed
+                    assert refreshed["compiled"] == 0, refreshed
                     warm = await run(session)
-                    assert "bootstrap_ms" not in warm, warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}), warm
                 if resources_version == "3.3.1":
                     pom = root / "pom.xml"
                     original = pom.read_text(encoding="utf-8")
@@ -143,7 +144,7 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
                     await run(session)
                     write(root / "extra resources 中文/.git/ignored.xml", "changed selected resource")
                     refreshed = await run(session)
-                    assert "bootstrap_ms" in refreshed
+                    assert "bootstrap" in refreshed.get("timing_ms", {})
                     write(pom, original)
                     (root / "defaults-off").unlink()
                     await run(session)
@@ -154,21 +155,21 @@ def test_resource_exclusions_and_bootstrap_compile_counts_through_mcp(tmp_path, 
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 reopened = await run(session, source_files=hints)
-                assert reopened["compiled_source_count"] == 5, reopened
-                assert reopened["compile_ms"] > 0 and "bootstrap_ms" in reopened, reopened
+                assert reopened["compiled"] == 5, reopened
+                assert reopened["timing_ms"]["compile"] > 0 and "bootstrap" in reopened.get("timing_ms", {}), reopened
                 warm = await run(session)
-                assert warm["compiled_source_count"] == 0 and "compile_ms" not in warm
-                assert "bootstrap_ms" not in warm
+                assert warm["compiled"] == 0 and "compile" not in warm.get("timing_ms", {})
+                assert "bootstrap" not in warm.get("timing_ms", {})
         broken = root / "src/main/java/example/Value0.java"
         write(broken, 'package example; public class Value0 { public static String value(){ return missingName; } }')
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 failed = await run(session, expect_pass=False)
                 assert failed["ok"] is False and failed["error_count"] > 0, failed
-                assert failed["compiled_source_count"] > 0 and failed["compile_ms"] > 0, failed
+                assert failed["compiled"] > 0 and failed["timing_ms"]["compile"] > 0, failed
                 edit_main(root, "v3")
                 recovered = await run(session)
-                assert recovered["compiled_source_count"] > 0, recovered
+                assert recovered["compiled"] > 0, recovered
     anyio.run(scenario)
 
 
@@ -197,18 +198,18 @@ def test_launch_cache_uses_same_filtered_resource_inputs(tmp_path):
         with temporary_stderr() as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def launch(expected, reused):
-                    result = dict((await session.call_tool("java_application", {
+                    result = dict((await fixture_call(session, "app", {
                         "action": "launch", "project_path": str(root), "main_class": "example.App",
                         "ready_port": port, "jdwp_port": reserve_local_port(), "timeout": 30,
                     })).structuredContent)
                     with anyio.fail_after(120):
                         while result.get("launch_phase") not in {"runtime_active", "failed"}:
                             await anyio.sleep(.25)
-                            result = dict((await session.call_tool("java_status", {
+                            result = dict((await fixture_call(session, "java_status", {
                                 "action": "status", "details": True,
                             })).structuredContent)
                     assert result.get("launch_phase") == "runtime_active", result
-                    assert result["probe_cache_reused"] is reused, result
+                    assert result["environment"]["probe_cache_reused"] is reused, result
                     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                     try:
                         connection.request("GET", "/")
@@ -216,7 +217,7 @@ def test_launch_cache_uses_same_filtered_resource_inputs(tmp_path):
                         assert response.status == 200 and response.read().decode() == expected
                     finally:
                         connection.close()
-                    stopped = await session.call_tool("java_application", {"action": "stop"})
+                    stopped = await fixture_call(session, "app", {"action": "stop"})
                     assert stopped.structuredContent.get("ok"), stopped
 
                 await launch("A", False)

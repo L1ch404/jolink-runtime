@@ -169,7 +169,7 @@ def test_jdt_reload_hotswap_uses_persistent_workspace_output(
         jdt_build_world_plan=plan,
     )
     runtime = JavaRuntime()
-    process = SimpleNamespace(is_alive=lambda: True)
+    process = SimpleNamespace(pid=42, is_alive=lambda: True)
     runtime._proc._process = process
     monkeypatch.setattr(
         runtime,
@@ -344,7 +344,7 @@ def test_jdt_reload_returns_attempt_before_background_compile_finishes(
         jdt_build_world_plan=plan,
     )
     runtime = JavaRuntime()
-    runtime._proc._process = SimpleNamespace(is_alive=lambda: True)
+    runtime._proc._process = SimpleNamespace(pid=42, is_alive=lambda: True)
     monkeypatch.setattr(
         runtime,
         "_project_update_context",
@@ -499,7 +499,7 @@ def test_poisoned_jdt_reload_clears_ready_product_state(
         jdt_build_world_plan=plan,
     )
     runtime = JavaRuntime()
-    runtime._proc._process = SimpleNamespace(is_alive=lambda: True)
+    runtime._proc._process = SimpleNamespace(pid=42, is_alive=lambda: True)
     monkeypatch.setattr(
         runtime,
         "_project_update_context",

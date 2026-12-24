@@ -32,10 +32,10 @@ def test_release_calls_route_to_advertised_tool(tool):
             )
 
     async def scenario():
-        for action in tool.inputSchema["properties"]["action"]["enum"]:
-            kwargs = {"tool": tool.name} if tool.name == "java_fast_test" else {}
-            await verifier.call_payload(Session(), {"action": action}, **kwargs)
-            assert calls[-1] == (tool.name, {"action": action})
+        for action in tool.inputSchema["properties"].get("action", {}).get("enum", [None]):
+            arguments = {"action": action} if action else {}
+            await verifier.call_payload(Session(), arguments, tool=tool.name)
+            assert calls[-1] == (tool.name, arguments)
 
     anyio.run(scenario)
 

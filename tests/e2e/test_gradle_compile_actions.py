@@ -1,4 +1,5 @@
 """A JavaCompile action can change the meaning of the existing class output."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -230,45 +231,45 @@ public class PayloadTest {
                     return await call_workflow(session, tool, arguments, tmp_path / "calls.jsonl")
 
                 async def check():
-                    result = await call("java_fast_test", dict(common, tests=["example.PayloadTest"]))
+                    result = await call("tests", dict(common, tests=["example.PayloadTest"]))
                     if not result.get("passed") and "test_run_id" in result:
-                        result = await call("java_fast_test", dict(action="result", test_run_id=result["test_run_id"]))
+                        result = await call("tests", dict(action="result", test_run_id=result["test_run_id"]))
                     assert result.get("passed") and result.get("tests") == 1, result
                     return result
 
                 try:
                     if not reopened and main_action:
                         await check()  # No existing app outputs can satisfy a cold Fast Test.
-                    started = await call("java_application", dict(launch, timeout=0))
+                    started = await call("app", dict(launch, timeout=0))
                     assert started.get("startup_state") == "ready", started
                     assert http() == expected()
                     if test_only or multi:
-                        assert started["fast_update"]["strategy"] == "jdt_incremental", started
+                        assert started["environment"]["backend"] == "jdt", started
                     first = await check()
                     if multi:
-                        assert first.get("compile_backend") != "gradle_native"
+                        assert first.get("environment", {}).get("backend") != "gradle_native"
                         assert events.read_text().count(":producer:compileJava") == (2 if reopened else 1)
                         assert ":app:compileJava" not in events.read_text()
                     if native_args:
-                        assert first.get("compile_backend") == "gradle_native", first
+                        assert first.get("environment", {}).get("backend") == "gradle_native", first
                     if reopened:
-                        assert first.get("compiled_source_count") == 0, first
+                        assert first.get("compiled") == 0, first
                         return
-                    assert (await check()).get("compiled_source_count") == 0
+                    assert (await check()).get("compiled") == 0
                     if multi:
                         before = events.read_text()
                         source = app / "src/main/java/example/App.java"
                         source.write_text(source.read_text().replace("Payload.value()", 'Payload.value().trim()'))
-                        assert (await check())["compiled_source_count"] == 1
-                        assert (await call("java_application", dict(action="restart", hotswap=False)))["ok"]
+                        assert (await check())["compiled"] == 1
+                        assert (await call("app", dict(action="restart", hotswap=False)))["ok"]
                         assert http() == expected() and events.read_text() == before
                     if native_args:
                         # Only change the provider's declared input: no Java change masks a stale native session.
                         _write(root / "warning-mode", "deny")
-                        failed = await call("java_fast_test", dict(common, tests=["example.PayloadTest"]))
+                        failed = await call("tests", dict(common, tests=["example.PayloadTest"]))
                         assert failed.get("error_code") == "GRADLE_NATIVE_COMPILE_FAILED", failed
                         if not test_only:
-                            failed = await call("java_application", dict(action="restart", timeout=0))
+                            failed = await call("app", dict(action="restart", timeout=0))
                             assert failed.get("error_code") == "GRADLE_NATIVE_COMPILE_FAILED", failed
                         assert http() == expected()
                         _write(root / "warning-mode", "allow")
@@ -283,18 +284,18 @@ public class PayloadTest {
                     version_file.write_text("B", encoding="utf-8")
                     await check()
                     assert http() == previous, "test compilation changed the live application"
-                    updated = await call("java_application", dict(action="restart", timeout=0))
+                    updated = await call("app", dict(action="restart", timeout=0))
                     assert updated.get("ok") and http() == expected(), updated
                     if multi:
                         assert events.read_text().count(":producer:compileJava") == 2
                         assert ":app:compileJava" not in events.read_text()
                     if test_only:
-                        assert updated.get("compile_backend") != "gradle_native", updated
+                        assert updated.get("environment", {}).get("backend") != "gradle_native", updated
                     if main_action:
                         # Input changes alone must re-run the action, including a
                         # matching file created after a cold, empty fileTree.
                         _write(root / "optional-mode/skip.bin", "not an input")
-                        assert (await check()).get("compiled_source_count") == 0
+                        assert (await check()).get("compiled") == 0
                         override = root / "optional-mode/nested/switch.rule"
                         for path, contents, prefix in ((root / "weave-mode.txt", "alt", "alt"),
                                                        (override, "opt", "opt"), (override, None, "alt")):
@@ -306,10 +307,10 @@ public class PayloadTest {
                             prefix_file.write_text(prefix, encoding="utf-8")
                             await check()
                             assert http() == old
-                            update = await call("java_application", dict(action="restart", timeout=30))
+                            update = await call("app", dict(action="restart", timeout=30))
                             assert update.get("ok") and http() == expected(), update
                 finally:
-                    await session.call_tool("java_application", dict(action="stop"))
+                    await fixture_call(session, "app", dict(action="stop"))
 
     anyio.run(run_session, False)
     anyio.run(run_session, True)

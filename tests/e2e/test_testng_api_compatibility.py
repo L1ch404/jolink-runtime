@@ -1,4 +1,5 @@
 """Project TestNG API signatures must preserve ordering and live/test isolation."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -50,24 +51,24 @@ public class App {
             with (tmp_path/"mcp.log").open("a") as log:
                 async with open_mcp_session(log,environment=env) as client:
                     async def call(tool,args):return await call_workflow(client,tool,args,tmp_path/"calls.jsonl")
-                    async def tests():return await call("java_fast_test",dict(common,tests=["example.ASecond","example.ZFirst"]))
+                    async def tests():return await call("tests",dict(common,tests=["example.ASecond","example.ZFirst"]))
                     first=await tests();assert first.get("passed") and first.get("tests")==2,repr(first)
-                    detail=dict((await client.call_tool("java_fast_test",dict(action="result",test_run_id=first["test_run_id"]))).structuredContent)
+                    detail=dict((await fixture_call(client, "tests",dict(action="result",test_run_id=first["test_run_id"]))).structuredContent)
                     assert detail["output"].index("order-Z") < detail["output"].index("order-A"),detail
-                    assert (await tests()).get("compiled_source_count")==0
-                    if reopen:assert first.get("compiled_source_count")==0
+                    assert (await tests()).get("compiled")==0
+                    if reopen:assert first.get("compiled")==0
                     try:
-                        launch=await call("java_application",dict(common,action="launch",main_class="example.App",
+                        launch=await call("app",dict(common,action="launch",main_class="example.App",
                                             ready_port=port,jdwp_port=reserve_local_port(),app_args=[str(port)]))
                         assert launch.get("startup_state")=="ready",repr(launch)
                         assert value()==("2" if reopen else "1")
                         if not reopen:
                             app.write_text(app.read_text().replace("return 1;","return 2;"))
-                            red=await tests();assert red.get("failed_count")==1 and not red.get("passed"),repr(red)
+                            red=await tests();assert red.get("failed")==1 and not red.get("passed"),repr(red)
                             test.write_text(test.read_text().replace("value(),1","value(),2"))
                             assert (await tests()).get("passed")
                             assert value()=="1"
-                            restart=await call("java_application",dict(action="restart",timeout=30))
+                            restart=await call("app",dict(action="restart",timeout=30))
                             assert restart.get("ok") and value()=="2",repr(restart)
-                    finally:await client.call_tool("java_application",dict(action="stop"))
+                    finally:await fixture_call(client, "app",dict(action="stop"))
     anyio.run(run)

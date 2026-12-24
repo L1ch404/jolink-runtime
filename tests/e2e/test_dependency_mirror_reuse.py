@@ -217,9 +217,9 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
                     return await call_workflow(session, tool, args, work / f"calls-{system}.jsonl")
 
                 async def run_ft():
-                    run = await call("java_fast_test", **common, tests=["example.ReadyTest"], timeout=90)
+                    run = await call("tests", **common, tests=["example.ReadyTest"], timeout=90)
                     if run.get("test_run_id"):
-                        detail = await call("java_fast_test", action="result", test_run_id=run["test_run_id"])
+                        detail = await call("tests", action="result", test_run_id=run["test_run_id"])
                         return {**run, **detail}
                     return run
 
@@ -231,14 +231,14 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A:1" in ft["output"], ft
             launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert launch["startup_state"] == "ready", launch
                 assert _http_body(port) == "A:1"
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
         await open_and_run(step_cold)
 
@@ -246,8 +246,8 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_reopen_and_comment(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A:1" in ft["output"], ft
-            assert ft["compile_details"]["workspace_reused"] is True, ft["compile_details"]
-            assert ft["compiled_source_count"] == 0, ft
+            assert ft["environment"]["workspace_reused"] is True, ft["environment"]
+            assert ft["compiled"] == 0, ft
 
         await open_and_run(step_reopen_and_comment)
 
@@ -259,8 +259,8 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_comment_reuses_workspace(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A:1" in ft["output"], ft
-            assert ft["compile_details"]["probe_cache_reused"] is False, ft["compile_details"]
-            assert ft["compile_details"]["workspace_reused"] is True, ft["compile_details"]
+            assert ft["environment"]["probe_cache_reused"] is False, ft["environment"]
+            assert ft["environment"]["workspace_reused"] is True, ft["environment"]
 
         await open_and_run(step_comment_reuses_workspace)
 
@@ -275,21 +275,21 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_swap_ab(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=B:1" in ft["output"], ft
-            details = ft["compile_details"]
+            details = ft["environment"]
             assert details["workspace_reused"] is False, details
             assert details.get("source_mirror_reused") is True, details
             assert details.get("source_mirror_rewritten") == 0, details
-            assert ft["compiled_source_count"] == 11, ft
+            assert ft["compiled"] == 11, ft
 
             launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert launch["startup_state"] == "ready", launch
                 assert _http_body(port) == "B:1"
                 status = await call("java_status", action="status", details=True)
-                app_details = status["compile_details"]
+                app_details = status["app"]["environment"]
                 assert app_details.get("source_mirror_reused") is True, app_details
                 assert app_details.get("source_mirror_rewritten") == 0, app_details
                 # Same-Worker incremental method-body edit after mirror-reused swap
@@ -297,12 +297,12 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
                     'package example; public class Helper { public static String format(String s) { return s + ":2"; } }',
                     encoding="utf-8",
                 )
-                restarted = await call("java_application", action="restart", timeout=60)
+                restarted = await call("app", action="restart", timeout=60)
                 assert restarted["ok"] and restarted["applied"], restarted
-                assert restarted["build_kind"] == "INCREMENTAL", restarted
+                assert restarted["environment"]["build_kind"] == "INCREMENTAL", restarted
                 assert _http_body(port) == "B:2"
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
         await open_and_run(step_swap_ab)
         swap_log = stderr_log.read_text(encoding="utf-8")[swap_log_offset:]
@@ -330,24 +330,24 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_swap_with_source_ops(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A+onlyA+added+moved:2" in ft["output"], ft
-            details = ft["compile_details"]
+            details = ft["environment"]
             assert details.get("source_mirror_reused") is True, details
             # Only edited/added/moved files rewritten, not the 6 Keep*.java or ReadyTest.java!
             assert 1 <= details.get("source_mirror_rewritten", 99) <= 5, details
 
             launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert launch["startup_state"] == "ready", launch
                 assert _http_body(port) == "A+onlyA+added+moved:2"
                 status = await call("java_status", action="status", details=True)
-                app_details = status["compile_details"]
+                app_details = status["app"]["environment"]
                 assert app_details.get("source_mirror_reused") is True, app_details
                 assert 1 <= app_details.get("source_mirror_rewritten", 99) <= 5, app_details
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
             # Verify deleted Removable.class and Removable.java are gone from BOTH Fast Test and App workspaces!
             assert not list(cache.rglob("Removable.class"))
@@ -367,7 +367,7 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             assert "OnlyInA" in str(failed_ft), failed_ft
 
             failed_launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             assert not failed_launch["ok"], failed_launch
@@ -379,14 +379,14 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             assert fixed_ft["passed"] and "REPLY=B+added+moved:2" in fixed_ft["output"], fixed_ft
 
             fixed_launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert fixed_launch["startup_state"] == "ready", fixed_launch
                 assert _http_body(port) == "B+added+moved:2"
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
         await open_and_run(step_removed_type_fails_then_recovers)
 
@@ -401,20 +401,20 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_reopen_signature_incremental(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=B+added+moved:3" in ft["output"], ft
-            assert ft["compile_details"]["workspace_reused"] is True, ft["compile_details"]
-            assert 1 <= ft["compiled_source_count"] <= 3, ft
+            assert ft["environment"]["workspace_reused"] is True, ft["environment"]
+            assert 1 <= ft["compiled"] <= 3, ft
 
             launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert launch["startup_state"] == "ready", launch
                 assert _http_body(port) == "B+added+moved:3"
                 status = await call("java_status", action="status", details=True)
-                assert status["compile_details"]["workspace_reused"] is True, status["compile_details"]
+                assert status["app"]["environment"]["workspace_reused"] is True, status["app"]["environment"]
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
         await open_and_run(step_reopen_signature_incremental)
         incr_log = stderr_log.read_text(encoding="utf-8")[incr_log_offset:]
@@ -434,19 +434,19 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         async def step_same_mtime_edit_during_swap(call, run_ft):
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A+added+moved:4" in ft["output"], ft
-            details = ft["compile_details"]
+            details = ft["environment"]
             assert details.get("source_mirror_reused") is True, details
             assert details.get("source_mirror_rewritten") == 1, details
 
             launch = await call(
-                "java_application", action="launch", **common,
+                "app", action="launch", **common,
                 main_class="example.App", ready_port=port, jdwp_port=reserve_local_port(), timeout=90,
             )
             try:
                 assert launch["startup_state"] == "ready", launch
                 assert _http_body(port) == "A+added+moved:4"
             finally:
-                await call("java_application", action="stop")
+                await call("app", action="stop")
 
         await open_and_run(step_same_mtime_edit_during_swap)
 

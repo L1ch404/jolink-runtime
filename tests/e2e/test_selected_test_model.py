@@ -85,42 +85,44 @@ class SelectedArguments implements org.gradle.process.CommandLineArgumentProvide
                         return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
                     async def run(task="two" if reopen else "one"):
                         if mode == "gradle-unique": task = "one"
-                        result = await call("java_fast_test", **common, tests=["example.ReadyTest"],
+                        result = await call("tests", **common, tests=["example.ReadyTest"],
                                             **({"test_task": task} if system == "gradle" and mode != "gradle-unique" else {}))
                         assert result.get("passed") is True, result
                         if system == "gradle": assert result["test_task"] == ":" + task
                         return result
                     try:
                         if not reopen and system == "gradle" and mode != "gradle-unique":
-                            r = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                            r = await call("tests", **common, tests=["example.ReadyTest"])
                             assert r.get("error_code") == "GRADLE_TEST_TASK_AMBIGUOUS", r
                             assert r["test_task_candidates"] == [":one", ":two"], r
+                            assert r["issues"][0]["field"] == "gradle_test_task"
+                            assert "gradle_test_task" in r["error"]
                         r = await run()
-                        if reopen: assert r.get("compiled_source_count", 0) == 0 and "compile_ms" not in r, r
+                        if reopen: assert r.get("compiled", 0) == 0 and "compile" not in r.get("timing_ms", {}), r
                         r = await run()
-                        assert "compile_ms" not in r, r
-                        r = await call("java_application", **common, action="launch", main_class="example.App",
+                        assert "compile" not in r.get("timing_ms", {}), r
+                        r = await call("app", **common, action="launch", main_class="example.App",
                                        ready_port=port, jdwp_port=reserve_local_port())
                         assert r.get("ok") and http() == ("B" if reopen else "A"), r
                         if reopen: continue
                         if system == "gradle":
                             if mode != "gradle-unique":
                                 (tmp_path / "label.txt").write_text("two-A")
-                                assert "compile_ms" not in await run("two")
+                                assert "compile" not in (await run("two")).get("timing_ms", {})
                                 (tmp_path / "label.txt").write_text("one-A")
-                                assert "compile_ms" not in await run("one")  # Refresh JVM args, reuse bytecode.
+                                assert "compile" not in (await run("one")).get("timing_ms", {})  # Refresh JVM args, reuse bytecode.
                             (root / "test-args.txt").write_text("B")
                             (tmp_path / "label.txt").write_text("one-B")
-                            assert "compile_ms" not in await run("one")  # Refresh declared Provider input, not bytecode.
+                            assert "compile" not in (await run("one")).get("timing_ms", {})  # Refresh declared Provider input, not bytecode.
                         source.write_text(source.read_text().replace("(char)s.read()", "'B'"))
                         expected.write_text("B")
                         await run()
                         assert http() == "A"  # Fast Test must not update the application.
-                        r = await call("java_application", action="restart", hotswap=False, timeout=30)
+                        r = await call("app", action="restart", hotswap=False, timeout=30)
                         assert r.get("ok") and http() == "B", r
                         if system == "gradle" and mode != "gradle-unique":
                             (tmp_path / "label.txt").write_text("two-B")
                             await run("two")
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
     anyio.run(scenario)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -88,7 +89,7 @@ dependencies {{
 
 async def _run(session, project, java, transcript, *, selector="example.ConfigTest"):
     async def call(args):
-        value = dict((await session.call_tool("java_fast_test", args)).structuredContent)
+        value = dict((await fixture_call(session, "tests", args)).structuredContent)
         with transcript.open("a", encoding="utf-8") as output:
             output.write(json.dumps({"arguments": args, "result": value}, ensure_ascii=False) + "\n")
         return value
@@ -188,10 +189,10 @@ public class ConfigTest { @org.junit.Test public void actual() throws Exception 
     async def scenario():
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
-                assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled_source_count"] > 0
+                assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled"] > 0
                 before = _class_tree(tmp_path / "cache")
                 warm = await _run(session, project, java, tmp_path / "calls.jsonl")
-                assert warm["compiled_source_count"] == 0 and "bootstrap_ms" not in warm, warm
+                assert warm["compiled"] == 0 and "bootstrap" not in warm.get("timing_ms", {}), warm
                 assert _class_tree(tmp_path / "cache") == before
                 for phase, action, enabled in (
                     ("missing-import-created", lambda: optional.write_text(_config(False)), False),
@@ -205,20 +206,20 @@ public class ConfigTest { @org.junit.Test public void actual() throws Exception 
                     expected.write_text("|".join([str(enabled).lower()] * 4))
                     assert _native(tmp_path, java, lombok, [main], "example.State", phase) == expected.read_text()
                     changed = await _run(session, project, java, tmp_path / "calls.jsonl")
-                    assert changed["compiled_source_count"] > 0, (phase, changed)
-                    assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
+                    assert changed["compiled"] > 0, (phase, changed)
+                    assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled"] == 0
                 assert {str(p): p.read_bytes() for root in (main, tests) for p in root.rglob("*.java")} == java_before
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 reopened = await _run(session, project, java, tmp_path / "calls.jsonl")
-                assert reopened["compiled_source_count"] == 0, reopened
+                assert reopened["compiled"] == 0, reopened
                 # The imported configuration can change while the Worker is offline too.
         shared.write_text(_config(False))
         expected.write_text("false|false|false|false")
         with (tmp_path / "changed-reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 reopened = await _run(session, project, java, tmp_path / "calls.jsonl")
-                assert reopened["compiled_source_count"] > 0, reopened
+                assert reopened["compiled"] > 0, reopened
     anyio.run(scenario)
 
 
@@ -250,7 +251,7 @@ org.junit.Assert.assertEquals(EXPECTED, Scope.value());}}'''.replace("EXPECTED",
             with (tmp_path / f"mcp-{cycle}.log").open("w", encoding="utf-8") as log:
                 async with open_mcp_session(log, environment=env) as session:
                     result = await _run(session, project, java, tmp_path / "calls.jsonl")
-                    assert result["compiled_source_count"] == 0 if cycle else result["compiled_source_count"] > 0
+                    assert result["compiled"] == 0 if cycle else result["compiled"] > 0
     anyio.run(scenario)
 
 
@@ -293,23 +294,23 @@ public class ConfigTest {@org.junit.Test public void modules() throws Exception 
         with (tmp_path / "mcp-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 first = await _run(session, project / "app", java, tmp_path / "calls.jsonl")
-                detail = (await session.call_tool("java_fast_test", {
+                detail = (await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": first["test_run_id"]
-                })).structuredContent["compile_details"]
+                })).structuredContent["environment"]
                 assert detail["backend"] == "jdt"
                 assert set(detail["lombok"]["project_versions"]) == (
                     {"1.18.20", LOMBOK_VERSION} if legacy_upstream else {LOMBOK_VERSION}
                 )
                 assert detail["lombok"]["agent_version"] == LOMBOK_VERSION
-                assert (await _run(session, project / "app", java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
+                assert (await _run(session, project / "app", java, tmp_path / "calls.jsonl"))["compiled"] == 0
                 config.write_text("lombok.accessors.chain=true\n")
                 expected.write_text("example.Left|example.Right")
                 assert _native(tmp_path, java, lombok, [left, right], "example.Modules", "modules-changed") == expected.read_text()
                 changed = await _run(session, project / "app", java, tmp_path / "calls.jsonl")
-                assert changed["compiled_source_count"] > 0, changed
+                assert changed["compiled"] > 0, changed
         with (tmp_path / "reopen-stderr.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
-                assert (await _run(session, project / "app", java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
+                assert (await _run(session, project / "app", java, tmp_path / "calls.jsonl"))["compiled"] == 0
         assert {str(p): p.read_bytes() for p in project.rglob("*.java")} == originals
     anyio.run(scenario)
 
@@ -343,5 +344,5 @@ org.junit.Assert.assertEquals(EXPECTED, Graph.value());}}'''.replace("EXPECTED",
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 await _run(session, project, java, tmp_path / "calls.jsonl")
-                assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled_source_count"] == 0
+                assert (await _run(session, project, java, tmp_path / "calls.jsonl"))["compiled"] == 0
     anyio.run(scenario)

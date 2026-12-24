@@ -1,5 +1,6 @@
 """Real MCP: runner ordering and independent, persistent main/test builds."""
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 
@@ -27,8 +28,8 @@ def environment(tmp_path, *, java11=False):
 async def run(session, project, tests):
     result = dict(
         (
-            await session.call_tool(
-                "java_fast_test",
+            await fixture_call(session,
+                "tests",
                 {
                     "action": "run",
                     "project_path": str(project),
@@ -49,8 +50,8 @@ async def run(session, project, tests):
             await anyio.sleep(0.05)
             result = dict(
                 (
-                    await session.call_tool("java_status", {"action": "status"})
-                ).structuredContent["fast_test"]
+                    await fixture_call(session, "java_status", {"action": "status"})
+                ).structuredContent["test"]
             )
     return result
 
@@ -209,16 +210,16 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                     result = await check()
                     assert result.get("passed"), result
                     if cycle:
-                        assert result["compiled_source_count"] == 0, result
+                        assert result["compiled"] == 0, result
                         continue
                     # This fixture exercises JDT's main/test scope separation.
                     # A custom JavaCompile action intentionally selects native compilation.
-                    assert result["compiled_source_count"] > 0, result
+                    assert result["compiled"] > 0, result
                     main.write_text(main_original.replace("return 1", "return 2"))
                     result = await check()
                     assert (
-                        result.get("failed_count") == 1
-                        and result["compiled_source_count"] >= 1
+                        result.get("failed") == 1
+                        and result["compiled"] >= 1
                     ), result
                     main.write_text(
                         main_original.replace("return 1", 'return " ".isBlank()?1:0' if main_level == 8 else 'return "x".stripIndent().length()')

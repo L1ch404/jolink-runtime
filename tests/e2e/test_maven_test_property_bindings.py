@@ -1,4 +1,5 @@
 """Maven parameter properties must reach the real Runner, not the application JVM."""
+from java_support import fixture_call
 import json
 import os
 from pathlib import Path
@@ -94,8 +95,8 @@ public class CLASS {
                     try:
                         await check()
                         warm = await check()
-                        assert warm["compiled_source_count"] == 0 and "bootstrap_ms" not in warm
-                        launch = await call_workflow(session,"java_application",dict(action="launch",project_path=str(root),
+                        assert warm["compiled"] == 0 and "bootstrap" not in warm.get("timing_ms", {})
+                        launch = await call_workflow(session,"app",dict(action="launch",project_path=str(root),
                             main_class="example.App",java_home=str(home),build_java_home=str(home),ready_port=port,jdwp_port=reserve_local_port()))
                         assert launch.get("ok") and http()==("B" if reopened else "A"), launch
                         if not reopened:
@@ -103,10 +104,10 @@ public class CLASS {
                             expected.write_text("B")
                             await check()
                             assert http()=="A"
-                            restart = await call_workflow(session,"java_application",dict(action="restart",timeout=30))
+                            restart = await call_workflow(session,"app",dict(action="restart",timeout=30))
                             assert restart.get("ok") and http()=="B",restart
-                        restart = await call_workflow(session,"java_application",dict(action="restart",hotswap=False,timeout=30))
+                        restart = await call_workflow(session,"app",dict(action="restart",hotswap=False,timeout=30))
                         assert restart.get("ok") and http()=="B",restart
                     finally:
-                        await session.call_tool("java_application",{"action":"stop"})
+                        await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)

@@ -28,6 +28,17 @@ from .compiler_backend import compile_details, verify_backend
 logger = logging.getLogger(__name__)
 
 
+def _runtime_resources_changed(previous, current, resources):
+    """Preparation can replace files under an unchanged runtime classpath."""
+    before, after = previous.preparation_baseline or {}, current.preparation_baseline or {}
+    if before == after:
+        return False
+    roots = {Path(p) for module in current.modules for p in module.get("resource_roots", ())}
+    roots.update(map(Path, resources))
+    return any(not roots.isdisjoint(Path(name).parents)
+               for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+
+
 class JdtLaunchService:
     @staticmethod
     def runtime_plan(prepared, compiler, output, post=None):
@@ -105,7 +116,7 @@ class JdtLaunchService:
                 "build_world_changes_pending": True,
                 "applied": False,
                 "suggested_next_step": (
-                    "Use java_application(action='restart') to refresh the Build World and apply this change. "
+                    "Use java_apply_changes to refresh the Build World and apply this change. "
                     "The current JVM has not been stopped."
                 ),
             },
@@ -152,7 +163,8 @@ class JdtLaunchService:
         with runtime._project_state_lock:
             runtime._project_update_plans[attempt_id] = refreshed
             runtime._project_warnings[attempt_id] = fresh.warnings
-        return refreshed, jvm_plan != prepared.jvm_plan
+        return refreshed, jvm_plan != prepared.jvm_plan or _runtime_resources_changed(
+            plan, refreshed.jdt_build_world_plan, fresh.resource_source_roots)
 
     def prepare(self, runtime, context, request, prepared):
         details = getattr(prepared, "compile_details", {})

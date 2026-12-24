@@ -1,5 +1,6 @@
 """Run a real inline mock with dynamic attach disabled; never instrument the application."""
 
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import urlopen
@@ -73,15 +74,15 @@ public class ReadyTest {
 
                 try:
                     for action in ("launch", "restart"):
-                        check = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                        check = await call("tests", **common, tests=["example.ReadyTest"])
                         assert check.get("passed") and check["tests"] == 1, check
                         params = dict(common, main_class="example.App", ready_port=port,
                                       jdwp_port=reserve_local_port()) if action == "launch" else dict(hotswap=False)
-                        app = await call("java_application", action=action, **params)
+                        app = await call("app", action=action, **params)
                         assert app.get("ok"), app
                         with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                             assert response.read() == b"A"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(run)

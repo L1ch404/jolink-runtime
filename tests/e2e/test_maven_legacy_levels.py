@@ -1,4 +1,5 @@
 """The development loop must neither ignore a Java 6 target nor silently raise it to 8."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -88,27 +89,27 @@ public class AppTest { @Test public void works() throws Exception {
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def run():
-                    return await call_workflow(session, "java_fast_test", dict(common, tests=["example.AppTest"]))
+                    return await call_workflow(session, "tests", dict(common, tests=["example.AppTest"]))
                 cold = await run()
                 assert cold.get("passed"), cold
-                assert cold.get("compile_backend") == (None if platform_symbols else "maven_native"), cold
-                assert (await run()).get("compiled_source_count") == 0
+                assert cold.get("environment", {}).get("backend") == (None if platform_symbols else "maven_native"), cold
+                assert (await run()).get("compiled") == 0
                 try:
-                    started = await call_workflow(session, "java_application", dict(
+                    started = await call_workflow(session, "app", dict(
                         common, action="launch", main_class="example.App", app_args=[str(port)],
                         jdwp_port=reserve_local_port(), ready_port=port))
                     assert started.get("startup_state") == "ready", started
-                    expected_backend = "maven_native" if main_level == 6 else "jdt_incremental"
-                    assert started["fast_update"]["strategy"] == expected_backend
+                    expected_backend = "maven_native" if main_level == 6 else "jdt"
+                    assert started["environment"]["backend"] == expected_backend
                     assert http() == f"A:{44 + main_level}"
                     source.write_text(app.replace('return "A"', 'return "B"'), encoding="utf-8")
                     red = await run()
-                    assert red.get("tests") == red.get("failed_count") == 1, red
+                    assert red.get("tests") == red.get("failed") == 1, red
                     green = check.replace('assertEquals("A"', 'assertEquals("B"')
                     test.write_text(green, encoding="utf-8")
                     assert (await run()).get("passed")
                     assert http() == f"A:{44 + main_level}"
-                    changed = await call_workflow(session, "java_application", {"action":"restart","timeout":30})
+                    changed = await call_workflow(session, "app", {"action":"restart","timeout":30})
                     assert changed.get("ok") and http() == f"B:{44 + main_level}", changed
                     # Maven must reject an actual Java 8-only construct in the Java 6 test scope.
                     invalid = "missingType broken;" if platform_symbols else "Runnable r = () -> {};"
@@ -120,5 +121,5 @@ public class AppTest { @Test public void works() throws Exception {
                     test.write_text(green, encoding="utf-8")
                     assert (await run()).get("passed")
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
     anyio.run(scenario)

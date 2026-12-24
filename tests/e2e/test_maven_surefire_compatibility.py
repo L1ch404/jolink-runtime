@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import os
 import shutil
 import subprocess
@@ -84,8 +85,8 @@ def test_explicit_classes_with_unused_execution_and_extra_classpath(
         async def run(session):
             result = dict(
                 (
-                    await session.call_tool(
-                        "java_fast_test",
+                    await fixture_call(session,
+                        "tests",
                         {
                             "action": "run",
                             "project_path": str(project),
@@ -104,10 +105,10 @@ def test_explicit_classes_with_unused_execution_and_extra_classpath(
                     "running",
                 }:
                     await anyio.sleep(0.05)
-                    status = await session.call_tool(
+                    status = await fixture_call(session,
                         "java_status", {"action": "status"}
                     )
-                    result = dict(status.structuredContent["fast_test"])
+                    result = dict(status.structuredContent["test"])
             return result
 
         with temporary_stderr() as stderr:
@@ -115,18 +116,18 @@ def test_explicit_classes_with_unused_execution_and_extra_classpath(
                 cold = await run(session)
                 assert cold.get("passed") is True and cold["tests"] == 2, cold
                 unchanged = await run(session)
-                assert unchanged["passed"] and unchanged["compiled_source_count"] == 0, unchanged
+                assert unchanged["passed"] and unchanged["compiled"] == 0, unchanged
                 original = main.read_text()
                 main.write_text(original.replace("return 1", "return 2"))
                 failed = await run(session)
-                assert failed["failed_count"] == 2, failed
-                assert failed["compiled_source_count"] >= 1, failed
+                assert failed["failed"] == 2, failed
+                assert failed["compiled"] >= 1, failed
                 main.write_text(original)
                 assert (await run(session))["passed"]
         with temporary_stderr() as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 reopened = await run(session)
-                assert reopened["passed"] and reopened["compiled_source_count"] == 0, reopened
+                assert reopened["passed"] and reopened["compiled"] == 0, reopened
         assert not (project / "target").exists()
 
     anyio.run(scenario)

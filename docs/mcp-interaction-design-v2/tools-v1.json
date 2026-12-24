@@ -1,0 +1,524 @@
+{
+  "tools": [
+    {
+      "name": "java_application",
+      "description": "Launch, attach, restart, stop, or detach Java applications. For Maven/Gradle, use project_path plus main_class without IDEA, or select an IDEA launch. Use java_fast_test to run tests without launching an application. Launch and restart wait up to timeout (at most 30 seconds), returning the result if finished or the original background task if still running. A command that exits with code 0 without configured readiness returns completed with its exit code, output tail and log_file, not a running or ready service. After editing a managed Maven/Gradle project, use restart: it detects changed sources, incrementally compiles them, and prefers HotSwap (hotswap=true by default). Incompatible changes use the same compiled outputs to restart the JVM. Set hotswap=false for a real process restart and application reinitialization. apply_method reports hotswap, class_output (only unloaded classes updated on disk), or restart; HotSwap does not refresh framework state or count as a JVM startup. previous_startup_ms reports the prior successful startup duration saved locally for this launch, or null if unavailable. It survives MCP restarts and excludes compilation. A pending restart returns reload_id; observe active_operation and last_reload using java_status. Direct JAR/classpath launches restart their existing artifact without source compilation.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "launch",
+              "attach",
+              "restart",
+              "stop",
+              "detach"
+            ],
+            "description": "Runtime operation to perform."
+          },
+          "classpath": {
+            "type": "string",
+            "description": "Classpath for direct launch/restart with main_class; omit with project_path."
+          },
+          "main_class": {
+            "type": "string",
+            "description": "Fully qualified application entry class. With project_path, launch without requiring IDEA configuration; otherwise uses classpath."
+          },
+          "java_home": {
+            "type": "string",
+            "description": "Application JDK home directory for project, classpath or JAR launch. Restart inherits the previous selection; supplying a different JDK replaces the JVM instead of HotSwap."
+          },
+          "jar_path": {
+            "type": "string",
+            "description": "Executable JAR for direct launch/restart; omit with project_path."
+          },
+          "project_path": {
+            "type": "string",
+            "description": "Maven or Gradle project directory. Supply main_class for an IDEA-independent launch, or import an IDEA launch configuration (launch_name selects one). Restart reuses the current project; omit project_path or repeat the same directory. Do not combine with direct jar_path or classpath."
+          },
+          "launch_name": {
+            "type": "string",
+            "description": "Optional exact case-sensitive IDEA launch configuration name; requires project_path. With main_class and no launch_name, no IDEA launch configuration is required. Explicit main_class, java_home, app_args and vm_args override imported values."
+          },
+          "app_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Application arguments for launch/restart. Replaces imported or current arguments; [] clears them."
+          },
+          "jdwp_port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535,
+            "default": 5005,
+            "description": "Local Java debug port for launch or attach."
+          },
+          "vm_args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "JVM arguments for launch/restart. Replaces imported or current arguments; [] clears them."
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Local Java PID required by attach."
+          },
+          "host": {
+            "type": "string",
+            "enum": [
+              "127.0.0.1",
+              "localhost"
+            ],
+            "default": "127.0.0.1",
+            "description": "Debug connection host; localhost only."
+          },
+          "ready_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Local application TCP port for launch/restart readiness; must differ from jdwp_port."
+          },
+          "timeout": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Seconds to wait for the launch/restart result in this call. Defaults to 30; values above 30 wait only 30 seconds without error. Zero returns immediately after submission. On expiry the same task continues in the background."
+          },
+          "hotswap": {
+            "type": "boolean",
+            "default": true,
+            "description": "For restart, default true: incrementally compile edits and prefer HotSwap; unloaded classes stay in the compiled output for normal first loading when possible. Changes requiring a new JVM restart it with those compiled outputs. False forces a JVM restart after compilation. Use false to reinitialize application state or reload framework/startup configuration. No pending code changes also restart the JVM without recompiling."
+          },
+          "build_system": {
+            "type": "string",
+            "enum": [
+              "maven",
+              "gradle"
+            ],
+            "description": "Optional authoritative build system for project launch; specify maven or gradle when both exist."
+          },
+          "maven_home": {
+            "type": "string",
+            "description": "Optional Maven installation directory, used instead of the project Wrapper or automatically selected Maven."
+          },
+          "maven_settings": {
+            "type": "string",
+            "description": "Optional Maven user settings.xml path, including repository mirrors and credentials. The file is not modified."
+          },
+          "build_java_home": {
+            "type": "string",
+            "description": "JDK home used to prepare a Maven or Gradle project during project_path launch. Separate from the application's java_home. Omit to use project/environment settings. Restart inherits the launch choices."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "java_fast_test",
+      "description": "Run selected Java tests in Maven or Gradle projects, incrementally compiling changed sources. Supports JUnit 4/5 and TestNG. No application launch is required, and an existing application is left running. Provide project_path and tests (Class or Class#method); action defaults to run. First-time preparation and compilation can take minutes; subsequent calls reuse unchanged results. Waits up to timeout (maximum 30 seconds); unfinished work returns its test_run_id and continues in the background. Observe it with java_status or cancel it here using action='cancel' and the same test_run_id. If compilation fails before run returns, it includes compiler diagnostics directly. java_status stays compact; use action='result' with test_run_id for background error diagnostics, failed-test details, and captured test stdout/stderr without rerunning tests. Result includes the last 50 lines of combined test output (up to 16 KiB), output_truncated, and local log_files paths. Read those files directly when more output is needed. This is not the complete Maven/Gradle verification or packaging lifecycle.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "run",
+              "cancel",
+              "result"
+            ],
+            "description": "Omit or use run to execute tests; use result with test_run_id to read diagnostics and failure details plus captured test output without rerunning; use cancel to stop that test run.",
+            "default": "run"
+          },
+          "java_home": {
+            "type": "string",
+            "description": "JDK home for running tests; overrides the project's test JVM. Omit to follow project settings. Also used for project preparation when build_java_home is omitted."
+          },
+          "project_path": {
+            "type": "string",
+            "description": "Maven project or Gradle Wrapper project directory containing the selected tests. No IDEA launch configuration or running application is required."
+          },
+          "timeout": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Seconds to wait for this test result: default 30, values above 30 wait only 30, zero submits immediately. Expiry leaves the same task running. This controls how long the call waits, not the test execution time limit."
+          },
+          "source_files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Optional changed Java source paths relative to project_path, including module prefixes. May include added, edited, or deleted main/test files. Normally omit: changes are detected automatically."
+          },
+          "tests": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit Fast Test selectors as fully qualified Class or Class#method. Fast Test v1 supports JUnit 4/5 and TestNG."
+          },
+          "build_system": {
+            "type": "string",
+            "enum": [
+              "maven",
+              "gradle"
+            ],
+            "description": "Optional authoritative build system for tests; specify maven or gradle when both exist."
+          },
+          "test_run_id": {
+            "type": "string",
+            "description": "Test run ID returned by java_fast_test; required for action='cancel' or 'result'. Results are retained for the active and most recently finished run in this MCP session."
+          },
+          "test_task": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional Gradle Test task name or path, such as :app:integrationTest. Omit for automatic selection; specify a returned candidate if multiple tasks match."
+          },
+          "build_java_home": {
+            "type": "string",
+            "minLength": 1,
+            "description": "JDK home for Maven or Gradle project preparation. Omit to use java_home or project/environment settings."
+          },
+          "maven_home": {
+            "type": "string",
+            "description": "Optional Maven installation directory, used instead of the project Wrapper or automatically selected Maven."
+          },
+          "maven_settings": {
+            "type": "string",
+            "description": "Optional Maven user settings.xml path, including repository mirrors and credentials. The file is not modified."
+          }
+        },
+        "required": [],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "cancel",
+                    "result"
+                  ]
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            "then": {
+              "required": [
+                "test_run_id"
+              ]
+            },
+            "else": {
+              "required": [
+                "project_path",
+                "tests"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "java_status",
+      "description": "Discover local Java processes, inspect a compact application/build overview with status, or request current launch/restart details with status and details=true. Use logs with source=application (default) or source=build for log text. status omits build-log text and detailed launch/restart results. It includes only a Fast Test summary; read test details with java_fast_test(action='result', test_run_id=...).",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "processes",
+              "status",
+              "logs"
+            ],
+            "description": "status returns a compact overview; use details=true for launch/restart details; logs reads a bounded log tail."
+          },
+          "filter": {
+            "type": "string",
+            "description": "Optional case-insensitive process filter."
+          },
+          "full": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include JVM arguments; slower and more verbose."
+          },
+          "details": {
+            "type": "boolean",
+            "default": false,
+            "description": "For status: include current launch/restart diagnostics, configuration and detailed results. Does not rerun work; use logs for log text."
+          },
+          "tail": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50,
+            "description": "Lines from the selected application/build log tail. Returns truncation and scan metadata."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "application",
+              "build"
+            ],
+            "default": "application",
+            "description": "For logs: application output (default), or the current project launch's build log."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "java_debugger",
+      "description": "Observe executed paths and runtime state with breakpoints, exception events, stacks, and variables. Use evaluate for Java expressions in a suspended frame; method calls may change application state. Always resume or clean up every suspension.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "breakpoint",
+              "exception",
+              "wait_event",
+              "threads",
+              "stack",
+              "variables",
+              "evaluate",
+              "resume",
+              "cleanup_debug_state"
+            ],
+            "description": "Runtime operation to perform."
+          },
+          "bp_action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "remove",
+              "list"
+            ],
+            "default": "set",
+            "description": "Breakpoint operation."
+          },
+          "exception_action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "remove",
+              "list"
+            ],
+            "default": "set",
+            "description": "Exception-watch operation."
+          },
+          "breakpoint_id": {
+            "type": "string",
+            "description": "Breakpoint identifier returned by set/list."
+          },
+          "request_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exception-watch identifier returned by set/list."
+          },
+          "class_pattern": {
+            "type": "string",
+            "description": "Class name/pattern for breakpoint set or removal."
+          },
+          "include_proxy": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow proxy classes in breakpoint matching."
+          },
+          "include_generated": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow generated classes in breakpoint matching."
+          },
+          "exception_class": {
+            "type": "string",
+            "description": "Exception class in Java name, JVM path, or signature form."
+          },
+          "caught": {
+            "type": "boolean",
+            "default": true,
+            "description": "Watch caught exceptions."
+          },
+          "uncaught": {
+            "type": "boolean",
+            "default": true,
+            "description": "Watch uncaught exceptions."
+          },
+          "allow_broad_caught": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow noisy broad caught-exception watches."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Source line for breakpoint set/removal."
+          },
+          "thread_name": {
+            "type": "string",
+            "description": "Optional fallback selector for stack/variables/evaluate. Omit it to use the active suspension's event-hit thread. Exact names are preferred; otherwise a unique prefix or substring must identify one JVM thread. The selected thread must be suspended for stack/variables/evaluate to succeed."
+          },
+          "frame_index": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Frame index for variables or evaluate."
+          },
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Java expression required for evaluate, using the selected suspended frame's locals and this. Method calls execute in the application and may have side effects."
+          },
+          "max_frames": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum stack frames."
+          },
+          "include_this": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include this in variables."
+          },
+          "max_value_depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 1,
+            "description": "Object expansion depth."
+          },
+          "semantic_collections": {
+            "type": "boolean",
+            "default": true,
+            "description": "Render supported Java collections logically."
+          },
+          "item_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64,
+            "default": 16,
+            "description": "Maximum list/set/array items."
+          },
+          "map_entry_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64,
+            "default": 16,
+            "description": "Maximum map entries."
+          },
+          "timeout": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 300,
+            "default": 30,
+            "description": "Seconds to wait for an event or expression evaluation. An evaluation timeout does not undo side effects or guarantee that the invoked method stopped; do not automatically retry it."
+          },
+          "wait_mode": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "arm",
+              "await"
+            ],
+            "default": "blocking",
+            "description": "blocking waits directly; with http_trigger it performs arm, trigger, and await in one call. Use arm then await with its wait_handle when an external action is needed after event waiting is armed. Resume every suspension."
+          },
+          "http_trigger": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional loopback request started only after event waiting is armed. Use with blocking for one-call arm/trigger/await, or with arm when work must occur before a later await. It is rejected while configured application readiness is starting; unverified readiness is allowed with a warning. Never send the same request again.",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "http://127.0.0.1 URL only."
+              },
+              "headers": {
+                "type": "object",
+                "maxProperties": 32,
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "json_body": {},
+              "timeout_seconds": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 120,
+                "default": 30
+              }
+            },
+            "required": [
+              "method",
+              "url"
+            ]
+          },
+          "wait_handle": {
+            "type": "string",
+            "description": "Active observation handle returned by arm or a nonterminal blocking result."
+          },
+          "suspension_id": {
+            "type": "string",
+            "description": "Active suspension id returned by wait_event/status. Pass it to stack, variables, evaluate, and resume so stale observations are rejected; stack/variables/evaluate use its event-hit thread when thread_name is omitted."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "evaluate"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            },
+            "then": {
+              "required": [
+                "expression"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

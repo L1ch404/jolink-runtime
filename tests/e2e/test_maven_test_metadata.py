@@ -1,4 +1,5 @@
 """Test real Maven post goals, including restoring an empty index after edits."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 from urllib.request import urlopen
@@ -82,9 +83,9 @@ public class ReadyTest {
 
                 async def check(run_post, *names):
                     expectation.write_text("\n".join(names))
-                    result = await call("java_fast_test", tests=["example.ReadyTest"], **common)
-                    assert result.get("passed") and not result.get("compile_backend"), result
-                    assert ("post_test_ms" in result) == run_post, result
+                    result = await call("tests", tests=["example.ReadyTest"], **common)
+                    assert result.get("passed") and result["environment"]["backend"] == "jdt", result
+                    assert ("post_test" in result.get("timing_ms", {})) == run_post, result
                     return result
 
                 async def move_plexus_tags():
@@ -107,12 +108,12 @@ public class ReadyTest {
                         expected = (f"<implementation>example.{owner}</implementation>",
                                     f"<field-name>{field}</field-name>")
                         result = await check(True, *expected)
-                        assert result["compiled_source_count"] == 1
-                        assert (await check(False, *expected))["compiled_source_count"] == 0
+                        assert result["compiled"] == 1
+                        assert (await check(False, *expected))["compiled"] == 0
 
                 if reopen:
                     names = () if sisu else ("example.Second", "<field-name>right</field-name>")
-                    assert (await check(False, *names))["compiled_source_count"] == 0
+                    assert (await check(False, *names))["compiled"] == 0
                     return
                 component.write_text(plain)
                 await check(True)
@@ -126,13 +127,13 @@ public class ReadyTest {
                 other.write_text("unrelated")
                 await check(False, "example.Demo")
                 try:
-                    app = await call("java_application", action="launch", main_class="example.App",
+                    app = await call("app", action="launch", main_class="example.App",
                                      ready_port=port, jdwp_port=reserve_local_port(), **common)
                     assert app.get("startup_state") == "ready" and http() == b"42", app
                     main.write_text(main.read_text().replace('"42"', '"43"'))
                     await check(False, "example.Demo")
                     assert http() == b"42"
-                    updated = await call("java_application", action="restart", timeout=30)
+                    updated = await call("app", action="restart", timeout=30)
                     assert updated.get("ok") and http() == b"43", updated
                     if not sisu:
                         await move_plexus_tags()
@@ -140,16 +141,16 @@ public class ReadyTest {
                         main.write_text(main.read_text().replace('"43"', '"44"'))
                         await check(False, "example.Second", "<field-name>right</field-name>")
                         assert http() == b"43"
-                        updated = await call("java_application", action="restart", hotswap=False, timeout=30)
-                        assert updated.get("apply_method") == "restart" and http() == b"44", updated
+                        updated = await call("app", action="restart", hotswap=False, timeout=30)
+                        assert updated.get("method") == "restart" and http() == b"44", updated
                         component.write_text(annotated)
                         await check(True, "example.Demo")
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
                 output = next(cache.rglob("post-test/*/resources/" + resource))
                 output.unlink()
-                assert (await check(True, "example.Demo"))["compiled_source_count"] == 0
+                assert (await check(True, "example.Demo"))["compiled"] == 0
                 hand = root / "src/test/resources" / (resource if sisu else "META-INF/plexus/extra.xml")
                 hand.parent.mkdir(parents=True, exist_ok=True)
                 hand.write_text("example.Other\n" if sisu else

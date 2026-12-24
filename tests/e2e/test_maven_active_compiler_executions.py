@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -203,8 +204,8 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
     async def run(session):
         arguments = dict(project_path=str(project), tests=["example.ScopeTest"], java_home=java,
                          build_java_home=java, timeout=30)
-        result = await call_workflow(session, "java_fast_test", arguments)
-        details = dict((await session.call_tool("java_fast_test", {
+        result = await call_workflow(session, "tests", arguments)
+        details = dict((await fixture_call(session, "tests", {
             "action": "result", "test_run_id": result["test_run_id"],
         })).structuredContent)
         with transcript.open("a", encoding="utf-8") as output:
@@ -236,16 +237,16 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
     async def scenario():
         with (tmp_path / "mcp-stderr.log").open("w+", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
-                assert (await run(session))["compiled_source_count"] > 0
-                assert (await run(session))["compiled_source_count"] == 0
+                assert (await run(session))["compiled"] > 0
+                assert (await run(session))["compiled"] == 0
                 assert_class_versions()
                 main.write_text(main.read_text().replace("VALUE=10", "VALUE=20"), encoding="utf-8")
-                assert (await run(session))["compiled_source_count"] > 0
+                assert (await run(session))["compiled"] > 0
                 test.write_text(test.read_text().replace("VALUE=3", "VALUE=4"), encoding="utf-8")
-                assert (await run(session))["compiled_source_count"] > 0
+                assert (await run(session))["compiled"] > 0
                 port = reserve_local_port()
                 try:
-                    launched = await call_workflow(session, "java_application", dict(action="launch", project_path=str(project),
+                    launched = await call_workflow(session, "app", dict(action="launch", project_path=str(project),
                         main_class="example.App", java_home=java, build_java_home=java,
                         app_args=[str(port)], ready_port=port, jdwp_port=reserve_local_port()), transcript)
                     assert launched.get("startup_state") == "ready", launched
@@ -257,18 +258,18 @@ def test_active_compiler_executions_generate_and_run_both_scopes(tmp_path, layou
                         assert ("failOnWarning" in warnings) == (layout == "warning-property")
                     if layout == "lint-duplicate" or warning_policy:
                         main.write_text(main.read_text().replace("VALUE=20", "VALUE=30"), encoding="utf-8")
-                        assert (await run(session))["compiled_source_count"] > 0
+                        assert (await run(session))["compiled"] > 0
                         with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
                             assert connection.recv(100).decode() == "22", "Fast Test changed the live application"
-                        updated = await call_workflow(session, "java_application", {"action": "restart", "timeout": 0}, transcript)
+                        updated = await call_workflow(session, "app", {"action": "restart", "timeout": 0}, transcript)
                         assert updated.get("ok"), updated
                         with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
                             assert connection.recv(100).decode() == "32"
                 finally:
-                    await call_workflow(session, "java_application", {"action": "stop"})
+                    await call_workflow(session, "app", {"action": "stop"})
         with (tmp_path / "reopen-stderr.log").open("w+", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
-                assert (await run(session))["compiled_source_count"] == 0
+                assert (await run(session))["compiled"] == 0
                 assert_class_versions()
         assert not list((project / "target").rglob("*.class")), "MCP must not invoke native compiler goals"
 
@@ -300,15 +301,15 @@ def test_differing_active_compiler_executions_are_not_silently_last_wins(tmp_pat
     async def scenario():
         with (tmp_path / "mcp-stderr.log").open("w+", encoding="utf-8") as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
-                result = await call_workflow(session, "java_fast_test", dict(
+                result = await call_workflow(session, "tests", dict(
                     project_path=str(project), tests=["example.ScopeTest"], java_home=java,
                     build_java_home=java, timeout=30,
                 ))
-                details = dict((await session.call_tool("java_fast_test", {
+                details = dict((await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": result["test_run_id"],
                 })).structuredContent)
                 (tmp_path / "result.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
-                assert details["ok"] is False and "runner_ms" not in details and "tests" not in details, details
+                assert details["ok"] is False and "runner" not in details.get("timing_ms", {}) and "tests" not in details, details
                 assert details.get("error_code") == "MAVEN_COMPILER_EXECUTION_AMBIGUOUS", details
                 assert details.get("scope") == "main", details
                 assert set(details.get("execution_ids", ())) == {
@@ -318,9 +319,9 @@ def test_differing_active_compiler_executions_are_not_silently_last_wins(tmp_pat
                 command = dict(action="launch", project_path=str(project), main_class="example.App",
                                java_home=java, build_java_home=java, ready_port=port, jdwp_port=reserve_local_port(),
                                app_args=[str(port)], timeout=0)
-                observed = await call_workflow(session, "java_application", command, tmp_path / "mcp-calls.jsonl")
+                observed = await call_workflow(session, "app", command, tmp_path / "mcp-calls.jsonl")
                 assert not observed["ok"] and observed.get("launch_phase") == "failed" and not observed.get("pid"), observed
-                error = observed["launch_error"]
+                error = observed["app"]
                 assert error["error_code"] == details["error_code"] and error["scope"] == details["scope"], observed
                 assert set(error["execution_ids"]) == set(details["execution_ids"]), observed
     anyio.run(scenario)

@@ -1,4 +1,5 @@
 """Surefire and Failsafe must see only their own runtime dependency selection."""
+from java_support import fixture_call
 import shutil
 from urllib.request import urlopen
 
@@ -66,22 +67,22 @@ public class NAME {
 
                 try:
                     first = await both()
-                    assert first["compiled_source_count"] == (0 if reopen else 3)
+                    assert first["compiled"] == (0 if reopen else 3)
                     if reopen:
                         return
                     args = dict(action="launch", project_path=str(root), main_class="example.App",
                                 ready_port=port, jdwp_port=reserve_local_port(), timeout=30)
                     for value in (b"A", b"B"):
-                        app = await call_workflow(session, "java_application", args, tmp_path / "calls.jsonl")
+                        app = await call_workflow(session, "app", args, tmp_path / "calls.jsonl")
                         assert app.get("ok"), app
                         with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                             assert response.read() == value
                         if value == b"A":
                             source.write_text(source.read_text().replace('upperCase("a")', 'upperCase("b")'))
-                            assert (await both())["compiled_source_count"] == 1
+                            assert (await both())["compiled"] == 1
                             args = dict(action="restart", hotswap=False, timeout=30)
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(exercise, False)
     anyio.run(exercise, True)
@@ -123,14 +124,14 @@ public class ReadyTest {
                     assert result.get("passed"), result
                     args = dict(action="launch", project_path=str(app), main_class="example.App",
                                 ready_port=port, jdwp_port=reserve_local_port(), timeout=30)
-                    launch = await call_workflow(session, "java_application", args)
+                    launch = await call_workflow(session, "app", args)
                     assert launch.get("ok"), launch
                     with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
                         assert response.read() == b"A"
                     pom.write_text(pom.read_text().replace(prop, ""))
                     restored = await run(session, root, ["example.ReadyTest"], timeout=30)
-                    assert restored["failed_count"] == 1 and restored["compiled_source_count"] == 0, restored
+                    assert restored["failed"] == 1 and restored["compiled"] == 0, restored
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(exercise)

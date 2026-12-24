@@ -83,7 +83,7 @@ If tools are not loaded or approval is needed, **stop here**. Tell the user how 
 
 ## 6. Verify only in a loaded session
 
-Call `java_status(action="status")` once through the exposed joLink tool. No running application is fine. If installed, check hook approval and execution separately using client lists or logs. Files alone do not prove execution. Report anything unverified and stop. Do not start applications or run tests.
+Call `java_status({})` once through the exposed joLink tool. No running application is fine. If installed, check hook approval and execution separately using client lists or logs. Files alone do not prove execution. Report anything unverified and stop. Do not start applications or run tests.
 
 ---
 

@@ -1,4 +1,5 @@
 """A post-test-classes goal must consume real freshly compiled test classes."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -73,19 +74,19 @@ public class ArtifactTest {
         with temporary_stderr() as stderr:
             async with open_mcp_session(stderr, environment=env) as session:
                 async def check(warm=False, compiled=True, post=True):
-                    r = dict((await session.call_tool("java_fast_test",args)).structuredContent)
+                    r = dict((await fixture_call(session, "tests",args)).structuredContent)
                     with anyio.fail_after(150):
                         while r.get("status") in {"starting","bootstrapping","compiling","running"}:
                             await anyio.sleep(.2)
-                            r=dict((await session.call_tool("java_fast_test",
+                            r=dict((await fixture_call(session, "tests",
                                 {"action":"result","test_run_id":r["test_run_id"]})).structuredContent)
                     if not r.get("passed") and r.get("test_run_id"):
-                        r = dict((await session.call_tool("java_fast_test", {"action":"result","test_run_id":r["test_run_id"]})).structuredContent)
+                        r = dict((await fixture_call(session, "tests", {"action":"result","test_run_id":r["test_run_id"]})).structuredContent)
                         (tmp_path/"failed-result.txt").write_text(str(r), encoding="utf-8")
-                    assert r.get("tests")==1 and r.get("passed") and not r.get("compile_backend"),r
+                    assert r.get("tests")==1 and r.get("passed") and r["environment"]["backend"] == "jdt",r
                     assert "org.codehaus.mojo:animal-sniffer-maven-plugin:check@check-api" in r["skipped_build_steps"], r
-                    assert (r["compiled_source_count"] > 0) == (compiled and not warm), r
-                    assert ("post_test_ms" in r) == (post and not warm), r
+                    assert (r["compiled"] > 0) == (compiled and not warm), r
+                    assert ("post_test" in r.get("timing_ms", {})) == (post and not warm), r
                 await check(warm=reopened)
                 if reopened:
                     # An explicit m2e execution still wins over the development
@@ -94,7 +95,7 @@ public class ArtifactTest {
                     pom.write_text(original.replace("<id>check-api</id>", "<id>check-api</id><?m2e execute?>")
                                    .replace("<artifactId>java18</artifactId>", "<artifactId>jolink-missing-api</artifactId>"))
                     try:
-                        failed = await call_workflow(session, "java_fast_test", args)
+                        failed = await call_workflow(session, "tests", args)
                         assert failed.get("error_code") == "MAVEN_NATIVE_COMPILE_FAILED", failed
                         diagnostic = str(failed.get("diagnostics"))
                         assert "check@check-api" in diagnostic and "jolink-missing-api" in diagnostic, failed
@@ -113,9 +114,9 @@ public class ArtifactTest {
                 hidden = project / "hidden"
                 payload.parent.rename(hidden)
                 for _ in range(2):
-                    failure = await call_workflow(session, "java_fast_test", args)
+                    failure = await call_workflow(session, "tests", args)
                     assert failure.get("error_code") == "MAVEN_TEST_POST_FAILED", failure
-                    assert failure["compiled_source_count"] == 0 and "runner_ms" not in failure
+                    assert failure["compiled"] == 0 and "runner" not in failure.get("timing_ms", {})
                 hidden.rename(payload.parent)
                 await check(compiled=False)
                 (project/"target/my-test.zip").unlink()
@@ -125,7 +126,7 @@ public class ArtifactTest {
                     with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
                         return c.makefile("rb").read().decode("utf-8")
                 try:
-                    start = await call_workflow(session, "java_application", {
+                    start = await call_workflow(session, "app", {
                         "action":"launch", "project_path":str(project), "main_class":"example.Api",
                         "ready_port":port, "jdwp_port":reserve_local_port(), "app_args":[str(port)], "timeout":0,
                         **({"maven_settings":settings} if settings else {}),
@@ -135,10 +136,10 @@ public class ArtifactTest {
                     expected_api.write_text("api-B")
                     await check(post=False)
                     assert live() == "api-A"
-                    update = await call_workflow(session, "java_application", {"action":"restart","timeout":0})
+                    update = await call_workflow(session, "app", {"action":"restart","timeout":0})
                     assert update.get("ok") and live() == "api-B", update
                 finally:
-                    await session.call_tool("java_application", {"action":"stop"})
+                    await fixture_call(session, "app", {"action":"stop"})
     anyio.run(scenario)
     anyio.run(scenario, True)
 
@@ -190,12 +191,12 @@ public class PipelineTest {
             with temporary_stderr() as log:
                 async with open_mcp_session(log, environment=env) as session:
                     async def check(changed):
-                        result = await call_workflow(session, "java_fast_test", args)
+                        result = await call_workflow(session, "tests", args)
                         assert result.get("passed") and result["tests"] == 1, result
-                        assert result.get("compile_backend") == ("maven_native" if native else None)
-                        assert ("post_test_ms" in result) == (changed and not native), result
+                        assert result.get("environment", {}).get("backend") == ("maven_native" if native else None)
+                        assert ("post_test" in result.get("timing_ms", {})) == (changed and not native), result
                         if not changed:
-                            assert result["compiled_source_count"] == 0
+                            assert result["compiled"] == 0
                     await check(not reopen)
                     if not reopen:
                         await check(False)

@@ -1,4 +1,5 @@
 """Only the compiler actually executing a goal can decide which warnings are valid."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -61,8 +62,8 @@ def test_maven_host_lint_not_recognized_by_forked_javac8(tmp_path, goal):
             common["maven_settings"] = settings
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as err:
             async with open_mcp_session(err, environment=env) as session:
-                result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.AppTest"]))
-                details = dict((await session.call_tool("java_fast_test", {
+                result = await call_workflow(session, "tests", dict(common, tests=["example.AppTest"]))
+                details = dict((await fixture_call(session, "tests", {
                     "action": "result", "test_run_id": result["test_run_id"]})).structuredContent)
                 def ambiguous(error):
                     assert error.get("error_code") == "MAVEN_COMPILER_EXECUTION_AMBIGUOUS", error
@@ -70,7 +71,7 @@ def test_maven_host_lint_not_recognized_by_forked_javac8(tmp_path, goal):
                     assert error["scope"] == ("main" if goal == "compile" else "test")
                 ambiguous(details)
                 if goal == "compile":
-                    launched = await call_workflow(session, "java_application", dict(
+                    launched = await call_workflow(session, "app", dict(
                         common, action="launch", main_class="example.App", jdwp_port=reserve_local_port()))
                     ambiguous(launched.get("launch_error", launched))
                     assert not launched.get("pid")

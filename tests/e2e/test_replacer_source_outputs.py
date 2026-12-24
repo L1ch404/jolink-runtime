@@ -1,4 +1,5 @@
 """Replacer scan and combined output paths must keep developer sources intact."""
+from java_support import fixture_call
 import os
 from pathlib import Path
 import shutil
@@ -94,13 +95,13 @@ s.createContext("/",e->{byte[] b=value().getBytes("UTF-8"); e.sendResponseHeader
         with (tmp_path / "mcp.log").open("w") as log:
             async with open_mcp_session(log, environment=env) as session:
                 async def run():
-                    result = await call_workflow(session, "java_fast_test", dict(common, tests=["example.ValueTest"]))
+                    result = await call_workflow(session, "tests", dict(common, tests=["example.ValueTest"]))
                     unchanged()
                     return result
                 try:
                     r = await run()
                     assert r.get("passed") and r["tests"] == 1, r
-                    started = await call_workflow(session, "java_application", dict(common, action="launch", main_class="example.App",
+                    started = await call_workflow(session, "app", dict(common, action="launch", main_class="example.App",
                                                   ready_port=port, jdwp_port=reserve_local_port(), app_args=[str(port)]))
                     assert started.get("startup_state") == "ready" and http() == "B1:B2:@tag@3", started
                     unchanged()
@@ -108,13 +109,13 @@ s.createContext("/",e->{byte[] b=value().getBytes("UTF-8"); e.sendResponseHeader
                     changed_file.write_text(changed_file.read_text().replace("@tag@1", "@tag@new"), encoding="utf-8")
                     originals[changed_file] = changed_file.read_bytes(), changed_file.stat().st_mtime_ns
                     r = await run()
-                    assert r.get("failed_count") == 1, r
+                    assert r.get("failed") == 1, r
                     test.write_text(test.read_text().replace("B1:", "Bnew:"), encoding="utf-8")
                     r = await run()
                     assert r.get("passed") and http() == "B1:B2:@tag@3", r
-                    updated = await call_workflow(session, "java_application", dict(action="restart", timeout=0))
+                    updated = await call_workflow(session, "app", dict(action="restart", timeout=0))
                     assert updated.get("ok") and http() == "Bnew:B2:@tag@3", updated
                     unchanged()
                 finally:
-                    await session.call_tool("java_application", dict(action="stop"))
+                    await fixture_call(session, "app", dict(action="stop"))
     anyio.run(scenario)

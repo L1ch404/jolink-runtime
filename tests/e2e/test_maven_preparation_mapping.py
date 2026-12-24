@@ -1,5 +1,6 @@
 """Real Maven execution mappings, generators, JDT and MCP; no plugin-name fixtures in product."""
 
+from java_support import fixture_call
 import json
 import os
 import shutil
@@ -227,7 +228,7 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
 
                     async def call(tool, **args):
                         return dict(
-                            (await session.call_tool(tool, args)).structuredContent
+                            (await fixture_call(session, tool, args)).structuredContent
                         )
 
                     async def run():
@@ -239,7 +240,7 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                             args["maven_settings"] = settings
                         if os.environ.get("JOLINK_TEST_MAVEN_HOME"):
                             args["maven_home"] = os.environ["JOLINK_TEST_MAVEN_HOME"]
-                        result = await call("java_fast_test", **args)
+                        result = await call("tests", **args)
                         with anyio.fail_after(120):
                             while result.get("status") in {
                                 "starting",
@@ -249,13 +250,13 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                             }:
                                 await anyio.sleep(0.2)
                                 result = await call(
-                                    "java_fast_test",
+                                    "tests",
                                     action="result",
                                     test_run_id=result["test_run_id"],
                                 )
                         if not result.get("passed"):
                             result = await call(
-                                "java_fast_test",
+                                "tests",
                                 action="result",
                                 test_run_id=result["test_run_id"],
                             )
@@ -269,7 +270,7 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                     }
                     calls = root / "target/generated-fixture/calls"
                     before = calls.read_bytes()
-                    assert (await run())["compiled_source_count"] == 0
+                    assert (await run())["compiled"] == 0
                     assert calls.read_bytes() == before
                     if not cycle:
                         source.write_text(source.read_text() + "\n// incremental\n")
@@ -279,7 +280,7 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                         else:
                             assert calls.read_bytes() == before
                         value.write_text("B")
-                        assert (await run()).get("failed_count") == 1
+                        assert (await run()).get("failed") == 1
                         value.write_text("A")
                         assert (await run())["passed"]
                         # Invalid matches must not accidentally suppress a forked goal.
@@ -324,7 +325,7 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                     if os.environ.get("JOLINK_TEST_MAVEN_HOME"):
                         args["maven_home"] = os.environ["JOLINK_TEST_MAVEN_HOME"]
                     try:
-                        launched = await call("java_application", **args)
+                        launched = await call("app", **args)
                         with anyio.fail_after(120):
                             while launched.get("launch_phase") not in {
                                 "runtime_active",
@@ -341,6 +342,6 @@ def test_maven_mapping_keeps_generators_and_skips_declared_checks(tmp_path, loca
                         ), launched
                         assert response(port) == "A"
                     finally:
-                        await call("java_application", action="stop")
+                        await call("app", action="stop")
 
     anyio.run(scenario)

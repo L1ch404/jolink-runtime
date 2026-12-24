@@ -251,11 +251,11 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                     result = await check()
                     assert result.get("passed"), json.dumps(result, ensure_ascii=False)
                     if cycle:
-                        assert result["compiled_source_count"] == 0, result
+                        assert result["compiled"] == 0, result
                         continue
                     # Custom compiler actions are a native-build scenario, not
                     # a way to guard this JDT processor-isolation fixture.
-                    assert result["compiled_source_count"] > 0, result
+                    assert result["compiled"] > 0, result
                     for source in (main, test):
                         original = source.read_text()
                         source.write_text(
@@ -264,7 +264,7 @@ test {{ doFirst {{ throw new GradleException('native test must not run') }} }}
                             )
                         )
                         result = await check()
-                        assert result.get("failed_count") == 1, result
+                        assert result.get("failed") == 1, result
                         source.write_text(original)
                         assert (await check())["passed"]
                     # A main source must not see the test project's generated class.

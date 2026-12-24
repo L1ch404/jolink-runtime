@@ -1,4 +1,5 @@
 """Maven CLI-only changes must refresh the model but not discard good bytecode."""
+from java_support import fixture_call
 import os
 from urllib.request import urlopen
 
@@ -46,21 +47,21 @@ def test_maven_argument_change_reaches_both_cached_entry_points(tmp_path, variab
                     async def call(tool, **args):
                         return await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
                     try:
-                        result = await call("java_fast_test", **common, tests=["example.ReadyTest"])
+                        result = await call("tests", **common, tests=["example.ReadyTest"])
                         assert result.get("passed"), result
-                        detail = await call("java_fast_test", action="result", test_run_id=result["test_run_id"])
+                        detail = await call("tests", action="result", test_run_id=result["test_run_id"])
                         assert "RESOURCE:" + value in detail["output"], detail
-                        launched = await call("java_application", **common, action="launch", main_class="example.App",
+                        launched = await call("app", **common, action="launch", main_class="example.App",
                                               ready_port=port, jdwp_port=reserve_local_port())
                         assert launched.get("startup_state") == "ready", launched
                         assert http() == value
-                        assert launched.get("probe_cache_reused") is (cycle == 2)
-                        restarted = await call("java_application", action="restart", hotswap=False, timeout=30)
+                        assert launched.get("environment",{}).get("probe_cache_reused") is (cycle == 2)
+                        restarted = await call("app", action="restart", hotswap=False, timeout=30)
                         assert restarted.get("applied") and http() == value
                         if cycle:
-                            assert result["compiled_source_count"] == 0
-                            assert launched["jdt_bootstrap_reused"] and launched["jdt_bootstrap_build_kind"] is None
+                            assert result["compiled"] == 0
+                            assert launched["environment"]["workspace_reused"] and launched.get("environment", {}).get("build_kind") is None
                     finally:
-                        await session.call_tool("java_application", {"action": "stop"})
+                        await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)

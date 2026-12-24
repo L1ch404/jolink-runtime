@@ -104,6 +104,7 @@ class ProjectLaunchRequest:
     maven_settings: Path | None = None
     app_args: tuple[str, ...] | None = field(default=None, repr=False)
     vm_args: tuple[str, ...] | None = field(default=None, repr=False)
+    app_defaults: tuple[str | None, int] = (None, 0)
 
 
 @dataclass(frozen=True)
@@ -772,7 +773,7 @@ class ProjectLaunchPipeline:
                 LaunchErrorCode.JAVA_TOOLCHAIN_NOT_FOUND,
                 "The selected Runtime JDK is older than Gradle compile target.",
                 retryable=True,
-                suggested_next_step="Select a compatible application java_home or IDEA Runtime JDK.",
+                suggested_next_step="Select a compatible app_jdk_home in java_project_config or an IDEA Runtime JDK.",
             )
         plan = JvmLaunchPlan(
             java_executable=runtime_jdk.java_executable,
@@ -1013,7 +1014,7 @@ class ProjectLaunchPipeline:
             retryable=True,
             suggested_next_step=(
                 "Configure the referenced IDEA JDK on this machine, or "
-                "supply java_home for the application. JAVA_HOME/PATH selects "
+                "set launch_options.app_jdk_home in java_start_app. JAVA_HOME/PATH selects "
                 "the build JDK when IDEA has not configured one."
             ),
             context={

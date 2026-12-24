@@ -241,14 +241,13 @@ def test_evaluated_capture_survives_reuse_and_resume(
                     }))
                     assert started["startup_state"] == "ready", started
                     assert_ok(await call_payload(session, {
-                        "action": "breakpoint", "bp_action": "set",
-                        "class_pattern": "CaptureFixture",
+                        "action": "set_breakpoint", "class_name": "CaptureFixture",
                         "line": source_line(source_text, "// capture breakpoint"),
                     }))
                     for round_ in range(2):
                         response: dict[str, str] = {}
                         armed = assert_ok(await call_payload(session, {
-                            "action": "wait_event", "wait_mode": "arm", "timeout": 20,
+                            "action": "wait_event", "wait_mode": "arm", "timeout_seconds": 20,
                         }))
 
                         async def request() -> None:
@@ -258,7 +257,7 @@ def test_evaluated_capture_survives_reuse_and_resume(
                             task_group.start_soon(request)
                             hit = assert_ok(await call_payload(session, {
                                 "action": "wait_event", "wait_mode": "await",
-                                "wait_handle": armed["wait_handle"], "timeout": 20,
+                                "wait_handle": armed["wait_handle"], "timeout_seconds": 20,
                             }))
                             assert hit["status"] == "breakpoint_hit", hit
                             suspension = hit["suspension_id"]
@@ -347,7 +346,7 @@ def test_evaluated_capture_survives_reuse_and_resume(
                     assert _class_snapshot(str(tmp_path)) == before
                     assert source.read_text(encoding="utf-8") == source_text
                 finally:
-                    await call_payload(session, {"action": "cleanup_debug_state"})
+                    await call_payload(session, {"action": "cleanup"})
                     await call_payload(session, {"action": "stop"})
 
     try:

@@ -1,4 +1,5 @@
 """Maven, not JDT, executes differently filtered javac passes in lifecycle order."""
+from java_support import fixture_call
 import os
 import shutil
 import socket
@@ -54,19 +55,19 @@ public class Calculator {
         with temporary_stderr() as log:
             async with open_mcp_session(log,environment=env) as s:
                 async def run():
-                    return await call_workflow(s,"java_fast_test",dict(common,tests=["repro.SmokeTest"]))
+                    return await call_workflow(s,"tests",dict(common,tests=["repro.SmokeTest"]))
                 cold = await run()
-                assert cold.get("passed") and cold["compile_backend"] == "maven_native", cold
-                assert (await run())["compiled_source_count"] == 0
+                assert cold.get("passed") and cold["environment"]["backend"] == "maven_native", cold
+                assert (await run())["compiled"] == 0
                 try:
-                    launch=await call_workflow(s,"java_application",dict(common,action="launch",main_class="repro.Calculator",
+                    launch=await call_workflow(s,"app",dict(common,action="launch",main_class="repro.Calculator",
                         app_args=[str(port)],jdwp_port=reserve_local_port(),ready_port=port))
                     assert launch.get("startup_state")=="ready" and observed()=="A:52:55",launch
                     later.write_text(later.read_text().replace('" A "', '" B "'))
-                    assert (await run()).get("failed_count")==1
+                    assert (await run()).get("failed")==1
                     test.write_text(check.replace("A:52:55","B:52:55"))
                     assert (await run()).get("passed") and observed()=="A:52:55"
-                    update=await call_workflow(s,"java_application",dict(action="restart",timeout=30))
+                    update=await call_workflow(s,"app",dict(action="restart",timeout=30))
                     assert update.get("ok") and observed()=="B:52:55",update
-                finally: await s.call_tool("java_application",dict(action="stop"))
+                finally: await fixture_call(s, "app",dict(action="stop"))
     anyio.run(scenario)

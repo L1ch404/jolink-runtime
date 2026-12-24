@@ -1,4 +1,5 @@
 """An IDEA-registered target platform is independent of build/runtime JDK selection."""
+from java_support import fixture_call
 import os
 import json
 from pathlib import Path
@@ -103,43 +104,43 @@ dependencies {{testImplementation files({','.join(json.dumps(p.as_posix()) for p
                 async with open_mcp_session(log,environment=env) as session:
                     async def call(tool, args):
                         result = await call_workflow(session, tool, args, tmp_path / "calls.jsonl")
-                        if tool == "java_fast_test" and not result.get("passed") and result.get("test_run_id"):
+                        if tool == "tests" and not result.get("passed") and result.get("test_run_id"):
                             return await call_workflow(session, tool, dict(action="result",test_run_id=result["test_run_id"]), tmp_path / "calls.jsonl")
                         return result
-                    test = await call("java_fast_test",dict(common,tests=["example.AppTest"]))
+                    test = await call("tests",dict(common,tests=["example.AppTest"]))
                     assert test.get("passed"),test
-                    if reopen: assert test.get("compiled_source_count") == 0,test
-                    warm = await call("java_fast_test",dict(common,tests=["example.AppTest"]))
-                    assert warm.get("passed") and warm.get("compiled_source_count") == 0,warm
-                    assert "bootstrap_ms" not in warm,warm
+                    if reopen: assert test.get("compiled") == 0,test
+                    warm = await call("tests",dict(common,tests=["example.AppTest"]))
+                    assert warm.get("passed") and warm.get("compiled") == 0,warm
+                    assert "bootstrap" not in warm.get("timing_ms", {}),warm
                     try:
-                        launch = await call("java_application",dict(common,action="launch",main_class="example.App",app_args=[str(port)],ready_port=port,jdwp_port=reserve_local_port()))
+                        launch = await call("app",dict(common,action="launch",main_class="example.App",app_args=[str(port)],ready_port=port,jdwp_port=reserve_local_port()))
                         assert launch.get("startup_state") == "ready",launch
-                        if reopen: assert launch.get("jdt_bootstrap_reused") is True,launch
+                        if reopen: assert launch.get("environment",{}).get("workspace_reused") is True,launch
                         if not reopen:
                             source = project / "src/main/java/example/App.java"
                             tests = project / "src/test/java/example/AppTest.java"
                             source.write_text(source.read_text().replace('"ok"','"changed"'))
                             tests.write_text(tests.read_text().replace('"ok"','"changed"'))
-                            changed = await call("java_fast_test",dict(common,tests=["example.AppTest"]))
+                            changed = await call("tests",dict(common,tests=["example.AppTest"]))
                             assert changed.get("passed"),changed
                             assert response() == "ok"
-                        restart = await call("java_application",dict(action="restart",timeout=30))
+                        restart = await call("app",dict(action="restart",timeout=30))
                         assert restart.get("ok"),restart
                         assert response() == "changed"
                         if not reopen:
-                            before = dict((await session.call_tool("java_status", {"action":"status"})).structuredContent)
-                            forced = await call("java_application",dict(action="restart",hotswap=False,timeout=30))
+                            before = dict((await fixture_call(session, "java_status", {"action":"status"})).structuredContent)
+                            forced = await call("app",dict(action="restart",hotswap=False,timeout=30))
                             assert forced.get("startup_state") == "ready" and forced["pid"] != before["pid"],forced
                             assert response() == "changed"
                         if level == 8 and not reopen:
                             original = source.read_text()
                             source.write_text(original.replace('return "changed";', 'return java.util.List.of("changed").get(0);'))
-                            invalid = await call("java_fast_test",dict(common,tests=["example.AppTest"]))
+                            invalid = await call("tests",dict(common,tests=["example.AppTest"]))
                             assert not invalid.get("passed"),invalid
                             assert response() == "changed"
                             source.write_text(original)
-                            assert (await call("java_fast_test",dict(common,tests=["example.AppTest"]))).get("passed")
+                            assert (await call("tests",dict(common,tests=["example.AppTest"]))).get("passed")
                     finally:
-                        await session.call_tool("java_application",{"action":"stop"})
+                        await fixture_call(session, "app",{"action":"stop"})
     anyio.run(scenario)

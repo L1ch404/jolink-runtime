@@ -1,4 +1,5 @@
 """Compare actual CLASS_OUTPUT reads with the native build, including split main/test."""
+from java_support import fixture_call
 import os
 import shutil
 from pathlib import Path
@@ -112,14 +113,14 @@ def test_class_output_resources(tmp_path, monkeypatch, system):
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", system)
                 try:
                     cold = await client.tests()
-                    assert not cold.get("compile_backend") and cold["compiled_source_count"] > 0
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert cold["environment"]["backend"] == "jdt" and cold["compiled"] > 0
+                    assert (await client.tests())["compiled"] == 0
                     launched = await client.application(client.launch_args(port))
-                    assert launched["fast_update"]["strategy"] == "jdt_incremental"
+                    assert launched["environment"]["backend"] == "jdt"
                     assert auxiliary._http(port) == "alpha"
                     test.write_text("test-bravo")
                     expected.write_text("alpha\ntest-bravo")
-                    assert (await client.tests())["compiled_source_count"] > 0
+                    assert (await client.tests())["compiled"] > 0
                     assert auxiliary._http(port) == "alpha"
                     previous = "alpha"
                     for value in ("bravo", "missing", "charlie"):
@@ -129,26 +130,26 @@ def test_class_output_resources(tmp_path, monkeypatch, system):
                             main.write_text(value)
                         expected.write_text(value + "\ntest-bravo")
                         updated = await client.tests()
-                        assert not updated.get("compile_backend") and updated["compiled_source_count"] > 0
+                        assert updated["environment"]["backend"] == "jdt" and updated["compiled"] > 0
                         assert auxiliary._http(port) == previous
                         restart = await client.application(dict(action="restart", hotswap=False, timeout=30))
                         assert auxiliary._http(port) == value, restart
-                        assert (await client.tests())["compiled_source_count"] == 0
+                        assert (await client.tests())["compiled"] == 0
                         previous = value
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
         with (tmp_path / "reopen.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", system)
-                assert (await client.tests())["compiled_source_count"] == 0
+                assert (await client.tests())["compiled"] == 0
                 main.write_text("delta")
                 expected.write_text("delta\ntest-bravo")
-                assert (await client.tests())["compiled_source_count"] > 0
+                assert (await client.tests())["compiled"] > 0
                 try:
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "delta"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -163,10 +164,10 @@ def test_processor_output_wins_over_same_named_prepared_resource(tmp_path, monke
         with (tmp_path / "mcp.log").open("w", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", "maven")
-                assert not (await client.tests()).get("compile_backend")
-                assert (await client.tests())["compiled_source_count"] == 0
+                assert not (await client.tests()).get("environment", {}).get("backend")
+                assert (await client.tests())["compiled"] == 0
                 _write(package / "Consume.java", "package example; public class Consume {}")
-                assert (await client.tests())["compiled_source_count"] > 0
+                assert (await client.tests())["compiled"] > 0
 
     anyio.run(scenario)
 
@@ -182,15 +183,15 @@ def test_gradle_separate_runtime_resources_are_not_class_output(tmp_path, monkey
             async with open_mcp_session(log, environment=env) as session:
                 client = auxiliary.Calls(session, project, java, tmp_path / "calls.jsonl", "gradle")
                 try:
-                    assert not (await client.tests()).get("compile_backend")
+                    assert not (await client.tests()).get("environment", {}).get("backend")
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "missing"
                     main.write_text("bravo")
-                    assert (await client.tests())["compiled_source_count"] == 0
+                    assert (await client.tests())["compiled"] == 0
                     await client.application(dict(action="restart", hotswap=False, timeout=30))
                     assert auxiliary._http(port) == "missing"
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)
 
@@ -252,13 +253,13 @@ public class AuxTest { @org.junit.Test public void merged() throws Exception {
             async with open_mcp_session(log, environment=env) as session:
                 client = auxiliary.Calls(session, project, Path(home), tmp_path / "calls.jsonl", "maven")
                 try:
-                    assert not (await client.tests()).get("compile_backend")
+                    assert not (await client.tests()).get("environment", {}).get("backend")
                     await client.application(client.launch_args(port))
                     assert auxiliary._http(port) == "alpha"
                     metadata.write_text(metadata.read_text().replace("${note}", "bravo"))
                     updated = await client.application(dict(action="restart", hotswap=False, timeout=30))
                     assert auxiliary._http(port) == "bravo", updated
                 finally:
-                    await session.call_tool("java_application", {"action": "stop"})
+                    await fixture_call(session, "app", {"action": "stop"})
 
     anyio.run(scenario)

@@ -172,8 +172,8 @@ def test_full_build_descriptor_is_not_queried_as_a_loaded_class(running, prefix)
 def test_descriptor_only_output_does_not_send_an_empty_hotswap(running):
     running.result.runtime_changed_classes = ("module-info.class",)
     result = finish(running)
-    assert result["ok"] and result["apply_method"] == "restart", result
-    assert result["restart_reason"] == "NO_CODE_CHANGES"
+    assert result["ok"] and result["status"] == "no_changes", result
+    running.replace.assert_not_called()
     running.jdwp.classes_by_signature.assert_not_called()
     running.jdwp.redefine_classes.assert_not_called()
 
@@ -182,7 +182,9 @@ def test_descriptor_only_output_does_not_send_an_empty_hotswap(running):
 def test_compile_once_before_real_restart(running, reason):
     args = {}
     if reason == "forced": args["hotswap"] = False
-    if reason == "no_changes": running.result.runtime_changed_classes = ()
+    if reason == "no_changes":
+        running.result.runtime_changed_classes = ()
+        args["hotswap"] = False
     if reason == "deleted": running.result.runtime_deleted_classes = ("Old.class",)
     if reason == "resource": running.result.runtime_changed_resources = ("generated.txt",)
     if reason == "ambiguous": running.jdwp.classes_by_signature.return_value *= 2
@@ -317,7 +319,7 @@ def test_unknown_hotswap_is_not_treated_as_rejection(running):
     assert result["error_code"] == "HOT_SWAP_OUTCOME_UNKNOWN", result
     assert result["diagnostic"]["outcome"] == "unknown"
     assert result["diagnostic"]["applied"] is None and not result["diagnostic"]["retryable"]
-    assert "hotswap=false" in result["suggested_next_step"]
+    assert "java_restart_app" in result["suggested_next_step"]
     running.replace.assert_not_called()
 
 

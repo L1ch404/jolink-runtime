@@ -1,5 +1,6 @@
 """Real MCP: declaration-based Java paths, resources, incremental and reopen."""
 
+from java_support import fixture_call
 import json
 import socket
 
@@ -113,10 +114,10 @@ public static void main(String[] args) throws Exception {
                     assert baseline.get("passed"), json.dumps(baseline)
                     count = full_count()
                     if cycle:
-                        assert baseline["compiled_source_count"] == 0
+                        assert baseline["compiled"] == 0
                         assert full_count() == before_reopen
                         continue
-                    assert (await check())["compiled_source_count"] == 0
+                    assert (await check())["compiled"] == 0
                     foo.write_text(original.replace("return 1", "return 2"))
                     expect(value=2)
                     assert (await check())["passed"]
@@ -149,7 +150,7 @@ public static void main(String[] args) throws Exception {
 
                     async def call(tool, arguments):
                         return dict(
-                            (await session.call_tool(tool, arguments)).structuredContent
+                            (await fixture_call(session, tool, arguments)).structuredContent
                             or {}
                         )
 
@@ -157,13 +158,13 @@ public static void main(String[] args) throws Exception {
                         with anyio.fail_after(100):
                             while True:
                                 state = await call("java_status", {"action": "status"})
-                                assert state.get("launch_phase") != "failed", state
+                                assert state["app"].get("launch_phase") != "failed", state
                                 if predicate(state):
                                     return state
                                 await anyio.sleep(0.05)
 
                     accepted = await call(
-                        "java_application",
+                        "app",
                         {
                             "action": "launch",
                             "project_path": str(project),
@@ -175,8 +176,8 @@ public static void main(String[] args) throws Exception {
                     )
                     assert accepted["ok"], accepted
                     try:
-                        active = await poll(lambda s: s.get("launch_phase") == "runtime_active")
-                        pid = active["pid"]
+                        active = await poll(lambda s: s["app"].get("launch_phase") == "runtime_active")
+                        pid = active["app"]["pid"]
 
                         def response(load_nested=False):
                             with socket.create_connection(
@@ -191,17 +192,17 @@ public static void main(String[] args) throws Exception {
                                 original.replace("return 1", f"return {value}")
                             )
                             reload = await call(
-                                "java_application",
+                                "app",
                                 {"action": "restart", "timeout": 0},
                             )
-                            assert reload["status"] == "restart_started", reload
+                            assert reload["status"] == "updating", reload
                             state = await poll(
                                 lambda s, rid=reload["reload_id"]: (
                                     (s.get("last_reload") or {}).get("reload_id") == rid
                                 )
                             )
-                            assert state["pid"] == pid, state
-                            assert state["last_reload"]["apply_method"] == "hotswap", state
+                            assert state["app"]["pid"] == pid, state
+                            assert state["last_reload"]["method"] == "hotswap", state
                             if value == 2:
                                 # A same-source nested class has not been loaded;
                                 # update the loaded Foo and leave Nested on disk
@@ -223,7 +224,7 @@ public static void main(String[] args) throws Exception {
                                 == str(value).encode()
                             )
                     finally:
-                        await call("java_application", {"action": "stop"})
+                        await call("app", {"action": "stop"})
                     assert (await check())["passed"]
                     before_reopen = full_count()
         assert resource.read_text() == resource_text

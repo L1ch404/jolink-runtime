@@ -114,7 +114,7 @@ def test_translated_readme_examples_validate_against_current_mcp_schemas():
     schemas = {tool.name: tool.inputSchema for tool in get_mcp_tools()}
     for value in blocks(ROOT / "README.zh-CN.md", "json"):
         arguments = json.loads(value)
-        tool = "java_fast_test" if "tests" in arguments else "java_application"
+        tool = "java_run_tests" if "tests" in arguments else "java_start_app"
         Draft202012Validator(schemas[tool]).validate(arguments)
 
 
