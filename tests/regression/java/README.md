@@ -13,6 +13,9 @@ uv run --locked python -m scripts.java_regression --run-release
 
 指定 `--run-release` 且不加筛选条件时，串行运行本目录所有 JSON 清单中的可执行项。
 目前登记 **134 个不同仓库**（Maven 83、Gradle 51），其中 133 项可执行，1 项仅保留记录。
+命令启动后无需逐项确认，保持终端进程运行即可。每个项目完成后刷新报告；
+单个项目拉取失败、缺 JDK、构建超时或测试失败会记录并继续下一项。
+它不是后台服务：关掉进程或重启电脑后，需要用同一个输出目录加 `--resume` 续跑。
 
 [JRE 60](jre-60.json) 对应 2026-12-10 的 60 项报告，保留原选测全名；
 [JRE/JDT 40](jre-40.json) 对应 2026-12-11 的 40 项报告。后者正文缺少逐项选测及编辑位置，
@@ -51,6 +54,9 @@ uv run --locked python -m scripts.java_regression --run-release
 - 冷指独立工作区、空项目产物和新的 MCP 编译缓存，不清全局依赖缓存。原生先跑，首次下载
   可能让后跑的一方受益。正式比较前先预热两边依赖，保持相同缓存策略。Gradle 关闭构建缓存和常驻 daemon。
   `--offline` 传递构建工具离线选项，不是网络隔离；Wrapper、Worker 和测试自身仍可能联网。
+  复跑时沿用预热时的 `GRADLE_USER_HOME` 和可选的 `GRADLE_RO_DEP_CACHE`，后者不会由
+  `--sources` 自动设置。部分项目未提交 `.mvn/wrapper/maven-wrapper.jar`，每个新副本的
+  `mvnw` 可能在 Maven 启动前尝试下载该 JAR，即使依赖已在本地 Maven 仓库中。
 
 ## 常用命令
 
@@ -97,11 +103,19 @@ Boolean 系统属性检查，两边标记相同、每轮不同。检查预期类
   不含 Git、MCP 服务本身启动、编辑和本地证据扫描。冷准备 `bootstrap_ms`、编译
   `compile_ms`、Runner 可能嵌套，不能相加。编辑取中位数。
   倍数 = 同阶段原生总耗时 / joLink 总耗时。项目通过才给倍数；不对失败样本求提速。
-- 每约 20 ms 采样进程 RSS。JDT 峰值只来自日志中 build ID、Worker PID 和构建时间窗
-  对应的成功编译样本，极短构建可能没有采样。明细保留失败的 JDT 尝试和实际后端。
-  CSV 的 `build_tool_mib` 指构建 JVM（可含依赖解析、插件、Gradle Worker），不是纯 javac 堆；
-  `tree_mib` 是整轮进程树的 RSS 算术和峰值，包含测试 JVM，可能重复计算共享页。
-  外部常驻进程不一定在进程树内。这些指标不能相互替换。
+- 内存默认采集，不增加构建轮次。看 `index.md` 的「编译阶段内存对照」或 CSV 的
+  `{native,jolink}_{cold,edit}_compile_mib`。采样间隔默认 20 ms，JDT 编辑轮缩短到 5 ms
+  （实际还需加上读取进程树的时间）。取编译窗口内同一时刻
+  进程树 RSS 之和的最大值（编辑取多轮中最高的一轮）。括号显示实际采到数据的轮数 / 计划轮数。
+  `result.json` 保留每轮的 `compile_peak_rss_bytes`、`compile_samples` 和 `compile_scope`。
+  无编译、窗口内没有样本或无法识别起止时间时留空，不能按 0 解读。
+- 原生 Maven 使用带时间戳的编译目标日志，从编译目标开始到下一目标或构建结束，属于近似值；
+  Gradle 用回归专用 init 脚本记录编译任务的起止时间，跳过未执行的任务。项目使用配置缓存时
+  不为测量而关闭它。自定义日志、并行任务或外部常驻进程会影响覆盖范围。
+- joLink 的 JDT 路径根据 build ID、Worker PID 和成功构建时间窗取样，包含 MCP 服务本身。
+  joLink 走原生后端时按专用编译命令的存活时间计，含启动和配置，不含独立 Probe 与 Runner。
+  CSV 保留原有指标：`*_jdt_mib` 只算 Worker，`*_build_tool_mib` 是整轮构建 JVM，
+  `*_tree_mib` 是含测试的整轮进程树峰值。RSS 可能重复计算共享页，不是 JVM 堆或新增内存。
 - 原生必须退出成功且有本轮新写的目标测试 XML。MCP 要求实际选测通过，暖跑复用、
   编辑后无意外 FULL、双方计数一致且标记可见。原生编译后端的通过不等于 JDT 通过。
   失败时先看 `result.json` 的 `problems`、`errors`，再看对应轮次日志。

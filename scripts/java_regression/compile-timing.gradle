@@ -1,0 +1,17 @@
+// Plain Gradle console output may be buffered until a task finishes.
+// Never disable a project's configuration cache to enable measurement.
+if (gradle.startParameter.hasProperty('configurationCacheRequested') &&
+        gradle.startParameter.configurationCacheRequested) return
+
+def starts = new java.util.concurrent.ConcurrentHashMap()
+gradle.taskGraph.beforeTask { task ->
+    if (task instanceof org.gradle.api.tasks.compile.AbstractCompile || task.name ==~ /compile.*Kotlin/) {
+        starts.put(task.path, System.currentTimeMillis())
+    }
+}
+gradle.taskGraph.afterTask { task, state ->
+    def start = starts.remove(task.path)
+    if (start != null && !state.skipped && (state.didWork || state.failure)) {
+        task.logger.lifecycle("jolink.regression.compile ${start} ${System.currentTimeMillis()} ${task.path}")
+    }
+}

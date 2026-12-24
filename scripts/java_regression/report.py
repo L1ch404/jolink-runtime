@@ -62,6 +62,12 @@ def summarize(result):
         row[name+"_edit_tree_mib"] = mib(edits, "tree_peak_rss_bytes")
         row[name+"_cold_build_tool_mib"] = mib([first], "build_tool_peak_rss_bytes")
         row[name+"_edit_build_tool_mib"] = mib(edits, "build_tool_peak_rss_bytes")
+        row[name+"_cold_compile_mib"] = mib([first], "compile_peak_rss_bytes")
+        row[name+"_edit_compile_mib"] = mib(edits, "compile_peak_rss_bytes")
+        row[name+"_edit_compile_measured"] = sum(r.get("compile_peak_rss_bytes") is not None for r in edits)
+        row[name+"_compile_scope"] = ", ".join(sorted({
+            r["compile_scope"] for r in [first, *edits] if r.get("compile_scope")
+        })) or None
         if name == "jolink":
             row["edit_bootstraps"] = sum(bool(edit.get("bootstrap_ms")) for edit in edits)
             row["edit_sources"] = median(edits, "compiled_source_count")
@@ -91,13 +97,14 @@ def report(directory):
         writer.writeheader()
         writer.writerows(rows)
     passed = sum(r["status"] == "pass" for r in rows)
-    total = len(json.loads((directory / "run.json").read_text(encoding="utf-8"))["config"]["cases"])
+    config = json.loads((directory / "run.json").read_text(encoding="utf-8"))["config"]
+    total, rounds = len(config["cases"]), config["rounds"]
     lines = [
         "# joLink Java 回归",
         "",
         f"已记录 {len(rows)}/{total} 项，通过 {passed} 项。时间 ms；内存为采样峰值 MiB。— 表示缺少证据或不适用。",
         "冷准备包含在冷总耗时内，不能相加。增量取多轮中位数，倍数为原生 / joLink 的端到端耗时比。",
-        "JDT 内存只覆盖实际编译窗口；原生与 MCP 的整轮进程树 RSS、单轮结果和诊断见 [CSV](summary.csv) 及各项目链接。",
+        "[编译阶段内存对照](#编译阶段内存对照) 见下表。整轮进程树、构建 JVM、单轮结果和诊断见 [CSV](summary.csv) 及各项目链接。",
         "",
         "| 项目 | 状态 | 后端 | 冷准备 | 冷总 / 原生 | 增量编译 | 增量总 / 原生 | 倍数 | JDT 冷 / 增量 MiB |",
         "|---|---|---|---:|---:|---:|---:|---:|---:|",
@@ -107,4 +114,19 @@ def report(directory):
         lines.append(("| [{repo}]({suite}/{repo}/result.json) | {status} | {backend} | {prepare_ms} | "
                       "{jolink_cold_ms} / {native_cold_ms} | {edit_compile_ms} | {jolink_edit_ms} / "
                       "{native_edit_ms} | {edit_speedup} | {cold_jdt_mib} / {edit_jdt_mib} |").format(**values))
+    lines += [
+        "", "## 编译阶段内存对照", "",
+        "单位 MiB，取编译期间同一采样点的进程树 RSS 之和的最大值，含 MCP 自身，非 Java 堆。"
+        "编辑取多轮峰值中的最大值；括号内为采到的轮数 / 计划轮数。",
+        "原生按 Maven 编译目标或 Gradle 编译任务计。joLink 按 JDT 构建窗口计，"
+        "原生后端按专用编译进程存活期计（含进程启动和配置）。缺失不以整轮峰值替代。",
+        "",
+        "| 项目 | joLink 后端 | 原生冷编 | joLink 冷编 | 原生编辑 | joLink 编辑 |",
+        "|---|---|---:|---:|---:|---:|",
+    ]
+    for row in rows:
+        values = {k: v if v is not None else "—" for k, v in row.items()}
+        lines.append(("| {repo} | {backend} | {native_cold_compile_mib} | {jolink_cold_compile_mib} | "
+                      "{native_edit_compile_mib} ({native_edit_compile_measured}/{rounds}) | "
+                      "{jolink_edit_compile_mib} ({jolink_edit_compile_measured}/{rounds}) |").format(**values, rounds=rounds))
     (directory / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

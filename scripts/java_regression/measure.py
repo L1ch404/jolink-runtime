@@ -19,12 +19,45 @@ from mcp.client.stdio import stdio_client
 from .cases import ROOT, apply_edit, has_marker
 
 
+_MAVEN_CLOCK = (" -Dorg.slf4j.simpleLogger.showDateTime=true"
+                " -Dorg.slf4j.simpleLogger.dateTimeFormat=yyyy-MM-dd_HH:mm:ss.SSSZ")
+_MAVEN_EVENT = re.compile(r"^(\S+) \[INFO\] (?:--- (\S+)|-{20,}|BUILD (?:SUCCESS|FAILURE))")
+_GRADLE_WINDOW = re.compile(r"^jolink\.regression\.compile (\d+) (\d+) ")
+_GRADLE_PHASE = re.compile(r"gradle\.phase operation=gradle_joint_compile stage=(wrapper_startup|finished)\b")
+
+
+def native_windows(lines, system):
+    """Bound compilation by actual task events, never by the duration of the tests."""
+    start = None
+    for line in lines:
+        if system == "gradle":
+            if event := _GRADLE_WINDOW.match(line):
+                yield int(event[1]) / 1000, int(event[2]) / 1000
+            continue
+        if start is not None and ("Nothing to compile" in line or "No sources to compile" in line):
+            start = None
+        if not (event := _MAVEN_EVENT.match(line)):
+            continue
+        try:
+            stamp = datetime.strptime(event[1], "%Y-%m-%d_%H:%M:%S.%f%z").timestamp()
+        except ValueError:
+            # A wrapper or project may override the logger format.
+            start = None
+            continue
+        if start is not None:
+            yield start, stamp
+        goal = (event[2] or "").rsplit(":", 1)[-1]
+        start = stamp if goal in {"compile", "testCompile", "test-compile"} else None
+
+
 class Memory:
     """RSS sums include shared pages. Use the worker log for actual JDT build windows."""
-    def __init__(self, pid):
+    def __init__(self, pid, interval=0.02):
         self.process = psutil.Process(pid)
+        self.interval = interval
         self.samples = []
         self.build_pids = set()
+        self.native_compile_pids = set()
         self.seen = set()
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.sample, daemon=True)
@@ -44,7 +77,10 @@ class Memory:
                         # JVM, not the shell. Never persist process command lines.
                         name = proc.name().lower()
                         if name in {"java", "java.exe", "javac", "javac.exe"}:
-                            cmd = " ".join(proc.cmdline())
+                            args = proc.cmdline()
+                            cmd = " ".join(args)
+                            if "-Djolink.probe.nativeCompile=true" in args or "-Djolink.gradle.nativeCompile=true" in args:
+                                self.native_compile_pids.add(proc.pid)
                             if name.startswith("javac") or any(s in cmd for s in (
                                 "classworlds.launcher.Launcher", "MavenWrapperMain", "GradleWrapperMain",
                                 "org.gradle.launcher.", "GradleWorkerMain",
@@ -54,7 +90,7 @@ class Memory:
                 except psutil.Error:
                     continue
             self.samples.append((time.time(), rss))
-            self.done.wait(0.02)
+            self.done.wait(self.interval)
 
     def __enter__(self):
         self.thread.start()
@@ -64,13 +100,22 @@ class Memory:
         self.done.set()
         self.thread.join()
 
-    def metrics(self, log=""):
+    def metrics(self, log="", *, native_log=None, system=None, backend=None):
         peak = max((sum(r.values()) for _, r in self.samples), default=None)
         build_peak = max((sum(r[p] for p in self.build_pids if p in r) for _, r in self.samples), default=0)
         result = {"tree_peak_rss_bytes": peak or None, "build_tool_peak_rss_bytes": build_peak or None,
                   "samples": len(self.samples)}
-        starts, builds = {}, []
+        starts, builds, windows = {}, [], []
+        gradle_start = None
         for line in log.splitlines():
+            if backend == "gradle_native" and (phase := _GRADLE_PHASE.search(line)):
+                stamp = datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S,%f").timestamp()
+                if phase[1] == "wrapper_startup":
+                    gradle_start = stamp
+                elif gradle_start is not None:
+                    windows.append((gradle_start, stamp, None))
+                    gradle_start = None
+                continue
             m = re.search(r"jdt\.build\.(started|finished) build_id=(\w+)", line)
             if not m:
                 continue
@@ -82,10 +127,35 @@ class Memory:
                 start, pid = starts.pop(m[2])
                 window = [rss[pid] for t, rss in self.samples if start <= t <= stamp and pid in rss]
                 builds.append(dict(fields, pid=pid, samples=len(window), peak_rss_bytes=max(window, default=None)))
+                if fields["errors"] == "0" and backend in (None, "jdt"):
+                    windows.append((start, stamp, pid))
         if builds:
             result["builds"] = builds
             result["jdt_peak_rss_bytes"] = max(
                 (b["peak_rss_bytes"] for b in builds if b["samples"] and b["errors"] == "0"), default=None)
+        if native_log is not None:
+            with native_log.open(encoding="utf-8", errors="replace") as lines:
+                windows = [(start, end, None) for start, end in native_windows(lines, system)]
+            scope = "maven_goal" if system == "maven" else "gradle_task"
+        elif backend in ("maven_native", "gradle_native"):
+            # joLink launches a dedicated compilation command, separate from Probe and Runner.
+            scope = "native_compile_process"
+        else:
+            scope = "jdt_build"
+        selected = []
+        for stamp, rss in self.samples:
+            if scope == "native_compile_process" and not windows:
+                if not self.native_compile_pids.intersection(rss):
+                    continue
+            elif not any(start <= stamp <= end and (pid is None or pid in rss)
+                         for start, end, pid in windows):
+                continue
+            selected.append(rss)
+        result.update(
+            compile_scope=scope if windows or selected else None,
+            compile_samples=len(selected),
+            compile_peak_rss_bytes=max((sum(r.values()) for r in selected if r), default=None),
+        )
         return result
 
 
@@ -130,7 +200,8 @@ def native_command(case, tree, offline):
 
     # Wrapper scripts do not interpret GRADLE_ARGS. Give both lanes the same repositories.
     user_args = gradle_arguments(project)
-    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", "--no-scan", *user_args.argv(),
+    return [*command, "--console=plain", "--no-build-cache", "--no-daemon", "--no-scan",
+            "-I", str(Path(__file__).with_name("compile-timing.gradle")), *user_args.argv(),
             *case.flags, task, "--tests", case.test]
 
 
@@ -164,6 +235,8 @@ def native(case, tree, env, log, options):
         return {p: p.stat().st_mtime_ns for p in reports.rglob("TEST-*.xml")}
     before = stamps()
     cmd = native_command(case, tree, options.offline)
+    if case.build == "maven":
+        env = dict(env, MAVEN_OPTS=env.get("MAVEN_OPTS", "") + _MAVEN_CLOCK)
     with log.open("wb") as out:
         start = time.monotonic()
         process = subprocess.Popen(cmd, cwd=project, env=env, stdout=out, stderr=subprocess.STDOUT)
@@ -178,7 +251,7 @@ def native(case, tree, env, log, options):
     counts = xml_results([p for p, t in stamps().items() if before.get(p) != t], case.test)
     return dict(counts, exit_code=code, command=cmd, wall_ms=round(elapsed, 2),
                 passed=code == 0 and counts["passed_count"] > 0 and not counts["failed_count"],
-                **memory.metrics())
+                **memory.metrics(native_log=log, system=case.build))
 
 
 FIELDS = ("status", "test_run_id", "passed", "passed_count", "tests", "failed_count", "skipped_count",
@@ -188,7 +261,7 @@ FIELDS = ("status", "test_run_id", "passed", "passed_count", "tests", "failed_co
           "gradle_reason", "gradle_task", "gradle_dependency", "gradle_plugin")
 
 
-async def fast_test(session, case, tree, home, process, log, options):
+async def fast_test(session, case, tree, home, process, log, options, *, jdt_edit=False):
     async def call(**args):
         result = await session.call_tool("java_fast_test", args)
         if not result.structuredContent:
@@ -196,7 +269,8 @@ async def fast_test(session, case, tree, home, process, log, options):
         return result.structuredContent
 
     offset = log.stat().st_size
-    with Memory(process.pid) as memory:
+    # A small incremental build can finish in less than one normal sampling interval.
+    with Memory(process.pid, interval=0.005 if jdt_edit else 0.02) as memory:
         start = time.monotonic()
         try:
             async with asyncio.timeout(options.timeout):
@@ -220,7 +294,7 @@ async def fast_test(session, case, tree, home, process, log, options):
         stages = re.findall(r"gradle\.phase operation=(\w+) stage=(\w+)", trace)
         if stages and stages[-1][1] != "finished":
             row["gradle_operation"], row["gradle_stage"] = stages[-1]
-    row.update(wall_ms=round(elapsed, 2), **memory.metrics(trace))
+    row.update(wall_ms=round(elapsed, 2), **memory.metrics(trace, backend=row.get("compile_backend")))
     if row.get("builds") and not row.get("compile_backend"):
         row["compile_backend"] = "jdt"
     row["passed"] = bool(result.get("passed") and result.get("passed_count")
@@ -240,7 +314,9 @@ async def run_lane(case, tree, home, env, directory, lane, options, rounds):
                 row["marker"] = marker
                 row["marker_verified"] = has_marker(outputs, case, marker)
             rounds[label] = row
-            print(f"  {lane} {label}: {row.get('error_code') or row.get('passed')} {row['wall_ms']}ms", flush=True)
+            peak = row["compile_peak_rss_bytes"]
+            memory = f" compile RSS {peak / 1048576:.1f} MiB (n={row['compile_samples']})" if peak else ""
+            print(f"  {lane} {label}: {row.get('error_code') or row.get('passed')} {row['wall_ms']}ms{memory}", flush=True)
             if not row["passed"] and not row.get("tests"):
                 break
 
@@ -267,5 +343,6 @@ async def run_lane(case, tree, home, env, directory, lane, options, rounds):
                     await session.initialize()
 
                 async def test(label):
-                    return await fast_test(session, case, tree, home, process, log, options)
+                    jdt_edit = label.startswith("edit-") and rounds["cold"].get("compile_backend") == "jdt"
+                    return await fast_test(session, case, tree, home, process, log, options, jdt_edit=jdt_edit)
                 await sequence(test, cache / "jolink-runtime" / "fast-test")

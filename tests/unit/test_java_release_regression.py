@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.java_regression import __main__ as cli
 from scripts.java_regression.cases import Case, apply_edit, cases, checkout, git, has_marker, java_home
-from scripts.java_regression.measure import Memory, fast_test, native_command, xml_results
+from scripts.java_regression.measure import Memory, fast_test, native_command, native_windows, xml_results
 from scripts.java_regression.report import classify, summarize
 
 
@@ -192,10 +192,91 @@ def test_jdt_rss_excludes_test_jvm_and_unobserved_builds():
     trace = ("2026-12-10 00:00:00,100 INFO jdt.build.started build_id=abc worker_pid=7\n"
              "2026-12-10 00:00:00,300 INFO jdt.build.finished build_id=abc actual=INCREMENTAL errors=0\n")
     assert memory.metrics(trace)["jdt_peak_rss_bytes"] == 8
+    assert memory.metrics(trace)["compile_peak_rss_bytes"] == 24
+    assert memory.metrics(trace)["compile_samples"] == 1
     assert memory.metrics(trace)["tree_peak_rss_bytes"] == 999
     assert memory.metrics(trace.replace("errors=0", "errors=1"))["jdt_peak_rss_bytes"] is None
     memory.samples = []
     assert memory.metrics(trace)["jdt_peak_rss_bytes"] is None
+    assert memory.metrics(trace)["compile_peak_rss_bytes"] is None
+
+
+def test_maven_peak_uses_compile_goals_not_surefire_or_noop(tmp_path):
+    log = tmp_path / "maven.log"
+    log.write_text(
+        "1970-01-01_08:00:01.000+0800 [INFO] --- maven-compiler-plugin:3.8.1:compile (default) @ lib ---\n"
+        "1970-01-01_08:00:02.000+0800 [INFO] --- resources:3.3.1:testResources (default) @ lib ---\n"
+        "1970-01-01_08:00:03.000+0800 [INFO] --- compiler:3.11.0:testCompile (default) @ lib ---\n"
+        "1970-01-01_08:00:03.100+0800 [INFO] Nothing to compile - all classes are up to date\n"
+        "1970-01-01_08:00:04.000+0800 [INFO] --- surefire:3.1:test (default) @ lib ---\n"
+    )
+    memory = Memory(os.getpid())
+    memory.samples = [(1.5, {10: 5, 20: 12}), (2.2, {10: 70}), (3.2, {10: 88}), (4.3, {10: 30, 99: 500})]
+    metrics = memory.metrics(native_log=log, system="maven")
+    assert metrics["compile_scope"] == "maven_goal" and metrics["compile_samples"] == 1
+    assert metrics["compile_peak_rss_bytes"] == 17 and metrics["tree_peak_rss_bytes"] == 530
+    assert not list(native_windows(["[INFO] --- compiler:3.11.0:testCompile"], "maven"))
+
+
+def test_gradle_parallel_tasks_are_not_added_twice(tmp_path):
+    log = tmp_path / "gradle.log"
+    log.write_text("jolink.regression.compile 1200 1600 :test:compileTestJava\n"
+                   "jolink.regression.compile 1000 1500 :lib:compileJava\n> Task :test\n")
+    memory = Memory(os.getpid())
+    memory.samples = [(1.1, {1: 22}), (1.3, {1: 33, 2: 18}), (1.7, {1: 1000})]
+    result = memory.metrics(native_log=log, system="gradle")
+    assert result["compile_samples"] == 2 and result["compile_peak_rss_bytes"] == 51
+    log.write_text("> Task :compileJava UP-TO-DATE\n")
+    assert memory.metrics(native_log=log, system="gradle")["compile_peak_rss_bytes"] is None
+
+
+@pytest.mark.parametrize("backend", ["gradle_native", "maven_native"])
+def test_jolink_native_compile_excludes_probe_runner_and_warm_reuse(backend):
+    memory = Memory(os.getpid())
+    memory.native_compile_pids.add(2)
+    memory.samples = [(0, {1: 10, 3: 900}), (1, {1: 8, 2: 45}), (2, {1: 12, 4: 160})]
+    assert memory.metrics(backend=backend)["compile_peak_rss_bytes"] == 53
+    memory.samples = [(3, {1: 30, 4: 80})]
+    assert memory.metrics(backend=backend)["compile_peak_rss_bytes"] is None
+
+
+def test_gradle_native_custom_wrapper_uses_joint_compile_not_probe_or_failed_jdt():
+    start = datetime(2026, 12, 10).timestamp()
+    memory = Memory(os.getpid())
+    memory.samples = [(start + .01, {7: 99}), (start + .24, {7: 8, 8: 16}), (start + .6, {7: 999})]
+    trace = (
+        "2026-12-10 00:00:00,000 INFO gradle.phase operation=gradle_fast_test_bootstrap stage=wrapper_startup\n"
+        "2026-12-10 00:00:00,100 INFO gradle.phase operation=gradle_fast_test_bootstrap stage=finished\n"
+        "2026-12-10 00:00:00,200 INFO gradle.phase operation=gradle_joint_compile stage=wrapper_startup\n"
+        "2026-12-10 00:00:00,300 INFO gradle.phase operation=gradle_joint_compile stage=finished\n"
+    )
+    assert memory.metrics(trace, backend="gradle_native")["compile_peak_rss_bytes"] == 24
+
+
+def test_report_compares_cold_and_edited_peaks_without_substituting_whole_run(tmp_path):
+    from dataclasses import asdict
+    from scripts.java_regression.report import report, save
+    from csv import DictReader
+
+    case = example()
+    directory = tmp_path / case.key
+    directory.mkdir(parents=True)
+    save(tmp_path / "run.json", {"config": {"cases": [asdict(case)], "rounds": 3}})
+    big = {"tree_peak_rss_bytes": 999 << 20}
+    small = {"compile_peak_rss_bytes": 60 << 20, "compile_scope": "jdt_build"}
+    save(directory / "result.json", dict(
+        case=asdict(case), status="pass", problems=[],
+        native={"cold": big, "edit-1": {"compile_peak_rss_bytes": 200 << 20}},
+        jolink={"cold": small, "warm": big, "edit-1": small, "edit-2": big,
+                "edit-3": {"compile_peak_rss_bytes": 80 << 20}},
+    ))
+    report(tmp_path)
+    with (tmp_path / "summary.csv").open(encoding="utf-8-sig") as stream:
+        row, = DictReader(stream)
+    assert row["native_cold_compile_mib"] == "" and row["native_cold_tree_mib"] == "999.0"
+    assert row["jolink_cold_compile_mib"] == "60.0" and row["jolink_edit_compile_mib"] == "80.0"
+    assert row["jolink_edit_compile_measured"] == "2"
+    assert "— | 60.0 | 200.0 (1/3) | 80.0 (2/3)" in (tmp_path / "index.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("delta", [{"marker_verified": False}, {"passed":False},
