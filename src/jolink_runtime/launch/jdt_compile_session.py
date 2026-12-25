@@ -33,6 +33,7 @@ from .build_world_identity import build_world_fingerprint
 from .java_source_layout import source_relative_path
 from .lombok_configuration import LombokConfigurationInputs
 from .processor_file_inputs import ProcessorFileInputs
+from .process_guard import attach_to_owner_job
 from .process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from .product_assets import canonical_lf_bytes
 from .runtime_download import DownloadIntegrityError, download_file
@@ -750,7 +751,7 @@ class JdtWorkerClient:
         try:
             if self.process.poll() is None:
                 try:
-                    frame = self.command("STOP", timeout=5.0)
+                    frame = self.command("STOP", timeout=1.5)
                     acknowledged = (
                         frame.get("ok") is True
                         and frame.get("status") == "stopped"
@@ -758,14 +759,14 @@ class JdtWorkerClient:
                 except JdtCompileError:
                     acknowledged = False
                 try:
-                    self.process.wait(timeout=5)
+                    self.process.wait(timeout=1.5)
                 except subprocess.TimeoutExpired:
                     self.process.terminate()
                     try:
-                        self.process.wait(timeout=2)
+                        self.process.wait(timeout=1.0)
                     except subprocess.TimeoutExpired:
                         self.process.kill()
-                        self.process.wait(timeout=2)
+                        self.process.wait(timeout=1.0)
                 return acknowledged and self.process.poll() is not None
             return True
         finally:
@@ -2387,6 +2388,7 @@ class PersistentJdtCompileSession:
                 bufsize=1,
                 **process_options,
             )
+            attach_to_owner_job(process)
         except Exception:
             stderr_stream.close()
             raise

@@ -20,6 +20,7 @@ from typing import Optional
 import psutil
 
 from ...diagnostics.report import direct_exit
+from ...launch.process_guard import ProcessDeathGuard, arm_managed_process_guard
 from ...launch.process_tree import ProcessTreeHandle, ProcessTreeTerminator
 from ...launch.startup_timing import StartupTimings
 from ...launch.application_completion import ApplicationCompleted
@@ -81,6 +82,7 @@ class ProcessInfo:
         readiness_config_source: str = "not_configured",
         retained_files: tuple[Path, ...] = (),
         process_tree: ProcessTreeHandle | None = None,
+        death_guard: ProcessDeathGuard | None = None,
         startup_timing_key: tuple | None = None,
     ):
         self.proc = proc
@@ -116,6 +118,13 @@ class ProcessInfo:
         self._startup_wait_timed_out = False
         self.retained_files = tuple(retained_files)
         self.process_tree = process_tree
+        self._death_guard = death_guard
+
+    def disarm_death_guard(self) -> None:
+        guard = self._death_guard
+        self._death_guard = None
+        if guard is not None:
+            guard.disarm()
 
     @property
     def pid(self) -> int:
@@ -451,6 +460,7 @@ class ProcessManager:
                     **popen_kwargs,
                 )
                 process_tree = ProcessTreeHandle.from_process(proc)
+                death_guard = arm_managed_process_guard(proc, process_tree)
                 process = ProcessInfo(
                     proc,
                     jdwp_port,
@@ -463,6 +473,7 @@ class ProcessManager:
                     readiness_config_source=readiness_config_source,
                     retained_files=retained_files,
                     process_tree=process_tree,
+                    death_guard=death_guard,
                     startup_timing_key=startup_timing_key,
                 )
                 with self._state_lock:
@@ -668,6 +679,7 @@ class ProcessManager:
         """Observe process/TCP readiness without reading application logs."""
         alive = process.is_alive()
         if not alive:
+            process.disarm_death_guard()
             prior_state = process.readiness_snapshot()["startup_state"]
             if process.exit_code == 0 and (not process.ready_port or prior_state == "ready"):
                 return {**process.readiness_snapshot(), "status": "completed",
@@ -914,6 +926,7 @@ class ProcessManager:
     @staticmethod
     def _cleanup_retained_files(process: ProcessInfo) -> None:
         if process.owned:
+            process.disarm_death_guard()
             ProcessManager._close_stdin(process.proc)
         ProcessManager._cleanup_paths(process.retained_files)
 

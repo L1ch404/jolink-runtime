@@ -571,6 +571,7 @@ class JavaRuntime(Runtime):
             and controller_settled
             and target_settled
         )
+        self._close_all_project_sessions()
         self._force_closed = settled
         if settled:
             self._discard_terminal_project_attempt()
@@ -718,6 +719,7 @@ class JavaRuntime(Runtime):
             and controller_settled
             and target_settled
         )
+        self._close_all_project_sessions()
         self._close_settled = settled
         if settled:
             self._discard_terminal_project_attempt()
@@ -1249,6 +1251,17 @@ class JavaRuntime(Runtime):
                 if not preserve_session:
                     self._project_pipeline.cleanup_attempt_directory(directory)
         return settled
+
+    def _close_all_project_sessions(self) -> None:
+        """Close every retained JDT project session during shutdown."""
+        with self._project_state_lock:
+            sessions = list(self._project_sessions.values())
+            self._project_sessions.clear()
+        for session in sessions:
+            try:
+                session.close()
+            except Exception:
+                logger.exception("java_runtime.project_session.close_failed")
 
     def _discard_terminal_project_attempt(self) -> None:
         snapshot = self._launch_controller.snapshot()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from pathlib import Path
 
 from ..launch.idea_importer import IdeaLaunchImporter, IdeaLaunchImportError
@@ -106,6 +107,20 @@ def _missing_home(key, value):
                 )
     except (OSError, RuntimeError, ValueError):
         return "Accessible local path."
+
+
+def _allocate_local_jdwp_port(*, exclude: int = 0) -> int:
+    """Pick an unused loopback port so concurrent sessions never collide on 5005."""
+    for _ in range(8):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = int(sock.getsockname()[1])
+        except OSError:
+            break
+        if port >= 1024 and port != exclude:
+            return port
+    return 5005 if exclude != 5005 else 5006
 
 
 class Request:
@@ -388,9 +403,10 @@ class Request:
         if "app_jdk_home" in opts:
             self.config["app_jdk_home"] = opts.pop("app_jdk_home")
             self.sources["app_jdk_home"] = "request"
-        if self.config.get("ready_port") and self.config["ready_port"] == opts.get(
-            "jdwp_port", getattr(last, "jdwp_port", 5005) if name != START else 5005
-        ):
+        explicit_jdwp = opts.get(
+            "jdwp_port", getattr(last, "jdwp_port", None) if name != START else None
+        )
+        if self.config.get("ready_port") and explicit_jdwp and self.config["ready_port"] == explicit_jdwp:
             self.issue("ready_port", "conflict", "Use an application port distinct from jdwp_port.")
         if self.issues:
             return self.error()
@@ -406,6 +422,10 @@ class Request:
             return "java_fast_test", command
         command.update(opts)
         if name == START:
+            command.setdefault(
+                "jdwp_port",
+                _allocate_local_jdwp_port(exclude=int(self.config.get("ready_port") or 0)),
+            )
             command.update(
                 action="launch",
                 _app_defaults=defaults,
