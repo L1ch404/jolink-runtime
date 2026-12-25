@@ -268,7 +268,7 @@ def _launch_compiled(
                 if not timeout_marked and time.monotonic() >= deadline:
                     selected_process.mark_startup_wait_timed_out()
                     timeout_marked = True
-                context.cancel_event.wait(0.2)
+                context.cancel_event.wait(0.05)
 
         process, startup_ms = start_target(plan, command)
         context.check_cancelled()

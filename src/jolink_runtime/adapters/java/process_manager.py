@@ -284,16 +284,15 @@ class ProcessManager:
             return f"[Unable to read log file: {type(exc).__name__}: {exc}]"
 
     @staticmethod
-    def _check_jdwp_port(host: str, port: int, timeout: float = 0.5) -> bool:
+    def _check_jdwp_port(host: str, port: int, timeout: float = 0.2) -> bool:
         """Check if a JDWP port is accepting connections AND replies with handshake."""
         try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(timeout)
-            sock.connect((host, port))
-            sock.sendall(ProcessManager.JDWP_HANDSHAKE)
-            reply = sock.recv(14)
-            sock.close()
-            return reply == ProcessManager.JDWP_HANDSHAKE
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(timeout)
+                sock.connect((host, port))
+                sock.sendall(ProcessManager.JDWP_HANDSHAKE)
+                reply = sock.recv(14)
+                return reply == ProcessManager.JDWP_HANDSHAKE
         except (ConnectionRefusedError, socket.timeout, OSError):
             return False
 
@@ -334,9 +333,10 @@ class ProcessManager:
         """Launch a Java process with JDWP enabled, return ProcessInfo.
 
         Waits up to ``startup_timeout`` seconds only for JDWP reachability
-        (handshake verified + process survives 2s after). Optional application
-        TCP readiness is observed separately and never terminates the process
-        when its bounded wait expires.
+        (handshake verified + process survives 2s after, or configured
+        ``ready_port`` accepts connections while the process remains alive).
+        Optional application TCP readiness is observed separately and never
+        terminates the process when its bounded wait expires.
         """
         started_at = time.monotonic()
         launch_mode = "jar" if jar_path else "class"
@@ -512,6 +512,7 @@ class ProcessManager:
         assert process is not None
         assert proc is not None
         deadline = time.time() + startup_timeout
+        jdwp_poll_interval = 0.05
         while time.time() < deadline:
             if should_stop is not None and should_stop():
                 self.stop_target(process)
@@ -555,7 +556,9 @@ class ProcessManager:
 
             if self._check_jdwp_port("127.0.0.1", jdwp_port):
                 # JDWP handshake verified — confirm the process remains alive,
-                # while preserving cooperative cancellation.
+                # while preserving cooperative cancellation. When ready_port was
+                # preflighted free before spawn, accepting connections on it
+                # confirms the target is live without waiting out the full 2s.
                 stability_deadline = time.monotonic() + 2.0
                 while time.monotonic() < stability_deadline:
                     if should_stop is not None and should_stop():
@@ -566,6 +569,13 @@ class ProcessManager:
                             "Java process startup was cancelled"
                         )
                     if proc.poll() is not None:
+                        break
+                    if (
+                        ready_port > 0
+                        and self._check_tcp_port("127.0.0.1", ready_port)
+                    ):
+                        if proc.poll() is None:
+                            process.record_readiness_probe(True)
                         break
                     time.sleep(
                         min(
@@ -607,7 +617,10 @@ class ProcessManager:
                     )
                 break
 
-            time.sleep(0.5)
+            remaining = deadline - time.time()
+            if remaining > 0:
+                time.sleep(min(jdwp_poll_interval, remaining))
+                jdwp_poll_interval = min(jdwp_poll_interval * 1.5, 0.2)
         else:
             # Timeout: JDWP never ready
             if log_fp:
@@ -717,7 +730,7 @@ class ProcessManager:
             if time.monotonic() >= deadline:
                 process.mark_startup_wait_timed_out()
                 return process.readiness_snapshot()
-            time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def attach(
         self,

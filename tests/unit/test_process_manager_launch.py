@@ -406,3 +406,161 @@ def test_start_early_exit_retains_unsettled_process_tree(
 
     assert stopped == {"status": "stopped", "pid": process.pid}
     assert manager.current is None
+
+
+def test_start_ends_stability_wait_early_when_ready_port_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = _FakeProcess(pid=7401)
+    sleeps: list[float] = []
+    tcp_results = iter((False, True))
+    monkeypatch.setattr(
+        process_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: process,
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_jdwp_port",
+        staticmethod(lambda *_args, **_kwargs: True),
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_tcp_port",
+        staticmethod(lambda *_args, **_kwargs: next(tcp_results)),
+    )
+    monkeypatch.setattr(process_module.time, "sleep", sleeps.append)
+
+    info = ProcessManager().start(
+        classpath=".",
+        main_class="Example",
+        ready_port=8080,
+    )
+
+    assert sleeps == []
+    assert info.readiness_snapshot()["startup_state"] == "ready"
+    assert info.readiness_snapshot()["readiness"]["last_result"] == "connection_accepted"
+
+
+def test_start_does_not_mark_ready_if_process_exits_during_ready_port_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = _FakeProcess(pid=7402)
+    calls = 0
+
+    def fake_tcp(*_args: Any, **_kwargs: Any) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return False
+        process.returncode = 1
+        return True
+
+    monkeypatch.setattr(
+        process_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: process,
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_jdwp_port",
+        staticmethod(lambda *_args, **_kwargs: True),
+    )
+    monkeypatch.setattr(ProcessManager, "_check_tcp_port", staticmethod(fake_tcp))
+    monkeypatch.setattr(
+        ProcessManager,
+        "_stop_posix",
+        staticmethod(lambda target: None),
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_stop_windows",
+        staticmethod(lambda target: None),
+    )
+
+    with pytest.raises(process_module.ProcessStartupError) as exc_info:
+        ProcessManager().start(
+            classpath=".",
+            main_class="Example",
+            ready_port=8080,
+        )
+
+    assert exc_info.value.failure_type == "process_exited_during_jdwp_stability"
+    assert exc_info.value.exit_code == 1
+
+
+def test_start_jdwp_retry_uses_short_backoff_and_raises_on_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = _FakeProcess(pid=7403)
+    sleeps: list[float] = []
+    jdwp_results = iter((False, False, False, False, False, True))
+    monkeypatch.setattr(
+        process_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: process,
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_jdwp_port",
+        staticmethod(lambda *_args, **_kwargs: next(jdwp_results)),
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_tcp_port",
+        staticmethod(lambda *_args, **_kwargs: False),
+    )
+    monkeypatch.setattr(process_module.time, "sleep", sleeps.append)
+    _advance_clock(monkeypatch)
+
+    ProcessManager().start(classpath=".", main_class="Example")
+
+    assert sleeps == [
+        pytest.approx(0.05),
+        pytest.approx(0.075),
+        pytest.approx(0.1125),
+        pytest.approx(0.16875),
+        pytest.approx(0.2),
+    ]
+
+    # Verify JDWP timeout still reaches ProcessStartupError cleanly.
+    timeout_process = _FakeProcess(pid=7404)
+    now = [100.0]
+
+    def fake_time() -> float:
+        return now[0]
+
+    def fake_sleep(seconds: float) -> None:
+        now[0] += max(seconds, 0.0)
+
+    monkeypatch.setattr(
+        process_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: timeout_process,
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_check_jdwp_port",
+        staticmethod(lambda *_args, **_kwargs: False),
+    )
+    monkeypatch.setattr(process_module.time, "time", fake_time)
+    monkeypatch.setattr(process_module.time, "sleep", fake_sleep)
+    monkeypatch.setattr(
+        ProcessManager,
+        "_stop_posix",
+        staticmethod(lambda target: setattr(target, "returncode", -15)),
+    )
+    monkeypatch.setattr(
+        ProcessManager,
+        "_stop_windows",
+        staticmethod(lambda target: setattr(target, "returncode", -15)),
+    )
+
+    with pytest.raises(process_module.ProcessStartupError) as exc_info:
+        ProcessManager().start(
+            classpath=".",
+            main_class="Example",
+            startup_timeout=0.1,
+        )
+
+    assert exc_info.value.failure_type == "jdwp_startup_timeout"

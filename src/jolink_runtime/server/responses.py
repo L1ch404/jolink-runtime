@@ -315,8 +315,13 @@ def application(data, request):
     status = data.get("status")
     phase = data.get("launch_phase")
     method = data.get("apply_method")
+    failed = (
+        (not data.get("ok", True) or phase == "failed")
+        and status != "cancelled"
+        and not (request.name == STOP and data.get("ok", True))
+    )
     result = {
-        "ok": data.get("ok", True),
+        "ok": False if failed else data.get("ok", True),
         **take(
             data,
             "pid",
@@ -328,6 +333,7 @@ def application(data, request):
             "verification_state",
         ),
         **evidence(data, request),
+        **(evidence(failure, request) if failed else {}),
     }
     if request.detail:
         result.update(
@@ -379,7 +385,6 @@ def application(data, request):
     elif status == "cancelled":
         result["status"] = status
     elif not result["ok"] or phase == "failed":
-        result.update(evidence(failure, request))
         result.update(ok=False, status="failed")
 
         if result.get("error_code") == "HOT_SWAP_OUTCOME_UNKNOWN":

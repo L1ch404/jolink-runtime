@@ -1086,7 +1086,7 @@ class JavaRuntime(Runtime):
                 ):
                     process.mark_startup_wait_timed_out()
                     timeout_marked = True
-                context.cancel_event.wait(0.2)
+                context.cancel_event.wait(0.05)
         except ProcessStartCancelledError as error:
             raise LaunchCancelled(str(error)) from error
         except ProcessStartupError as error:

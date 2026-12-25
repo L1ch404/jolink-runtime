@@ -679,7 +679,7 @@ class RuntimeMCPBoundary:
                 deadline = call_started + min(float(args.get("timeout", 30)), 30.0)
                 pending = await anyio.to_thread.run_sync(application_wait.pending)
                 while pending and not self._closing and time.monotonic() < deadline:
-                    await anyio.sleep(min(0.1, max(0, deadline - time.monotonic())))
+                    await anyio.sleep(min(0.05, max(0, deadline - time.monotonic())))
                     pending = await anyio.to_thread.run_sync(application_wait.pending)
                 # Serialize the single final observation with stop/restart, not
                 # the wait itself. Keep the originally captured attempt.
