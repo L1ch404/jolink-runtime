@@ -33,6 +33,7 @@ class NativeCompileSession:
         target = next(m for m in modules if Path(m["module_root"]) == target_module)
         self.directory = Path(target["native_compile"]["build_root"])
         self.tasks = tuple(dict.fromkeys(t for m in modules for t in m["native_compile"].get("tasks", ())))
+        self.main_task = target["native_compile"].get("main_task")
         self.source_roots = tuple(dict.fromkeys(Path(p) for m in modules for p in m["source_roots"]))
         self.test_source_roots = tuple(Path(p) for p in target["test_source_roots"])
         self.resources = tuple(dict.fromkeys(Path(p) for m in modules for p in m["native_compile"]["resource_inputs"]))
@@ -64,6 +65,8 @@ class NativeCompileSession:
         self.ready = False
         self.last_close_clean = False
         self.working_compile_state = "unknown"
+        self.main_only = False
+        self.tests_pending = False
         self.stamps = {}
         self.failed_inputs = None
         self.digests = {}
@@ -76,6 +79,11 @@ class NativeCompileSession:
 
     def workspace_source_roots(self):
         return (*self.source_roots, *self.test_source_roots)
+
+    @property
+    def generation_pending(self):
+        # A failed test compile must not be reported as a main compile failure.
+        return self.working_compile_state == "failed" if self.main_only else self.tests_pending
 
     def _producer_specs(self, plan):
         for spec in [*plan.get("extraInputTrees", ()), *({"directory": p} for p in plan.get("extraInputFiles", ()))]:
@@ -136,8 +144,10 @@ class NativeCompileSession:
         # Reverting a failed edit can equal the last successful inputs, but the
         # native compiler's working outputs may still be partial. Rebuild then.
         failed = self.failed_inputs if self.failed_inputs is not None else self.stamps
-        return tuple(Path(p) for p in self.stamps.keys() | now.keys() | failed.keys()
-                     if self.stamps.get(p) != now.get(p) or failed.get(p) != now.get(p))
+        changed = (Path(p) for p in self.stamps.keys() | now.keys() | failed.keys()
+                   if self.stamps.get(p) != now.get(p) or failed.get(p) != now.get(p))
+        return tuple(p for p in changed if not self.main_only or not any(
+            p.is_relative_to(root) for root in self.test_source_roots))
 
     def _refresh_intermediates(self, result):
         # A task output can also be an input to a later task (e.g. a
@@ -197,14 +207,15 @@ class NativeCompileSession:
         if reuse_workspace and self.index.is_file():
             saved = json.loads(self.index.read_text(encoding="utf-8"))
             self.stamps, self.digests = saved["inputs"], saved["outputs"]
+            self.tests_pending = saved.get("tests_pending", False)
             self.ready = True
             self.working_compile_state = "valid"
-            if not (probe_refreshed and self.rebuild_on_probe) and not self.workspace_source_changes():
+            if not self.generation_pending and not (probe_refreshed and self.rebuild_on_probe) and not self.workspace_source_changes():
                 return self._result(None, 0)
         return self._build(run_operation)
 
     def compile(self, source_files):
-        if not source_files and self.working_compile_state == "valid":
+        if not source_files and not self.generation_pending and self.working_compile_state == "valid":
             return self._result(None, 0)
         return self._build()
 
@@ -270,6 +281,7 @@ class NativeCompileSession:
             stale.unlink(missing_ok=True)
             self.pending[key] = True
         self.stamps, self.digests = self._committed_inputs(before), digests
+        self.tests_pending = self.main_only
         self.failed_inputs = None
         self.working_compile_state = "valid"
         self.last_compile_diagnostics = ()
@@ -311,7 +323,8 @@ class NativeCompileSession:
         if not self._index_dirty:
             return
         temp = self.index.with_suffix(".tmp")
-        temp.write_text(json.dumps({"inputs": self.stamps, "outputs": self.digests}), encoding="utf-8")
+        temp.write_text(json.dumps({"inputs": self.stamps, "outputs": self.digests,
+                                    "tests_pending": self.tests_pending}), encoding="utf-8")
         temp.replace(self.index)
         self._index_dirty = False
 

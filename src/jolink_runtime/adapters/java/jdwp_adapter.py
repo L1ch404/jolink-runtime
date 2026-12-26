@@ -2424,7 +2424,8 @@ class JavaRuntime(Runtime):
                     "Fast Test requires project_path.",
                 )
             tests = getattr(action, "tests", None)
-            if not isinstance(tests, list) or not tests:
+            scope = getattr(action, "compile_scope", None)
+            if not isinstance(tests, list) or not tests and not scope:
                 raise FastTestManagerError(
                     "INVALID_ARGUMENT",
                     "Fast Test requires one or more explicit tests.",
@@ -2439,6 +2440,7 @@ class JavaRuntime(Runtime):
                 project_path=project_path,
                 source_files=source_files,
                 tests=tests,
+                compile_scope=scope,
                 java_home=getattr(action, "java_home", ""),
                 build_java_home=getattr(action, "build_java_home", ""),
                 maven_home=getattr(action, "maven_home", ""),

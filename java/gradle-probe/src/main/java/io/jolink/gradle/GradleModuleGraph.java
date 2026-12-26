@@ -86,7 +86,7 @@ final class GradleModuleGraph {
                 // may contain additional application-only generated variants.
                 if (tests == null)
                     selectSourceOutputs(source.getRuntimeClasspath(), compiler, pending);
-                if (tests != null && source == tests.sources)
+                if (tests != null && tests.task != null && source == tests.sources)
                     selectSourceOutputs(tests.task.getClasspath(), tests.task, pending);
                 if (tests == null && source == entry) {
                     // Discover source producers first; an unrelated JavaExec

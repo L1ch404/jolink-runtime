@@ -69,8 +69,9 @@ class GradleStages:
                 result[str(file)] = [stat.st_mtime_ns, stat.st_size]
         return result
 
-    def pending(self):
-        return any(self.previous.get(name) != self._inputs(stage) for name, stage in self.stages.items())
+    def pending(self, selected=None):
+        return any(self.previous.get(name) != self._inputs(stage) for name, stage in self.stages.items()
+                   if selected is None or name in selected)
 
     def _execute(self, plan, name):
         directory = Path(plan["root"])
@@ -135,10 +136,14 @@ class GradleStages:
                     runtime_changed = True
         return touched, runtime_changed
 
-    def build(self, client, kind, touched, submit):
+    def build(self, client, kind, touched, submit, *, selected=None):
         frames = []
         changed = set()
         for batch in self.batches:
+            if selected is not None:
+                batch = [p for p in batch if p["name"] in selected]
+                if not batch:
+                    continue
             names = {p["name"] for p in batch}
             paths = [p for p in touched if p.partition("/")[0] in names]
             resources = []

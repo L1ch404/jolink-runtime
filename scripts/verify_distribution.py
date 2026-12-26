@@ -434,15 +434,19 @@ async def verify_project_flow(session: ClientSession, directory: Path) -> None:
     async def status():
         return assert_ok(await call_payload(session, {"detail":True}, tool="java_status"))["app"]
 
-    async def test():
-        result = assert_ok(await call_payload(session, {
-            "project_path": str(project), "tests": ["example.ReplyTest"],
-        }, tool="java_run_tests"))
-        with anyio.fail_after(300):
-            while result.get("status") in {"starting", "bootstrapping", "compiling", "running"}:
-                await anyio.sleep(0.2)
-                result = await call_payload(session, {"test_run_id":result["test_run_id"]}, tool="java_status")
-        assert result.get("ok") and result.get("passed") and result["tests"] == 1, result
+    async def compile_and_test():
+        async def run(tool, **args):
+            result = assert_ok(await call_payload(session, {"project_path": str(project), **args}, tool=tool))
+            with anyio.fail_after(300):
+                while result.get("status") == "running":
+                    await anyio.sleep(0.2)
+                    result = assert_ok(await call_payload(session, result["next_action"]["arguments"], tool="java_status"))
+            return result
+
+        compiled = await run("java_compile", scope="test")
+        assert compiled["status"] == "compiled" and "passed" not in compiled, compiled
+        result = await run("java_run_tests", tests=["example.ReplyTest"])
+        assert result.get("passed") and result["tests"] == 1 and result["compiled"] == 0, result
 
     async def restart(tool):
         result = assert_ok(await call_payload(session, {}, tool=tool))
@@ -468,7 +472,7 @@ async def verify_project_flow(session: ClientSession, directory: Path) -> None:
                 await anyio.sleep(0.2)
         pid = state["pid"]
         assert await anyio.to_thread.run_sync(http_value, port) == "before"
-        await test()
+        await compile_and_test()
         source.write_text(source.read_text(encoding="utf-8").replace('"before"', '"after"'), encoding="utf-8")
         applied = await restart("java_apply_changes")
         assert applied["method"] == "hotswap", applied
@@ -478,7 +482,7 @@ async def verify_project_flow(session: ClientSession, directory: Path) -> None:
         assert (await status())["pid"] != pid
         test_source = project / "src/test/java/example/ReplyTest.java"
         test_source.write_text(test_source.read_text(encoding="utf-8").replace('"before"', '"after"'), encoding="utf-8")
-        await test()
+        await compile_and_test()
     finally:
         assert_ok(await call_payload(session, {}, tool="java_stop_app"))
 
@@ -510,7 +514,9 @@ async def verify_mcp(
 
                     listed = await session.list_tools()
                     assert {tool.name for tool in listed.tools} == {
-                        "java_start_app", "java_stop_app", "java_restart_app", "java_apply_changes", "java_run_tests", "java_cancel_tests", "java_status", "java_logs", "java_list_processes", "java_project_config", "java_debugger",
+                        "java_start_app", "java_stop_app", "java_restart_app", "java_apply_changes",
+                        "java_compile", "java_run_tests", "java_cancel_tests", "java_status", "java_logs",
+                        "java_list_processes", "java_project_config", "java_debugger",
                     }
 
                     await verify_owned_flow(session, directory, breakpoint_line)
@@ -556,7 +562,7 @@ def verify_discovery_hook(server: Path, directory: Path) -> None:
         input=json.dumps({"session_id": "distribution", "cwd": str(project)}).encode(),
     )
     hint = json.loads(output)["hookSpecificOutput"]["additionalContext"]
-    assert "java_run_tests" in hint, hint
+    assert "java_compile" in hint and "java_run_tests" in hint, hint
 
 
 def verify_diagnostics(server: Path, directory: Path) -> None:
@@ -656,6 +662,7 @@ def main() -> None:
             "project_jdt_launch",
             "project_hotswap_http",
             "project_restart_http",
+            "java_compile_and_test_reuse",
             "java_run_tests_before_and_after_edit",
             "status",
             "wait",

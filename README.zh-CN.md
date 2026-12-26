@@ -82,6 +82,7 @@ V2 直接按意图选择工具。升级后请重新连接 MCP，刷新客户端�
 
 | 目的 | 工具 |
 |---|---|
+| 只检查编译，不跑测试、不更新应用 | `java_compile`（默认 main，`scope: "test"` 同时编译测试） |
 | 跑选测、取消指定测试 | `java_run_tests`、`java_cancel_tests` |
 | 启动、应用改动、强制换 JVM、停止 | `java_start_app`、`java_apply_changes`、`java_restart_app`、`java_stop_app` |
 | 查状态和结果、看日志、查本机进程 | `java_status`、`java_logs`、`java_list_processes` |
@@ -89,6 +90,8 @@ V2 直接按意图选择工具。升级后请重新连接 MCP，刷新客户端�
 | 连接本机 JVM、断点、异常监听、变量与表达式求值 | `java_debugger` |
 
 ### Fast Test
+
+只需检查编译时，调用 `java_compile({"project_path":"/project"})`。选测和应用启动、更新都会自动编译，不用先调编译工具。
 
 调用 `java_run_tests`，不需要先启动应用，也不需要列出改过的文件：
 

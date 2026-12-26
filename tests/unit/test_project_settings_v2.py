@@ -276,3 +276,21 @@ def test_switching_build_system_uses_that_systems_saved_entry(root):
     back = config(root, s, build_system="maven", ready_port=8181)
     assert back["config"] == {"build_system": "maven", "main_class": "one.Main", "ready_port": 8181}
     assert config(root, s, build_system="gradle")["config"]["ready_port"] == 9090
+
+
+def test_compile_uses_build_config_not_application_or_runner_settings(root):
+    settings = ProjectSettings()
+    settings.change(root, {"build_system": "maven", "main_class": "sample.Boot",
+                           "app_jdk_home": "/stale-app", "test_jdk_home": "/stale-test",
+                           "maven_settings": str(root / "pom.xml")})
+    req = Request("java_compile", {"project_path": str(root), "tests": ["ignored"], "wait_seconds": 0})
+    tool, command = req.prepare(settings, None)
+    assert req.ignored == ["tests"]
+    assert tool == "java_fast_test" and command["compile_scope"] == "main"
+    assert command["maven_settings"] == str(root / "pom.xml")
+    assert not command["tests"] and command["timeout"] == 0
+    assert not {"java_home", "main_class", "launch_name"} & command.keys()
+    bad = Request("java_compile", {"scope": "all"}).prepare(settings, None)
+    assert {i["field"] for i in bad["issues"]} == {"project_path", "scope"}
+    mixed = Request("java_status", {"compile_id": "c", "test_run_id": "t"}).prepare(settings, None)
+    assert mixed["issues"][0]["reason"] == "conflict"

@@ -55,7 +55,11 @@ public final class ExportReactorWorldMojo extends AbstractMojo {
             boolean nativeBuild = System.getProperty("jolink.probe.nativeCompile") != null;
             Set<MavenProject> compile = nativeBuild
                     ? NativeCompilation.usePreparedOutputs(session.getProjects(), output, postOnly) : Collections.emptySet();
-            if (testClasses != null && !testClasses.trim().isEmpty()) {
+            if (!nativeBuild && "test".equals(scope) && testClasses == null && selected != null
+                    && "pom".equals(selected.getPackaging())) {
+                selected = SourceModuleSelection.select(session.getProjects(), selected, target,
+                        "", true, null, output.toPath());
+            } else if (testClasses != null && !testClasses.trim().isEmpty()) {
                 selected = SourceModuleSelection.select(session.getProjects(), selected, target,
                         testClasses, true, sourceFiles, output.toPath());
             } else if (mainClass != null && !mainClass.trim().isEmpty()) {

@@ -164,6 +164,42 @@
       }
     },
     {
+      "name": "java_compile",
+      "description": "Compile only, without running tests or updating the app. main (default) or test (main + tests). Tests and app commands already compile changes.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "test"
+            ],
+            "default": "main"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 30,
+            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+          },
+          "detail": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "project_path"
+        ]
+      }
+    },
+    {
       "name": "java_run_tests",
       "description": "Run selected Maven/Gradle tests incrementally without changing the app. Check passed, not just ok.",
       "inputSchema": {
@@ -231,6 +267,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "compile_id": {
+            "type": "string"
+          },
           "test_run_id": {
             "type": "string"
           },

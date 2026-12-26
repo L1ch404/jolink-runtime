@@ -110,7 +110,7 @@ class _FastTestProject:
     project_root: Path
     module_root: Path
     build_jdk: JavaToolchainCandidate
-    test_java_executable: Path
+    test_java_executable: Path | None
     test_framework: str | None
     test_working_directory: Path
     runner_environment: dict[str, str | None]
@@ -150,6 +150,7 @@ class TestAttempt:
     source_files: tuple[str, ...]
     tests: tuple[str, ...]
     timeout_seconds: float
+    compile_scope: str | None = None
     build_system: str = ""
     java_home: str = ""
     build_java_home: str = ""
@@ -228,6 +229,8 @@ class TestAttempt:
                 payload[name] = value
         if self.compile_backend:
             payload["compile_backend"] = self.compile_backend
+        if self.compile_scope:
+            payload["compile_scope"] = self.compile_scope
         if self.result is not None:
             payload.update({
                 key: value for key, value in self.result.items()
@@ -247,7 +250,7 @@ class TestAttempt:
             })
             if diagnostic := self.result.get("diagnostic"):
                 payload["diagnostic"] = report.brief(diagnostic)
-            if payload.get("passed") is not True:
+            if not self.compile_scope and payload.get("passed") is not True:
                 payload["next_action"] = {
                     "tool": "java_fast_test",
                     "arguments": {"action": "result", "test_run_id": self.test_run_id},
@@ -302,6 +305,7 @@ class FastTestManager:
         self._initializing_compiler: PersistentJdtCompileSession | NativeCompileSession | None = None
         self._active: TestAttempt | None = None
         self._last: TestAttempt | None = None
+        self._last_by_kind: dict[bool, TestAttempt] = {}
         self._generation = 0
         self._pending_roots: set[Path] = set()
         self._lock = threading.RLock()
@@ -314,6 +318,7 @@ class FastTestManager:
         project_path: Path,
         source_files: Sequence[str],
         tests: Sequence[str],
+        compile_scope: str | None = None,
         timeout_seconds: float = 300.0,
         build_system: str = "",
         java_home: str = "",
@@ -346,13 +351,18 @@ class FastTestManager:
                     "The Fast Test manager is shutting down.",
                 )
             if self._active is not None and not self._active.done.is_set():
+                if self._active.compile_scope:
+                    raise FastTestManagerError(
+                        "COMPILE_ALREADY_RUNNING", "Another compilation is active.",
+                        context={"compile_id": self._active.test_run_id},
+                    )
                 raise FastTestManagerError(
                     "TEST_ALREADY_RUNNING",
                     "Another Fast Test attempt is active.",
                     context={"test_run_id": self._active.test_run_id},
                 )
             self._generation += 1
-            test_run_id = f"test_{uuid.uuid4().hex[:12]}"
+            test_run_id = ("compile_" if compile_scope else "test_") + uuid.uuid4().hex[:12]
             attempt = TestAttempt(
                 test_run_id=test_run_id,
                 generation=self._generation,
@@ -360,6 +370,7 @@ class FastTestManager:
                 project_path=root,
                 source_files=tuple(str(value) for value in source_files),
                 tests=tuple(str(value) for value in tests),
+                compile_scope=compile_scope,
                 build_system=authority,
                 java_home=java_home,
                 build_java_home=build_java_home,
@@ -399,15 +410,20 @@ class FastTestManager:
             )
             return result
 
-    def result(self, test_run_id: str | None, *, output=True, tail=50) -> dict[str, Any]:
+    def result(self, test_run_id: str | None, *, output=True, tail=50, compile_only=False) -> dict[str, Any]:
         """Read an existing active/latest attempt, without starting any work."""
         with self._lock:
-            for attempt in (self._active, self._last):
+            for attempt in (self._active, self._last, self._last_by_kind.get(compile_only)):
+                if attempt and bool(attempt.compile_scope) != compile_only:
+                    continue
                 if attempt is not None and (test_run_id is None or attempt.test_run_id == test_run_id):
                     payload = attempt.snapshot()
                     logs = attempt.output_logs
                     break
             else:
+                if compile_only:
+                    raise FastTestManagerError("COMPILE_NOT_FOUND", "The requested compile is not retained in this MCP session.",
+                                               context={"compile_id": test_run_id})
                 raise FastTestManagerError(
                     "TEST_RUN_NOT_FOUND",
                     "The requested Fast Test result is not retained in this MCP session.",
@@ -472,6 +488,8 @@ class FastTestManager:
                     attempt.bootstrap_ms = round((time.monotonic() - ensure_started) * 1000, 1)
                     raise
                 attempt.compile_details.update(getattr(project, "compile_details", {}))
+                if isinstance(project.compiler, (ModuleCompileSession, NativeCompileSession)):
+                    project.compiler.main_only = attempt.compile_scope == "main"
                 attempt.compile_backend = getattr(project.compiler, "strategy", None)
                 ensure_ms = round(
                     (time.monotonic() - ensure_started) * 1000, 1
@@ -510,7 +528,7 @@ class FastTestManager:
                         attempt.result = {
                             "ok": False,
                             "passed": False,
-                            "error_code": "JDT_TEST_COMPILE_FAILED",
+                            "error_code": "JDT_COMPILE_FAILED" if attempt.compile_scope else "JDT_TEST_COMPILE_FAILED",
                             "main_compile_ok": compiled.main_compile_ok,
                             "test_compile_ok": compiled.test_compile_ok,
                             "error_count": compiled.error_count,
@@ -525,7 +543,7 @@ class FastTestManager:
                     attempt.result = {
                         "ok": False,
                         "passed": False,
-                        "error_code": "FAST_TEST_COMPILE_STATE_INVALID",
+                        "error_code": "COMPILE_STATE_INVALID" if attempt.compile_scope else "FAST_TEST_COMPILE_STATE_INVALID",
                         "working_compile_state": (
                             project.compiler.working_compile_state
                         ),
@@ -542,6 +560,12 @@ class FastTestManager:
                     }
                     return
                 attempt.require_not_cancelled()
+                if attempt.compile_scope:
+                    attempt.state = "compiled" if attempt.compile_ms is not None else "up_to_date"
+                    attempt.result = {"ok": True}
+                    if checks := project.skipped_compiler_checks:
+                        attempt.result["warnings"] = list(compiler_check_warnings(checks))
+                    return
                 if getattr(project, "test_post", None):
                     project.test_post.ensure(project, attempt, self._supervisor)
                 attempt.state = "running"
@@ -674,6 +698,7 @@ class FastTestManager:
                 attempt.done.set()
                 if self._active is attempt:
                     self._last = attempt
+                    self._last_by_kind[bool(attempt.compile_scope)] = attempt
                     self._active = None
 
     def _ensure_project(self, attempt: TestAttempt) -> _FastTestProject:
@@ -725,10 +750,16 @@ class FastTestManager:
 
     @staticmethod
     def _test_task_matches(world, attempt):
+        if getattr(attempt, "compile_scope", None) and world.module_root != attempt.project_path:
+            return False
         if world.build_system != "gradle":
+            if getattr(attempt, "compile_scope", None):
+                return True
             plugins = getattr(world, "runner_support_provenance", {}).get("maven_test_plugins")
             return plugins is None or set(plugins) == {execution["kind"] for execution, _ in execution_groups(world.test_executions, attempt.tests) if execution}
         provenance = getattr(world, "runner_support_provenance", {})
+        if provenance.get("compile_only"):
+            return attempt.compile_scope == "main"
         return provenance.get("requested_test_task", "") == getattr(attempt, "test_task", "")
 
     def _test_selection_in_module(self, project, tests):
@@ -922,6 +953,7 @@ class FastTestManager:
         spec = BuildOperationSpec(
             argv=probe.command(wrapper=wrapper, prepared=prepared, arguments=gradle_args,
                                tests=attempt.tests, test_task=attempt.test_task,
+                               main_only=attempt.compile_scope == "main",
                                target_directory=attempt.project_path),
             cwd=project, environment=environment,
             timeout_seconds=getattr(attempt, "bootstrap_timeout_seconds", _DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS),
@@ -1057,11 +1089,14 @@ class FastTestManager:
         backend_model: dict | None = None,
     ) -> _FastTestProject:
         attempt.require_not_cancelled()
-        main_roots = self._paths(snapshot, "compileSourceRoots", module.directory)
-        test_roots = self._paths(
-            snapshot, "testCompileSourceRoots", module.directory
-        )
-        if not test_roots:
+        target = next((m for m in snapshot.get("moduleWorlds", ()) if Path(m["module_root"]) == module.directory), {})
+        if target:
+            main_roots = tuple(map(Path, target["source_roots"]))
+            test_roots = tuple(map(Path, target["test_source_roots"]))
+        else:
+            main_roots = self._paths(snapshot, "compileSourceRoots", module.directory)
+            test_roots = self._paths(snapshot, "testCompileSourceRoots", module.directory)
+        if not test_roots and not attempt.compile_scope:
             raise FastTestManagerError(
                 "FAST_TEST_SOURCE_ROOTS_UNAVAILABLE",
                 "The Maven Probe found no test Java source roots.",
@@ -1253,7 +1288,6 @@ class FastTestManager:
         processor_entries, lombok = jdt_processor_paths(main_processing, main_processor_paths, local_outputs=local_outputs)
         method_parameters = compiler_parameters(main_scope)
         target_level = snapshot.get("compilerHighestTarget") or int(compiler_model["target_level"])
-        target = next((m for m in snapshot.get("moduleWorlds", ()) if Path(m["module_root"]) == module.directory), {})
         if target.get("target_java_home"):
             target_java_home = Path(target["target_java_home"])
             release_level = target.get("release_level")
@@ -1461,6 +1495,8 @@ class FastTestManager:
         with self._lock:
             self._initializing_compiler = compiler
         try:
+            if isinstance(compiler, (ModuleCompileSession, NativeCompileSession)):
+                compiler.main_only = attempt.compile_scope == "main"
             full = initialize_compile_session(compiler, reuse_workspace=reuse_workspace,
                                              reuse_source_mirror=reuse_source_mirror,
                                              **({"probe_refreshed": True} if probe_refreshed else {}))
@@ -1504,9 +1540,10 @@ class FastTestManager:
         if post:
             post.observe(full)
         if not full.compile_ok:
+            prefix = "JDT" if attempt.compile_scope else "JDT_TEST"
             raise FastTestManagerError(
-                "JDT_TEST_COMPILE_FAILED" if workspace.reusable else "JDT_TEST_FULL_COMPILE_FAILED",
-                "JDT compilation failed on reopen." if workspace.reusable else "The initial JDT main/test FULL build failed.",
+                prefix + ("_COMPILE_FAILED" if workspace.reusable else "_FULL_COMPILE_FAILED"),
+                "JDT compilation failed on reopen." if workspace.reusable else "The initial JDT FULL build failed.",
                 context={
                     "error_count": full.error_count,
                     **({"lombok": attempt.compile_details["lombok"]} if "lombok" in attempt.compile_details else {}),

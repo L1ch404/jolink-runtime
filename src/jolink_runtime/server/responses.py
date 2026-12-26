@@ -6,7 +6,7 @@ import re
 
 from ..diagnostics.report import environment_summary
 from ..launch.application_wait import WAIT_NEXT_STEP
-from .requests import START, RUN, STOP, APPLY, RESTART
+from .requests import START, RUN, COMPILE, STOP, APPLY, RESTART
 
 _PENDING = {"starting", "bootstrapping", "compiling", "running", "cancel_requested"}
 _EVIDENCE = (
@@ -223,9 +223,10 @@ def evidence(data, request):
         fields.pop("message", None)
     if step := data.get("suggested_next_step"):
         fields["suggested_next_step"] = step
+    target = RUN if request.name == RUN or data.get("test_run_id") else START
     for key, field, tool in (
-        ("candidate_modules", "project_path", RUN if request.name == RUN else START),
-        ("test_task_candidates", "gradle_test_task", RUN),
+        ("candidate_modules", "project_path", COMPILE if data.get("compile_scope") else target),
+        ("test_task_candidates", "gradle_test_task", "java_project_config" if data.get("compile_scope") else RUN),
         ("candidates", "launch_name", START),
     ):
         if candidates := data.get(key):
@@ -263,9 +264,13 @@ def _failure(failure):
 def test_result(data, request):
     result = {
         "ok": data.get("ok", True),
-        **take(data, "status", "test_run_id", "passed", "tests", "test_task"),
+        **take(data, "status", "test_run_id", "compile_id", "passed", "tests", "test_task"),
         **evidence(data, request),
     }
+    if data.get("error_code") in {"COMPILE_ALREADY_RUNNING", "TEST_ALREADY_RUNNING"}:
+        result["next_action"] = query(**take(result, "compile_id", "test_run_id"))
+        result["suggested_next_step"] = "This request did not start. Wait for the active operation before retrying."
+        return result
     for key, field in (
         ("total_ms", "elapsed_ms"),
         ("failed_test_count", "failed"),
@@ -295,18 +300,22 @@ def test_result(data, request):
         for key in ("source_changes_pending", "build_world_changes_pending", "cancel_requested"):
             if data.get(key):
                 result[key] = True
+    if scope := data.get("compile_scope"):
+        result["scope"] = scope
+        result.pop("passed", None)
+        result["compile_id"] = result.pop("test_run_id")
     if result.get("status") in _PENDING and result["ok"]:
         result["stage"] = result["status"]
         if result["status"] != "cancel_requested":
             result["status"] = "running"
-        return pending(result, test_run_id=result["test_run_id"])
+        return pending(result, **take(result, "compile_id", "test_run_id"))
     if (
         result.get("diagnostics_truncated")
         or result.get("failures_truncated")
         or data.get("error_count")
         and not data.get("diagnostics")
     ) and not request.detail:
-        result["next_action"] = query(test_run_id=result["test_run_id"], detail=True)
+        result["next_action"] = query(**take(result, "compile_id", "test_run_id"), detail=True)
     return result
 
 
@@ -442,7 +451,7 @@ def observe(data, request):
         **take(data, "active_operation", "debug_state", "suspension_id", "runtime_preparation"),
     }
     if summary:
-        result["test"] = summary
+        result["compile" if "compile_id" in summary else "test"] = summary
     if last := data.get("last_reload"):
         result["last_reload"] = application(last, request)
     return result
@@ -450,7 +459,7 @@ def observe(data, request):
 
 def present(data, request):
     name = request.name
-    if name in (RUN, "java_cancel_tests") or (name == "java_status" and "test_run_id" in request.args):
+    if name in (RUN, COMPILE, "java_cancel_tests") or (name == "java_status" and ("test_run_id" in request.args or "compile_id" in request.args)):
         return test_result(data, request)
     if name == "java_status":
         return observe(data, request)

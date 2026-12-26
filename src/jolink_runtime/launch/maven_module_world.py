@@ -167,7 +167,11 @@ def load_module_worlds(
         factories, lombok = jdt_processor_paths(processing, paths, local_outputs=local_outputs)
         replacements = tuple(Path(p) for p in snapshot.get("preparedSourceFiles", {}))
         def source_root(path):
-            return Path(path).is_dir() or any(p.is_relative_to(path) for p in replacements)
+            # The first source file can appear after a compile-only request.
+            # Keep Maven's declared directories, but not APT sourcepath archives.
+            root = Path(path)
+            return (root.is_dir() or any(p.is_relative_to(root) for p in replacements)
+                    or (tests and not root.exists() and root.suffix.lower() not in {".jar", ".zip"}))
         modules.append(
             {
                 "module_root": str(directory),

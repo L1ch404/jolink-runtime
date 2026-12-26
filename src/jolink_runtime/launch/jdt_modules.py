@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from functools import cached_property
 from pathlib import Path
 
 from .jdt_compile_session import (
@@ -70,6 +71,8 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         super().__init__(**kwargs)
         self.modules = modules
         self.split_tests = split_tests
+        self.main_only = False
+        self.tests_pending = False
         self._runtime_resources = module_resources(modules) if runtime_resources is None else runtime_resources
         self.target_name = module_name(target_module)
         self.private_project = self.root / "workspace"
@@ -142,14 +145,49 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             from .gradle_stages import GradleStages
             self.stages = GradleStages(self.root, self.projects, Path(generation_java_home), self.split_tests)
 
+    @cached_property
+    def _main_projects(self):
+        """Follow compiler inputs, not modules brought in only by a test dependency."""
+        owners = {p["output_directory"]: p for p in self.projects}
+        selected = set()
+        todo = [next(p for p in self.projects if p["name"] == self.target_name)]
+        while todo:
+            project = todo.pop()
+            if project["name"] in selected:
+                continue
+            selected.add(project["name"])
+            stage = project.get("generation_stage") or {}
+            paths = (*project["classpath"], *project.get("module_path", ()),
+                     *stage.get("compilers", {}).values())
+            todo.extend(owners[path] for path in paths if path in owners)
+        return selected
+
+    def workspace_source_changes(self):
+        changes = super().workspace_source_changes()
+        if not self.main_only or not changes:
+            return changes
+        roots = tuple(root for root, destinations in self._module_destinations.items()
+                      if any(dest.parent.name in self._main_projects for dest in destinations))
+        return tuple(p for p in changes if any(p.is_relative_to(root) for root in roots))
+
     @property
     def generation_pending(self):
-        return self.stages is not None and self.stages.pending()
+        if (self.working_compile_state == "failed" if self.main_only else self.tests_pending):
+            return True
+        return self.stages is not None and self.stages.pending(self._main_projects if self.main_only else None)
 
     def _build_frame(self, client, kind, touched_sources):
-        if not self.stages:
-            return super()._build_frame(client, kind, touched_sources)
-        return self.stages.build(client, kind, touched_sources, super()._build_frame)
+        # Keep the full project graph open. Only restrict the JavaBuilder batch,
+        # not the workspace identity or the source index.
+        selected = self._main_projects if self.main_only else None
+        self.tests_pending = selected is not None and len(selected) < len(self.projects)
+        if self.stages:
+            return self.stages.build(client, kind, touched_sources, super()._build_frame,
+                                     selected=selected)
+        batch = ""
+        if selected:
+            batch = "\t@" + ",".join(sorted(selected))
+        return super()._build_frame(client, kind, touched_sources, batch)
 
     def interrupt(self, reason="JDT_SESSION_INTERRUPTED"):
         if self.stages:

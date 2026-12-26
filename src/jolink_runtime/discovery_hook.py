@@ -9,6 +9,7 @@ from pathlib import Path
 
 HINT = (
     "When verifying Java changes, first look for joLink MCP tools. "
+    "Use java_compile for compile-only checks. Tests and app commands already compile changes. "
     "Use java_run_tests for incremental testing without a full Maven or Gradle rebuild. "
     "Use java_start_app to run applications and java_apply_changes to update running code "
     "without unnecessary restarts. Fall back to native commands when needed."

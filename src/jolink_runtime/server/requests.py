@@ -13,6 +13,7 @@ from .tool_schema import SCHEMAS, VALIDATORS
 
 CONFIG = "java_project_config"
 RUN = "java_run_tests"
+COMPILE = "java_compile"
 START = "java_start_app"
 APPLY = "java_apply_changes"
 RESTART = "java_restart_app"
@@ -184,7 +185,7 @@ class Request:
             if isinstance(value, str) and not value.strip():
                 self.issue(key, "invalid", "Non-empty string.")
         if self.name == "java_status":
-            ids = [key for key in ("attempt_id", "reload_id", "test_run_id") if key in args]
+            ids = [key for key in ("attempt_id", "reload_id", "test_run_id", "compile_id") if key in args]
             if len(ids) > 1:
                 self.issue("target", "conflict", "Query one ID at a time.", conflicts_with=ids)
         if self.name == "java_logs" and "test_run_id" in args and args.get("source") != "test":
@@ -344,7 +345,7 @@ class Request:
             }
         if name == "java_status" and not self.issues:
             return "java_status", {"action": "status", "details": True}
-        if name not in (START, RUN, APPLY, RESTART):
+        if name not in (START, RUN, COMPILE, APPLY, RESTART):
             return self.error()
 
         opts = args.get("launch_options", {})
@@ -392,7 +393,8 @@ class Request:
                         self.issue("main_class", "missing", "Fully qualified application entry class.")
                     else:
                         self.issue("launch_name", "invalid", str(error))
-            keys = (*BUILD, "build_system", *(TEST if name == RUN else (*APP, *ENTRY)))
+            specific = {RUN: TEST, COMPILE: ("gradle_test_task",)}.get(name, (*APP, *ENTRY))
+            keys = (*BUILD, "build_system", *specific)
             self.config = {k: values[k] for k in keys if k in values and k not in opts and k not in args}
             self._paths(self.config)
             self.config.update(selected)
@@ -414,8 +416,10 @@ class Request:
         command = {"timeout": args.get("wait_seconds", 30)}
         if self.root:
             command["project_path"] = str(self.root)
-        if name == RUN:
-            command.update(action="run", tests=args["tests"])
+        if name in (RUN, COMPILE):
+            command.update(action="run", tests=args.get("tests", []))
+            if name == COMPILE:
+                command["compile_scope"] = args.get("scope", "main")
             for key, internal in {**_BUILD_KEYS, **_TEST_KEYS}.items():
                 if key in self.config:
                     command[internal] = self.config[key]

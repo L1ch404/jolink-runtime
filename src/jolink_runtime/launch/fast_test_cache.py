@@ -36,7 +36,7 @@ def _log_cache_miss(build_system: str, reason: str, detail=None) -> None:
 
 
 def _schema(build_system):
-    return "jolink.fast-test-world.v49" if build_system == "maven" else "jolink.fast-test-world.v42"
+    return "jolink.fast-test-world.v50" if build_system == "maven" else "jolink.fast-test-world.v43"
 
 
 def _paths(values) -> tuple[Path, ...]:
@@ -161,7 +161,7 @@ class FastTestCache:
                     java_agents=tuple(world["java_agents"]),
                     lombok_entries=_paths(world.get("lombok_entries", ())),
                     extra_worker_jvm_arguments=tuple(world["extra_worker_jvm_arguments"]),
-                    test_java_executable=Path(world["test_java_executable"]),
+                    test_java_executable=Path(world["test_java_executable"]) if world["test_java_executable"] else None,
                     test_framework=world.get("test_framework"),
                     test_working_directory=Path(world["test_working_directory"]),
                     test_classes_directories=_paths(world["test_classes_directories"]),
@@ -226,7 +226,7 @@ class FastTestCache:
                 "processor_entries": values(world.processor_entries), "java_agents": list(world.java_agents),
                 "lombok_entries": values(world.lombok_entries),
                 "extra_worker_jvm_arguments": list(world.extra_worker_jvm_arguments),
-                "test_java_executable": str(world.test_java_executable),
+                "test_java_executable": str(world.test_java_executable) if world.test_java_executable else None,
                 "test_framework": world.test_framework,
                 "test_working_directory": str(world.test_working_directory),
                 "test_classes_directories": values(world.test_classes_directories),

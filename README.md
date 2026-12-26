@@ -124,6 +124,7 @@ Debug deeper only when necessary.
 
 Reconnect your MCP client after upgrading: V2 replaces the old four-tool API.
 
+- For a compile-only check, call `java_compile` with `project_path` (main sources) or add `scope: "test"` (main and test sources). Tests and application commands already compile changes; no separate compile is required.
 - Run selected tests with `java_run_tests`; cancel a specific run with `java_cancel_tests`.
 - Launch with `java_start_app`. Apply edits with `java_apply_changes`, force a fresh JVM with `java_restart_app`, or stop with `java_stop_app`.
 - Use `java_status` for state or an operation result, `java_logs` for log tails and `java_list_processes` for local JVM discovery.
@@ -345,6 +346,7 @@ java_start_app
 java_stop_app
 java_restart_app
 java_apply_changes
+java_compile
 java_run_tests
 java_cancel_tests
 java_status

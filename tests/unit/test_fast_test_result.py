@@ -236,6 +236,25 @@ def test_active_and_last_results_are_addressed_by_id_not_silently_replaced(tmp_p
         manager._active = None
 
 
+@pytest.mark.parametrize("scope,code", [
+    (None, "FAST_TEST_COMPILE_STATE_INVALID"),
+    ("main", "COMPILE_STATE_INVALID"),
+    ("test", "COMPILE_STATE_INVALID"),
+])
+def test_invalid_state_retains_diagnostics_for_each_intent(tmp_path, product, monkeypatch, scope, code):
+    _, manager = product
+    errors = [{"resource": "Example.java", "line": 3, "message": "cannot resolve type"}]
+    compiler = SimpleNamespace(
+        working_compile_state="failed", workspace_source_changes=lambda: (),
+        source_roots=(), test_source_roots=(), last_compile_error_count=1, last_compile_diagnostics=errors,
+    )
+    monkeypatch.setattr(manager, "_ensure_project", lambda _: SimpleNamespace(compiler=compiler))
+    current = attempt(tmp_path, compile_scope=scope)
+    manager._run_attempt(current)
+    assert current.result["error_code"] == code
+    assert current.result["diagnostics"] == errors
+
+
 def test_result_with_no_retained_attempt_reports_not_found(product):
     boundary, _ = product
     async def scenario():
@@ -330,3 +349,51 @@ def test_only_the_overview_of_a_failed_test_suggests_the_exact_run(tmp_path, pro
         current.result = {"ok":True, "passed":True, "tests":1}
         assert "next_action" not in (await boundary.call_tool("java_status",{})).structuredContent["test"]
     anyio.run(scenario)
+
+
+def test_compile_query_preserves_diagnostics_and_cannot_read_a_test(tmp_path, product):
+    boundary, manager = product
+    errors = [{"resource": "src/App.java", "line": 7, "message": "Missing cannot be resolved"}]
+    compile_attempt = attempt(tmp_path, "compile_1", compile_scope="main", state="compile_failed",
+                              result={"ok": False, "passed": False, "error_count": 1,
+                                      "error_code": "JDT_COMPILE_FAILED", "diagnostics": errors})
+    manager._last = compile_attempt
+
+    async def scenario():
+        failed = (await boundary.call_tool("java_status", {"compile_id": "compile_1"})).structuredContent
+        assert failed["compile_id"] == "compile_1" and failed["scope"] == "main"
+        assert failed["diagnostics"] == errors and not failed["ok"]
+        assert "test_run_id" not in failed and "passed" not in failed
+        overview = (await boundary.call_tool("java_status", {})).structuredContent
+        assert overview["compile"]["next_action"]["arguments"] == {"compile_id": "compile_1", "detail": True}
+        wrong = (await boundary.call_tool("java_status", {"test_run_id": "compile_1"})).structuredContent
+        assert wrong["error_code"] == "TEST_RUN_NOT_FOUND"
+        manager._last = attempt(tmp_path)
+        other = (await boundary.call_tool("java_status", {"compile_id": "test_result"})).structuredContent
+        assert other["error_code"] == "COMPILE_NOT_FOUND"
+
+    anyio.run(scenario)
+
+
+@pytest.mark.parametrize("tool", ["java_run_tests", "java_compile"])
+@pytest.mark.parametrize("scope", [None, "main", "test"])
+def test_busy_id_and_next_action_belong_to_the_active_operation(tmp_path, product, scope, tool):
+    boundary, manager = product
+    manager._active = attempt(tmp_path, "active", state="compiling", compile_scope=scope)
+    args = {"project_path": str(tmp_path)}
+    if tool == "java_run_tests":
+        args["tests"] = ["example.Test"]
+
+    async def scenario():
+        rejected = (await boundary.call_tool(tool, args)).structuredContent
+        key = "compile_id" if scope else "test_run_id"
+        assert not rejected["ok"] and rejected[key] == "active"
+        assert rejected["error_code"] == ("COMPILE_ALREADY_RUNNING" if scope else "TEST_ALREADY_RUNNING")
+        assert rejected["next_action"] == {"tool": "java_status", "arguments": {key: "active"}}
+        state = (await boundary.call_tool("java_status", {key: "active"})).structuredContent
+        assert state["status"] == "running" and state[key] == "active"
+
+    try:
+        anyio.run(scenario)
+    finally:
+        manager._active = None

@@ -310,6 +310,8 @@ class MavenNativeSession(NativeCompileSession):
 
     def _command(self, inputs):
         plan = self.options
+        if self.main_only:
+            plan = dict(plan, scope="runtime")
         directory = self._attempt_directory
         probe = prepare_execution_probe(plan, directory)
         self._clean_reason = probe.output_directory / "source-removal-requires-clean.txt"
@@ -323,6 +325,8 @@ class MavenNativeSession(NativeCompileSession):
                     owner, has_sources = refresh[output]
                     ET.SubElement(module, "refresh", goal=goal, removed=str(owner).lower(), sources=str(has_sources).lower())
             for key, tag in (("source_roots","main"), ("test_source_roots","test"), ("post_test_executions","post")):
+                if self.main_only and tag != "main":
+                    continue
                 for value in m.get(key, ()):
                     view = self._source_view(value, m.get("prepared_source_files", {})) if tag != "post" else None
                     item = ET.SubElement(module, tag)

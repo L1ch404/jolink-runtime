@@ -98,7 +98,7 @@ def parse_runtime_action(arguments: dict[str, Any]) -> RuntimeAction:
     if action.action == "test" and "build_system" in arguments:
         action.build_system = arguments.get("build_system")
     if action.action == "test":
-        for name in ("build_java_home", "maven_home", "maven_settings", "test_task"):
+        for name in ("build_java_home", "maven_home", "maven_settings", "test_task", "compile_scope"):
             if name in arguments:
                 setattr(action, name, arguments[name])
     if "test_run_id" in arguments:

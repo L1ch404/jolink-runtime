@@ -451,6 +451,7 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
                 "compiler_arguments": {t["taskPath"]: t.get("compilerArgsIdentity")
                     for _, _, t in source_sets(item) if t.get("taskPath")},
                 "tasks": list(dict.fromkeys(item.get("buildPath", "") + t for t in tasks)),
+                "main_task": item.get("buildPath", "") + main["classesTask"],
                 "outputs": [*outputs, *archives],
                 "archives": archives,
                 "resource_inputs": resource_inputs,
@@ -508,7 +509,7 @@ def module_world(model: dict, *, planning=False) -> tuple[tuple[dict, ...], dict
                     if key in m:
                         m[key] = [p for p in m[key] if p not in empty]
     runtime = (
-        model["testRuntime"]["classpath"]
+        model.get("testRuntime", {}).get("classpath", ())
         if model["exportScope"] == "test"
         else model["main"]["runtimeClasspath"]
     )

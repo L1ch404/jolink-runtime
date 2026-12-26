@@ -227,12 +227,15 @@
 
 stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:false`、`cleanup_settled:false` 和原有处理约束。stop 详情可附已停止的 PID、清理结果和取消状态。restart / apply 详情可附原 PID、原因、类变更、待加载类、断点失效、配置来源和计时。不在查询中触发二次更新。
 
-### 4.2 测试：运行和取消
+### 4.2 编译、运行测试和取消测试
 
 | 工具 | 除 detail 外的完整参数 | 规则 |
 |---|---|---|
+| `java_compile` | `project_path:s!`、`scope:main / test`（默认 main）、`wait_seconds:n=30` | 只编译当前模块及所需依赖。main 只编业务源码，test 包含业务和测试源码。不运行测试，不启动或更新应用。 |
 | `java_run_tests` | `project_path:s!`、`tests:s[]!`、`gradle_test_task:s`、`wait_seconds:n=30` | `tests` 是 1–64 个不同的全限定类名或 `Class#method`。按项目支持 JUnit 4/5、TestNG。改动由工作区自动检测，不接受文件列表；无法定位模块时一次返回候选模块及 project_path。 |
 | `java_cancel_tests` | `test_run_id:s!` | 只针对该 ID 对应的活动测试。取消请求已接受不等于已终止；已结束或 ID 错误不影响其他测试。 |
+
+仅在只需检查编译时调用 `java_compile`。成功返回 `compiled` 或 `up_to_date`，不返回测试断言结果；仍在运行时按 `next_action` 用 `compile_id` 查询。与选测复用同一工作区，应用仍使用独立工作区。测试和应用命令本身会编译，无需预先调用。以下 Token 对比沿用初版 V2 样本，不含后续新增的编译工具。
 
 不要求先启动应用。运行测试不更新正在运行的应用。测试失败默认就要能定位，不要求模型再做一次机械的 `result` 调用。
 
@@ -278,7 +281,7 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 
 | 工具 | 除 detail 外的完整参数 | 默认 | detail=true |
 |---|---|---|---|
-| `java_status` | `test_run_id:s`、`attempt_id:s`、`reload_id:s`，最多一个 | 无 ID 为会话总览；有 ID 只查那次操作，成功和失败都可查 | 仅展开选中操作的环境、配置来源、计时和诊断；无 ID 展开当前应用及活动任务，避免堆叠旧历史 |
+| `java_status` | `compile_id:s`、`test_run_id:s`、`attempt_id:s`、`reload_id:s`，最多一个 | 无 ID 为会话总览；有 ID 只查那次操作，成功和失败都可查 | 仅展开选中操作的环境、配置来源、计时和诊断；无 ID 展开当前应用及活动任务，避免堆叠旧历史 |
 | `java_logs` | `source:application / build / test`（默认 application）、`test_run_id:s`、`tail:i=50`（1–500） | 应用/本次启动构建/指定测试的尾部文本。`source:test` 省略 ID 时读取本会话当前或最近一次测试，返回实际 ID；当前无输出也不串读前一次，显式错误 ID 不回退；其他来源不接受与测试 ID 冲突的指向 | 正文只在 `output` 返回一次。附日志路径、实际行数、可用的编码和截断信息；不因 detail 自动改为全文件 |
 | `java_list_processes` | `filter:s` | 本机 PID 精确匹配或主类名忽略大小写包含匹配。默认列 PID 和可识别的主类 | 增加 `source`（`jps` / `ps`）。仅能从目标 PID 对应 Java 安装目录的 `release` 确定版本时返回 `runtime`，不代用宿主 JDK，不返回 JVM 参数。发现进程不代表有权停止，也不能凭 PID 推断 JDWP 已开启 |
 

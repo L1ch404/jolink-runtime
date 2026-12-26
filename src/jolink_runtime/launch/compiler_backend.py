@@ -77,7 +77,7 @@ def verify_backend(model, start, check_cancelled):
     except RuntimeError as first:
         code = getattr(first, "error_code", "")
         context = getattr(first, "context", {}) or {}
-        cold_failure = code in {"JDT_TEST_FULL_COMPILE_FAILED", "JDT_STARTUP_COMPILE_FAILED"}
+        cold_failure = code in {"JDT_FULL_COMPILE_FAILED", "JDT_TEST_FULL_COMPILE_FAILED", "JDT_STARTUP_COMPILE_FAILED"}
         if code == "LOMBOK_JDT_INCOMPATIBLE":
             cold_failure = bool(context.get("lombok") or model.get("retryLombokSetup"))
         if code != UNAVAILABLE and (model.get("verifiedBackend") or not cold_failure):

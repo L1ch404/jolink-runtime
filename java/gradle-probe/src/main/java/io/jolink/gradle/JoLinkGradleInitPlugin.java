@@ -44,7 +44,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult;
 /** Private init-plugin spike that exports facts from evaluated Gradle tasks. */
 public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
     private static final String SCHEMA = "jolink.gradle-build-world-probe.v1";
-    private static final String VERSION = "0.1.0-modules38";
+    private static final String VERSION = "0.1.0-modules39";
     private Map<String, String> invocationProperties;
     private final JavaCompileActions compileActions = new JavaCompileActions();
     private String requestId;
@@ -379,6 +379,21 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         if (matches.isEmpty())
             matches = matchingProjects(CompositeProjects.includedProjects(root), lookup, selectors.isEmpty());
         if (matches.size() == 1) return matches.entrySet().iterator().next();
+        if (selectors.isEmpty() && exportScope.equals("test")) {
+            List<String> modules = new ArrayList<>();
+            for (Project project : root.getAllprojects()) {
+                SourceSetContainer sets = project.getExtensions().findByType(SourceSetContainer.class);
+                if (sets != null && sets.findByName("main") != null)
+                    modules.add(canonical(project.getProjectDir()));
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("ok", false);
+            result.put("errorCode", "GRADLE_TARGET_PROJECT_UNRESOLVED");
+            result.put("message", "Specify the project_path of a Java module.");
+            result.put("candidate_modules", modules);
+            Files.createDirectories(outputPath().getParent());
+            writePrivate(outputPath(), json(result));
+        }
         throw boundary("GRADLE_TARGET_PROJECT_UNRESOLVED",
                 "Select a main class or test classes belonging to one Java subproject.");
     }
@@ -450,7 +465,7 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
         root.put("test", sourceSet(project, test));
         root.put("compileJava", compileTask(compileJava, graph));
         root.put("compileTestJava", compileTask(compileTestJava, graph));
-        root.put("testRuntime", testTask(selection.task, test));
+        if (selection.task != null) root.put("testRuntime", testTask(selection.task, test));
         root.put("requestedTestTask", property("jolink.gradle.testTask", ""));
         return root;
     }
@@ -495,7 +510,8 @@ public final class JoLinkGradleInitPlugin implements Plugin<Gradle> {
 
     private TestSelection selectTests(Project project, List<SourceSet> matches) throws IOException {
         try {
-            return TestSelection.select(project, property("jolink.gradle.testTask", ""), matches);
+            return TestSelection.select(project, property("jolink.gradle.testTask", ""), matches,
+                    Boolean.parseBoolean(property("jolink.gradle.mainOnly", "false")));
         } catch (TestSelection.Failure failure) {
             // Selection also runs while constructing the task graph, before doLast.
             Map<String, Object> result = new LinkedHashMap<>();

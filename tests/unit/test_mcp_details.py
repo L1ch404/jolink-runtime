@@ -57,6 +57,7 @@ def build():
 
 def test_successes_include_only_named_build_evidence(build):
     for name, fields in {
+        "java_compile": dict(test_run_id="compile_1", status="compiled", compile_scope="main"),
         "java_run_tests": dict(test_run_id="t", status="completed", passed=True, failed_test_count=0),
         "java_start_app": dict(attempt_id="a", startup_state="ready", startup_elapsed_ms=100),
         "java_apply_changes": dict(reload_id="r", apply_method="hotswap", applied=True),

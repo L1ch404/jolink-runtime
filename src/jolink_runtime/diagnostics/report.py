@@ -182,7 +182,8 @@ class Evidence:
             return
         # Editable Java errors already have located diagnostics; no archive on each typo.
         if not recovered and not data.get("native_failure") and code in {
-            "JDT_COMPILE_FAILED", "JDT_TEST_COMPILE_FAILED", "JDT_TEST_FULL_COMPILE_FAILED",
+            "JDT_COMPILE_FAILED", "JDT_FULL_COMPILE_FAILED", "COMPILE_STATE_INVALID",
+            "JDT_TEST_COMPILE_FAILED", "JDT_TEST_FULL_COMPILE_FAILED",
             "JDT_STARTUP_COMPILE_FAILED", "FAST_TEST_COMPILE_STATE_INVALID",
         }:
             return

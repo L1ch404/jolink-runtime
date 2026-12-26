@@ -96,7 +96,8 @@ def test_only_owned_archives_age_out_by_count_and_size(archive, tmp_path, monkey
     assert (unrelated / "summary.json").read_text() == "keep me"
 
 
-@pytest.mark.parametrize("code", ["JDT_TEST_COMPILE_FAILED", "JDT_COMPILE_FAILED", "TEST_CANCELLED",
+@pytest.mark.parametrize("code", ["JDT_TEST_COMPILE_FAILED", "JDT_COMPILE_FAILED", "JDT_FULL_COMPILE_FAILED",
+                                   "COMPILE_STATE_INVALID", "TEST_CANCELLED",
                                    "INVALID_ARGUMENT", "TEST_SELECTION_EMPTY", "GRADLE_TEST_TASK_AMBIGUOUS"])
 def test_expected_outcomes_do_not_create_an_archive(code, archive):
     data = {"error_code": code}

@@ -28,7 +28,7 @@ class JavaTestBuildWorld:
     processor_entries: tuple[Path, ...]
     java_agents: tuple[str, ...]
     extra_worker_jvm_arguments: tuple[str, ...]
-    test_java_executable: Path
+    test_java_executable: Path | None
     test_framework: str | None
     test_working_directory: Path
     test_classes_directories: tuple[Path, ...]

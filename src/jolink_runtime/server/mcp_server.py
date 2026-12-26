@@ -29,7 +29,7 @@ from .http_trigger import (
 )
 from ..launch.fast_test_manager import FastTestManagerError
 from ..launch.project_config import ProjectConfigError, ProjectSettings, entry
-from .requests import Request, START, RESTART, RUN, APPLY, STOP
+from .requests import Request, START, RESTART, RUN, COMPILE, APPLY, STOP
 from .responses import present, missing, take, application, pending
 from .tool_schema import SCHEMAS, get_mcp_tools
 
@@ -484,13 +484,14 @@ class RuntimeMCPBoundary:
                 data = waiter.result()
                 self._restore_request(request, data)
                 return application(data, request)
-            if ((name == "java_status" and "test_run_id" in args) or
+            if ((name == "java_status" and ("test_run_id" in args or "compile_id" in args)) or
                     (name == "java_logs" and args.get("source") == "test")):
                 if runtime is None:
-                    return missing("test_run")
+                    return missing("compile" if "compile_id" in args else "test_run")
                 logs = name == "java_logs"
                 data = await anyio.to_thread.run_sync(lambda: runtime._fast_tests.result(
-                    args.get("test_run_id"), output=logs, tail=args.get("tail", 50)))
+                    args.get("compile_id", args.get("test_run_id")), output=logs, tail=args.get("tail", 50),
+                    compile_only="compile_id" in args))
                 if logs:
                     data = {"ok":True, **take(data,"test_run_id","output","output_truncated",
                                               "output_unavailable","log_files","project_path","status")}
@@ -501,14 +502,7 @@ class RuntimeMCPBoundary:
         data = dict(raw.structuredContent or {})
         if name == "java_debugger" and raw.isError:
             data = debugger_failure(params.get("action"), data)
-        if name in (START, RUN, RESTART, APPLY) and request.root:
-            # Only keep the options used for successful project defaults, never the payload.
-            request.args = take(args, "ready_port","gradle_test_task")
-            request.target = None
-            for key in ("test_run_id", "reload_id", "attempt_id"):
-                if ident := data.get(key):
-                    self._operations[key] = (ident, request)
-                    break
+        if name in (START, RUN, COMPILE, RESTART, APPLY) and request.root:
             self._remember(request, data)
         if name == "java_status":
             self._restore_request(request, data)
@@ -516,9 +510,21 @@ class RuntimeMCPBoundary:
                 self._restore_request(request, test)
         return present(data, request)
 
+    def _register_operation(self, request, payload):
+        # The dispatch lock still protects the new owner. A busy response can
+        # reference another request's ID; it must never claim that operation.
+        if not request or not request.root:
+            return
+        for key in ("test_run_id", "reload_id", "attempt_id"):
+            if ident := payload.get(key):
+                request.args = take(request.args, "ready_port", "gradle_test_task")
+                request.target = None
+                self._operations["compile_id" if request.name == COMPILE else key] = (ident, request)
+                return
+
     def _restore_request(self, request, data):
         for key, (ident, owner) in self._operations.items():
-            if data.get(key) != ident:
+            if data.get("test_run_id" if key == "compile_id" else key) != ident:
                 continue
             self._remember(owner, data)
             if request.args.get(key) == ident:
@@ -655,6 +661,7 @@ class RuntimeMCPBoundary:
                     abandon_on_cancel=False,
                 )
                 if wait_for_application and payload.get("ok") is not False:
+                    self._register_operation(request, payload)
                     make_waiter = getattr(self.dispatcher, "application_waiter", None)
                     if make_waiter is not None:
                         application_wait = make_waiter(

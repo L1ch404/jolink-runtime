@@ -26,7 +26,7 @@ final class TestSelection {
         }
     }
 
-    static TestSelection select(Project project, String requested, List<SourceSet> sets) {
+    static TestSelection select(Project project, String requested, List<SourceSet> sets, boolean mainOnly) {
         // Ordinary projects should not realize unrelated integration/matrix tasks.
         Task preferred = project.getTasks().findByName(requested.isEmpty() ? "test" : requested.substring(requested.lastIndexOf(':') + 1));
         if (preferred instanceof Test && preferred.getEnabled()
@@ -34,6 +34,13 @@ final class TestSelection {
             for (SourceSet source : sets)
                 if (!Collections.disjoint(((Test) preferred).getTestClassesDirs().getFiles(), source.getOutput().getClassesDirs().getFiles()))
                     return new TestSelection((Test) preferred, source);
+        }
+        // Keep the compiler layout for reuse without realizing a matrix of
+        // runners or guessing which task a future test will use.
+        if (mainOnly) {
+            for (SourceSet source : sets)
+                if (SourceSet.TEST_SOURCE_SET_NAME.equals(source.getName()))
+                    return new TestSelection(null, source);
         }
         List<TestSelection> matches = new ArrayList<>();
         for (Test task : project.getTasks().withType(Test.class)) {

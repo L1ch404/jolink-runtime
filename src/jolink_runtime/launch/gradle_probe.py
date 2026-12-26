@@ -185,6 +185,7 @@ class ProductGradleProbe:
         main_class: str | None = None,
         tests: tuple[str, ...] = (),
         test_task: str = "",
+        main_only: bool = False,
         target_directory: Path | None = None,
     ) -> tuple[str, ...]:
         scope = prepared.scope if scope is None else scope
@@ -213,6 +214,8 @@ class ProductGradleProbe:
             command.append("-Djolink.gradle.testClasses=" + ",".join(tests))
         if test_task:
             command.append("-Djolink.gradle.testTask=" + test_task)
+        if main_only:
+            command.append("-Djolink.gradle.mainOnly=true")
         if target_directory is not None:
             command.append(f"-Djolink.gradle.targetDirectory={target_directory.resolve()}")
         command.append(prepared.task_name)
@@ -238,7 +241,7 @@ class ProductGradleProbe:
             raise GradleProbeError(
                 str(model.get("errorCode", "GRADLE_BUILD_WORLD_UNSUPPORTED")),
                 message,
-                context={"test_task_candidates": model["test_task_candidates"]} if "test_task_candidates" in model else None,
+                context={k: model[k] for k in ("test_task_candidates", "candidate_modules") if k in model},
             )
         if (
             model.get("schema") != "jolink.gradle-build-world-probe.v1"

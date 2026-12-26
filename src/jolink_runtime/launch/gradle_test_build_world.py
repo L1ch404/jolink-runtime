@@ -418,14 +418,14 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
 
     modules, target, classpath = module_world(model)
     inputs = (*inputs, *descriptor_inputs(modules))
-    runtime = model["testRuntime"]
+    runtime = model.get("testRuntime", {})
     frameworks = {"junit_platform": "junit5", "junit4": "junit4", "testng": "testng"}
     _require(
-        runtime["framework"] in frameworks,
+        not runtime or runtime["framework"] in frameworks,
         "GRADLE_TEST_FRAMEWORK_UNSUPPORTED",
         "Unsupported Gradle test framework.",
     )
-    args, runner_environment = _runtime_options(runtime)
+    args, runner_environment = _runtime_options(runtime) if runtime else ((), {})
     framework_options = {key: ",".join(runtime[name]) for name, key in (
         ("listeners", "listeners"),
         ("includeGroups", "groups"), ("excludeGroups", "excluded_groups"),
@@ -436,7 +436,8 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         framework_options["use_default_listeners"] = "true"
     jvm = list(args)
     builds = [Path(m["buildDirectory"]) for m in model["modules"] if m.get("buildDirectory")]
-    target["preparation_inputs"].extend(_retain_runner_files(jvm, Path(runtime["workingDirectory"]), builds))
+    working_directory = Path(runtime.get("workingDirectory", target["module_root"]))
+    target["preparation_inputs"].extend(_retain_runner_files(jvm, working_directory, builds))
     home = Path(target["target_java_home"])
     outputs = {Path(target["output_directory"]), Path(target["test_output_directory"])}
     configuration = tuple(
@@ -478,9 +479,9 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         processor_options=target.get("processor_options", {}),
         java_agents=(),
         extra_worker_jvm_arguments=(),
-        test_java_executable=Path(runtime["javaExecutable"]),
-        test_framework=frameworks[runtime["framework"]],
-        test_working_directory=Path(runtime["workingDirectory"]),
+        test_java_executable=Path(runtime["javaExecutable"]) if runtime else None,
+        test_framework=frameworks.get(runtime.get("framework")),
+        test_working_directory=working_directory,
         test_classes_directories=(Path(target["test_output_directory"]),),
         runner_environment=runner_environment,
         javac_executable=javac_executable(home),
@@ -497,7 +498,8 @@ def _module_test_world(model, project_root, inputs, environment, environment_nam
         runner_support_provenance={
             "build_system": "gradle",
             "gradle_version": model["gradleVersion"],
-            "test_framework": runtime["framework"],
+            "test_framework": runtime.get("framework"),
+            "compile_only": not runtime,
             "requested_test_task": model.get("requestedTestTask", ""),
             "test_task": runtime.get("taskPath", ""),
         },

@@ -88,8 +88,9 @@ class GradleNativeSession(NativeCompileSession):
         self.output_report.unlink(missing_ok=True)
         if self.resources or self.producer_inputs or self.deferred:
             properties.append("-Djolink.gradle.recordOutputs=true")
+        tasks = (self.main_task,) if self.main_only else self.tasks
         prepared, command = gradle_task_command(self.root, self.directory,
-            "test" if self.test_source_roots else "runtime", self.tasks, properties)
+            "test" if self.test_source_roots and not self.main_only else "runtime", tasks, properties)
         self.progress = GradleProgress(prepared)
         self.rewrite_marker = prepared.output_file.with_name("source-rewrite.txt")
         self.rewrite_marker.unlink(missing_ok=True)
