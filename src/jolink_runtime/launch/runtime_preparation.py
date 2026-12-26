@@ -71,6 +71,7 @@ class RuntimePreparation:
 
     def _run(self, future):
         from .jdt_compile_session import JdtCandidate
+        from .main_outputs import cleanup_abandoned_publications
 
         token = progress_context.set(self)
         logger.info("jdt.preparation.started")
@@ -100,6 +101,7 @@ class RuntimePreparation:
                 future.set_exception(error)  # Diagnostic I/O must never strand a waiting client.
             logger.error("jdt.preparation.failed error=%s", type(error).__name__)
         else:
+            cleanup_abandoned_publications()
             # The shared JDT/JRE future is already ready. Only a Lombok build
             # needs this optional download and can retry it on demand.
             try:

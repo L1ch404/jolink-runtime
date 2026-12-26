@@ -49,11 +49,47 @@ def compilation_modules(modules):
     )
 
 
-def module_resources(modules):
-    return {str(Path(m[output])): m.get(resources, ()) for m in modules
-            for output, resources in (("output_directory", "resource_roots"),
-                                      ("test_output_directory", "test_resource_roots"))
-            if output in m}
+class RuntimeClasspath:
+    """Aliases and resources belong to the consuming model, not the compiler layout."""
+
+    def __init__(self, modules):
+        self.aliases = {str(Path(alias)): str(Path(m["output_directory"]))
+                        for m in modules for alias in m.get("artifact_aliases", ())}
+        self.resources = {str(Path(m[output])): m.get(resources, ()) for m in modules
+                          for output, resources in (("output_directory", "resource_roots"),
+                                                    ("test_output_directory", "test_resource_roots"))
+                          if output in m}
+
+    def canonical(self, entry):
+        key = str(Path(entry))
+        return self.aliases.get(key, key)
+
+    def resolve(self, entries, outputs, generated=None):
+        generated = generated or {}
+        result = []
+        for entry in entries:
+            key = self.canonical(entry)
+            result.append(outputs.get(key) or generated.get(str(entry), Path(entry)))
+            result.extend(generated.get(p, Path(p)) for p in self.resources.get(key, ())
+                          if p in generated or Path(p).is_dir())
+        return tuple(dict.fromkeys(result))
+
+
+def main_projects(projects, target_name):
+    """Follow compiler inputs, not projects used only by the runtime or tests."""
+    owners = {p["output_directory"]: p for p in projects}
+    selected = set()
+    todo = [next(p for p in projects if p["name"] == target_name)]
+    while todo:
+        project = todo.pop()
+        if project["name"] in selected:
+            continue
+        selected.add(project["name"])
+        stage = project.get("generation_stage") or {}
+        paths = (*project["classpath"], *project.get("module_path", ()),
+                 *stage.get("compilers", {}).values())
+        todo.extend(owners[path] for path in paths if path in owners)
+    return selected
 
 
 class ModuleCompileSession(PersistentJdtCompileSession):
@@ -63,17 +99,15 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         modules: tuple[dict, ...],
         target_module: Path,
         split_tests: bool = False,
-        runtime_resources: dict | None = None,
-        runtime_output_aliases: dict | None = None,
+        runtime_modules=None,
         generation_java_home=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.modules = modules
         self.split_tests = split_tests
         self.main_only = False
         self.tests_pending = False
-        self._runtime_resources = module_resources(modules) if runtime_resources is None else runtime_resources
+        self.refresh_runtime_inputs(modules if runtime_modules is None else runtime_modules)
         self.target_name = module_name(target_module)
         self.private_project = self.root / "workspace"
         self.output_directory = self.private_project / self.target_name / "bin"
@@ -82,6 +116,15 @@ class ModuleCompileSession(PersistentJdtCompileSession):
             if split_tests
             else self.private_project / self.target_name / "test-bin"
         )
+        self._layout(modules)
+        self.stages = None
+        if generation_java_home:
+            from .gradle_stages import GradleStages
+            self.stages = GradleStages(self.root, self.projects, Path(generation_java_home), self.split_tests)
+
+    def _layout(self, modules):
+        self.modules = modules
+        split_tests = self.split_tests
         self._module_destinations = {}
         self._outputs = {}
         self.projects = []
@@ -138,29 +181,38 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 self._outputs[str(Path(module["test_output_directory"]))] = (
                     destination / "test-bin"
                 )
-        for alias, original in (runtime_output_aliases or {}).items():
-            self._outputs[str(Path(alias))] = self._outputs[str(Path(original))]
-        self.stages = None
-        if generation_java_home:
-            from .gradle_stages import GradleStages
-            self.stages = GradleStages(self.root, self.projects, Path(generation_java_home), self.split_tests)
+
+    def _reset_test_index(self):
+        main = {p["name"] for p in self.projects if p.get("scope") != "test"}
+        for source, mirror in list(self._source_map.items()):
+            if mirror.relative_to(self.private_project).parts[0] not in main:
+                del self._source_map[source]
+                self._source_stamps.pop(source, None)
+        self.tests_pending = True
+
+    def attach_tests(self, options):
+        """Main inputs match. Add or replace only the test projects in this Worker."""
+        with self._operation_lock:
+            self._layout(tuple(options["modules"].values()))
+            self.test_source_roots = tuple(map(Path, options["test_source_roots"]))
+            self._write_modules()
+            frame = self._client.command("REFRESH_TESTS")
+            self._worker_ready_frame["module_metadata"] = frame["module_metadata"]
+            self._reset_test_index()
+            self._lombok.generated_roots = self._generated_source_origins()
+            self._processor_inputs.configure(self._processor_input_scopes())
+            self._configure_processor_resources(self._client)
+            self.save_source_index()
+
+    def _restore_persisted_source_map(self):
+        super()._restore_persisted_source_map()
+        if self.refresh_tests:
+            self._reset_test_index()
+            self._write_modules()
 
     @cached_property
     def _main_projects(self):
-        """Follow compiler inputs, not modules brought in only by a test dependency."""
-        owners = {p["output_directory"]: p for p in self.projects}
-        selected = set()
-        todo = [next(p for p in self.projects if p["name"] == self.target_name)]
-        while todo:
-            project = todo.pop()
-            if project["name"] in selected:
-                continue
-            selected.add(project["name"])
-            stage = project.get("generation_stage") or {}
-            paths = (*project["classpath"], *project.get("module_path", ()),
-                     *stage.get("compilers", {}).values())
-            todo.extend(owners[path] for path in paths if path in owners)
-        return selected
+        return main_projects(self.projects, self.target_name)
 
     def workspace_source_changes(self):
         changes = super().workspace_source_changes()
@@ -195,14 +247,7 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         super().interrupt(reason)
 
     def refresh_runtime_inputs(self, modules):
-        self._runtime_resources = module_resources(modules)
-        # Keep only the compiler's real outputs before installing current aliases.
-        originals = {str(Path(p[key])) for p in self.projects
-                     for key in ("output_directory", "test_output_directory") if key in p}
-        self._outputs = {name: path for name, path in self._outputs.items() if name in originals}
-        for module in modules:
-            for alias in module.get("artifact_aliases", ()):
-                self._outputs[str(Path(alias))] = self._outputs[str(Path(module["output_directory"]))]
+        self._runtime = RuntimeClasspath(modules)
 
     def _ensure_source_directories(self):
         for module in self.projects:
@@ -262,28 +307,23 @@ class ModuleCompileSession(PersistentJdtCompileSession):
         return path, self.private_project / name / "bin" / path
 
     def runtime_classpath(self, entries):
-        result = []
-        generated = self.stages.paths if self.stages else {}
-        for entry in entries:
-            output = self._outputs.get(str(Path(entry)))
-            result.append(output if output is not None else generated.get(str(entry), Path(entry)))
-            result.extend(
-                generated.get(p, Path(p)) for p in self._runtime_resources.get(str(Path(entry)), ())
-                if p in generated or Path(p).is_dir()
-            )
-        return tuple(dict.fromkeys(result))
+        return self._runtime.resolve(entries, self._outputs, self.stages.paths if self.stages else None)
 
     def module_runtime_scopes(self):
         return {project["name"]: {
             "output": self._outputs[str(Path(project["output_directory"]))],
-            "module_path": tuple(self._outputs.get(str(Path(p)), Path(p)) for p in project.get("module_path", ())),
-            "resources": tuple(Path(p) for p in self._runtime_resources.get(str(Path(project["output_directory"])), ())),
+            "module_path": tuple(self._outputs.get(self._runtime.canonical(p), Path(p))
+                                 for p in project.get("module_path", ())),
+            "resources": tuple(Path(p) for p in self._runtime.resources.get(str(Path(project["output_directory"])), ())),
             "scope": project.get("scope", "main"),
         } for project in self.projects}
 
     def _prepare_worker_command(self):
         # Reuse the existing JVM command/configuration materialization once.
         command = super()._prepare_worker_command()
+        return [*command, "--modules-file", str(self._write_modules())]
+
+    def _write_modules(self):
         generated = self.stages.paths if self.stages else {}
         if self.stages:
             for name in self.stages.stages:
@@ -376,4 +416,4 @@ class ModuleCompileSession(PersistentJdtCompileSession):
                 )
         spec = self.root / "modules.properties"
         spec.write_text("\n".join(properties) + "\n", encoding="utf-8")
-        return [*command, "--modules-file", str(spec)]
+        return spec

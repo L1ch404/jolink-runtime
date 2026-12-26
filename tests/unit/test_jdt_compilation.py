@@ -11,6 +11,7 @@ import pytest
 from jolink_runtime.launch import jdt_compilation as shared
 from jolink_runtime.launch.jdt_modules import module_name
 from jolink_runtime.launch.jdt_workspace_store import JdtWorkspaceStore
+from jolink_runtime.launch.main_outputs import matches_main
 from test_launch_workspace_identity import plan, modules_plan
 from test_build_configuration import model
 
@@ -445,3 +446,84 @@ def test_sync_source_mirror_detects_same_mtime_and_size_content_edit_via_ctime(t
     assert keep_mirror.stat().st_ino == keep_stat.st_ino
     assert keep_mirror.stat().st_mtime_ns == keep_stat.st_mtime_ns
     assert "v = 4" in (session2.private_source / "pkg/Target.java").read_text(encoding="utf-8")
+
+
+def test_shared_main_preserves_the_dependency_boundary(plan, tmp_path):
+    plan = modules_plan(plan)
+    plan = replace(plan, module_root=Path(plan.modules[-1]["module_root"]))
+    test_jar = tmp_path / "test.jar"
+    test_jar.write_bytes(b"one")
+    worker = dict(candidate=SimpleNamespace(root=tmp_path / "worker"),
+                  worker_java=SimpleNamespace(home=tmp_path / "jre", major=21))
+    def tests():
+        world = world_for(plan, test_dependencies=(test_jar,))
+        return shared.compile_session_identity(shared.test_compilation_configuration(world), **worker)
+
+    launch = shared.compile_session_identity(shared.launch_compilation_configuration(plan), **worker)
+    before = tests()
+    test_jar.write_bytes(b"replacement")
+    after = tests()
+    assert before != after and matches_main(before, launch, plan) and matches_main(after, launch, plan)
+    assert not matches_main(after, dict(launch, worker="different"), plan)
+    assert not matches_main(after, launch, replace(plan, module_root=tmp_path / "other"))
+    changed = replace(plan, modules=({**plan.modules[0], "method_parameters": True}, plan.modules[1]))
+    assert not matches_main(after, shared.compile_session_identity(
+        shared.launch_compilation_configuration(changed), **worker), plan)
+    plan.dependency_entries[-1].write_bytes(b"main replacement")
+    assert not matches_main(tests(), launch, plan)
+
+
+def test_lookup_only_never_resets_an_incompatible_workspace(plan, tmp_path):
+    store = JdtWorkspaceStore(tmp_path / "cache")
+    args = dict(project_root=plan.project_root, module_root=plan.module_root)
+    old = store.claim(**args, identity={"worker": "previous"})
+    classes = old.root / "workspace"
+    classes.mkdir(parents=True)
+    original = classes / "Example.class"
+    original.write_bytes(b"compiled")
+    old.mark_initialized()
+    assert store.claim(**args, identity={"worker": "next"}, existing_only=True) is None
+    assert original.read_bytes() == b"compiled"
+    assert store.claim(**args, identity=old.identity, existing_only=True).reusable
+
+
+def test_launch_and_test_aliases_follow_their_own_runtime_models(plan, tmp_path, monkeypatch):
+    from jolink_runtime.launch.main_outputs import MainOutputs
+
+    lib, app = modules_plan(plan).modules
+    launch_alias, test_alias, updated = (tmp_path / name for name in ("app.jar", "test.jar", "new.jar"))
+    launch_resources, test_resources = tmp_path / "app-res", tmp_path / "test-res"
+    launch_resources.mkdir()
+    test_resources.mkdir()
+
+    def model(alias, resources):
+        modules = (dict(lib, artifact_aliases=[str(alias)], resource_roots=[str(resources)]), app)
+        return replace(plan, module_root=Path(app["module_root"]), modules=modules)
+
+    launch = model(launch_alias, launch_resources)
+    tests = model(test_alias, test_resources)
+    candidate = SimpleNamespace(root=tmp_path / "candidate")
+    worker = SimpleNamespace(home=tmp_path / "worker", major=21)
+    lease, compiler = shared.open_compile_session(
+        shared.test_compilation_configuration(world_for(tests)),
+        store=JdtWorkspaceStore(tmp_path / "cache"), project_root=plan.project_root,
+        module_root=tests.module_root, candidate=candidate, worker_java=worker, resource_modules=tests.modules)
+    published = tmp_path / "published"
+    project = SimpleNamespace(compiler=compiler, workspace_lease=lease, published_main=SimpleNamespace(name=published))
+    view = MainOutputs(SimpleNamespace(_project=project), project, launch)
+    name = module_name(lib["module_root"])
+    output = Path(lib["output_directory"])
+    entries = [launch_alias, test_alias, output]
+    assert view.runtime_classpath(entries) == (published / name, launch_resources, test_alias)
+    expected = (launch_alias, compiler.private_project / name / "bin", test_resources)
+    assert compiler.runtime_classpath(entries) == expected
+    compiler._layout(compiler.modules)  # Rebuilding the layout must not erase aliases.
+    assert compiler.runtime_classpath(entries) == expected
+    monkeypatch.setattr(type(compiler), "ready", True)
+    fresh = model(updated, launch_resources)
+    fresh = replace(fresh, compilation_configuration=shared.launch_compilation_configuration(fresh))
+    assert view.refresh_plan(fresh, candidate, worker, plan.target_java_home)
+    assert view.runtime_classpath([launch_alias, updated]) == (launch_alias, published / name, launch_resources)
+    compiler.refresh_runtime_inputs((lib, app))
+    assert compiler.runtime_classpath([test_alias]) == (test_alias,)
+    assert view.runtime_classpath([updated]) == (published / name, launch_resources)

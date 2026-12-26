@@ -73,6 +73,7 @@ public final class WorkerApplication implements IApplication {
     private IJavaProject javaProject;
     private String projectName = PROJECT_NAME;
     private ModuleWorkspace modules;
+    private Path moduleSpec;
     private final JavaModuleSupport javaModules = new JavaModuleSupport();
 
     void useProjectName(String name) { projectName = name; }
@@ -268,8 +269,9 @@ public final class WorkerApplication implements IApplication {
         if (arguments.containsKey("modules-file")) {
             BuildObservation.setEnabled(true);
             modules = new ModuleWorkspace();
-            modules.initialize(Paths.get(arguments.get("modules-file")),
-                    "true".equals(arguments.get("reuse-configuration")));
+            moduleSpec = Paths.get(arguments.get("modules-file"));
+            modules.initialize(moduleSpec, "true".equals(arguments.get("reuse-configuration")),
+                    "true".equals(arguments.get("refresh-tests")));
             workspace = ResourcesPlugin.getWorkspace();
             emit("{\"ok\":true,\"status\":\"ready\",\"workspace_project_state\":"
                     + json(modules.reopened ? "reopened" : "created")
@@ -769,6 +771,11 @@ public final class WorkerApplication implements IApplication {
     }
 
     private boolean handle(String line) throws Exception {
+        if (line.equals("REFRESH_TESTS") && modules != null) {
+            modules.initialize(moduleSpec, true, true);
+            emit("{\"ok\":true,\"module_metadata\":" + modules.moduleMetadata() + "}");
+            return true;
+        }
         if (line.equals("MODULE_PACKAGES")) {
             try {
                 String packages = modules != null ? modules.modulePackages()

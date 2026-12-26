@@ -15,22 +15,40 @@ final class ModuleWorkspace {
     private IWorkspace workspace;
     private final Map<String, WorkerApplication> workers = new LinkedHashMap<>();
 
-    void initialize(java.nio.file.Path specification, boolean reuse) throws Exception {
+    void initialize(java.nio.file.Path specification, boolean reuse, boolean refreshTests) throws Exception {
         Properties properties = new Properties();
         try (java.io.Reader reader = Files.newBufferedReader(specification, StandardCharsets.UTF_8)) {
             properties.load(reader);
         }
         workspace = ResourcesPlugin.getWorkspace();
         String[] names = properties.getProperty("modules").split(",");
+        if (refreshTests) {
+            // Only split test projects belong to the replaceable part of this
+            // private workspace. Never recreate an existing main JavaProject.
+            for (IProject old : workspace.getRoot().getProjects()) {
+                if (!old.getName().matches("module_[0-9a-f]{12}_test")) continue;
+                testProjects.remove(old);
+                projects.remove(old);
+                workers.remove(old.getName());
+                old.delete(true, true, null);
+            }
+        }
+        Set<String> restored = new HashSet<>();
         reopened = reuse;
         for (String name : names) {
+            if (workers.containsKey(name)) continue;
             IProject project = workspace.getRoot().getProject(name);
-            if (!project.exists()) { project.create(null); reopened = false; }
+            boolean test = "test".equals(properties.getProperty(name + ".scope"));
+            if (!project.exists()) {
+                project.create(null);
+                if (!test || !refreshTests) reopened = false;
+            } else if (reuse) restored.add(name);
             if (!project.isOpen()) project.open(null);
             projects.add(project);
-            if ("test".equals(properties.getProperty(name + ".scope"))) testProjects.add(project);
+            if (test) testProjects.add(project);
         }
         for (String name : names) {
+            if (workers.containsKey(name)) continue;
             WorkerApplication module = new WorkerApplication();
             module.useProjectName(name);
             String prefix = name + ".";
@@ -49,7 +67,7 @@ final class ModuleWorkspace {
                     level,
                     Boolean.parseBoolean(properties.getProperty(prefix + "parameters")),
                     processors == null ? null : Paths.get(processors),
-                    tests == null ? null : Paths.get(tests), reopened);
+                    tests == null ? null : Paths.get(tests), restored.contains(name));
             module.configureProcessorSettings(properties.getProperty(prefix + "apt_settings"));
             workers.put(name, module);
         }

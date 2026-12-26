@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import uuid
 import zipfile
@@ -210,6 +211,13 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         env["GRADLE_ARGS"] = "--offline"
     common = dict(project_path=str(project), build_java_home=home, java_home=home)
 
+    stderr_log = work / f"stderr-{system}.log"
+
+    def mirror_writes(offset):
+        # V2 keeps per-file mirror metrics in the build trace.
+        trace = stderr_log.read_bytes()[offset:].decode("utf-8", errors="replace")
+        return [int(n) for n in re.findall(r"jdt\.sources\.mirror_synced .*?rewritten=(\d+)", trace)]
+
     async def open_and_run(fn):
         with (work / f"stderr-{system}.log").open("a", encoding="utf-8") as log:
             async with open_mcp_session(log, environment=env) as session:
@@ -265,7 +273,6 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
         await open_and_run(step_comment_reuses_workspace)
 
         # 3. Swap A -> B with ZERO Java edits -> source mirror reused (0 rewrites), FULL build sees B
-        stderr_log = work / f"stderr-{system}.log"
         swap_log_offset = stderr_log.stat().st_size if stderr_log.is_file() else 0
         if system == "maven":
             write_build(artifact_b, "2.0")
@@ -278,7 +285,7 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             details = ft["environment"]
             assert details["workspace_reused"] is False, details
             assert details.get("source_mirror_reused") is True, details
-            assert details.get("source_mirror_rewritten") == 0, details
+            assert mirror_writes(swap_log_offset) == [0]
             assert ft["compiled"] == 11, ft
 
             launch = await call(
@@ -290,8 +297,7 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
                 assert _http_body(port) == "B:1"
                 status = await call("java_status", action="status", details=True)
                 app_details = status["app"]["environment"]
-                assert app_details.get("source_mirror_reused") is True, app_details
-                assert app_details.get("source_mirror_rewritten") == 0, app_details
+                assert app_details["workspace_reason"] == "shared_main" and "build_kind" not in app_details
                 # Same-Worker incremental method-body edit after mirror-reused swap
                 helper.write_text(
                     'package example; public class Helper { public static String format(String s) { return s + ":2"; } }',
@@ -328,12 +334,14 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             write_build(jar_a)
 
         async def step_swap_with_source_ops(call, run_ft):
+            offset = stderr_log.stat().st_size
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A+onlyA+added+moved:2" in ft["output"], ft
             details = ft["environment"]
             assert details.get("source_mirror_reused") is True, details
             # Only edited/added/moved files rewritten, not the 6 Keep*.java or ReadyTest.java!
-            assert 1 <= details.get("source_mirror_rewritten", 99) <= 5, details
+            rewritten, = mirror_writes(offset)
+            assert 1 <= rewritten <= 5, details
 
             launch = await call(
                 "app", action="launch", **common,
@@ -344,8 +352,7 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
                 assert _http_body(port) == "A+onlyA+added+moved:2"
                 status = await call("java_status", action="status", details=True)
                 app_details = status["app"]["environment"]
-                assert app_details.get("source_mirror_reused") is True, app_details
-                assert 1 <= app_details.get("source_mirror_rewritten", 99) <= 5, app_details
+                assert app_details["workspace_reason"] == "shared_main" and "build_kind" not in app_details
             finally:
                 await call("app", action="stop")
 
@@ -432,11 +439,12 @@ def test_dependency_swap_reuses_source_mirror_across_fast_test_and_application(t
             write_build(jar_a)
 
         async def step_same_mtime_edit_during_swap(call, run_ft):
+            offset = stderr_log.stat().st_size
             ft = await run_ft()
             assert ft["passed"] and "REPLY=A+added+moved:4" in ft["output"], ft
             details = ft["environment"]
             assert details.get("source_mirror_reused") is True, details
-            assert details.get("source_mirror_rewritten") == 1, details
+            assert mirror_writes(offset) == [1]
 
             launch = await call(
                 "app", action="launch", **common,

@@ -110,13 +110,14 @@ def _details(data, request):
     times = (
         dict(stages)
         if failed
-        else take(stages, "probe", "jdt_compile", "native_compile", "native_fallback")
+        else take(stages, "probe", "jdt_compile", "native_compile", "native_fallback", "publish_main")
     )
     for key in (
         "bootstrap",
         "freshness",
         "source_scan",
         "compile",
+        "publish_main",
         "runner",
         "test",
         "apply",

@@ -574,6 +574,7 @@ class JavaRuntime(Runtime):
         self._close_all_project_sessions()
         self._force_closed = settled
         if settled:
+            self._fast_tests.publications.close()
             self._discard_terminal_project_attempt()
         logger.warning(
             "java_runtime.shutdown.force_finish pid=%s ownership=%s settled=%s",
@@ -722,6 +723,7 @@ class JavaRuntime(Runtime):
         self._close_all_project_sessions()
         self._close_settled = settled
         if settled:
+            self._fast_tests.publications.close()
             self._discard_terminal_project_attempt()
         logger.info(
             "java_runtime.shutdown.finish pid=%s ownership=%s settled=%s",

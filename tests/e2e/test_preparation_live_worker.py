@@ -78,10 +78,12 @@ public class ReadyTest {@org.junit.Test public void verify()throws Exception {
                     try:
                         initial=await test()
                         if reopened: assert initial["compiled"]==0,initial
+                        pids = workers()
+                        assert len(pids) == 1, pids
                         launch=await call("app",**common,action="launch",main_class="example.App",
                                           ready_port=port,jdwp_port=reserve_local_port())
                         assert launch.get("ok") and http()==("G3/C" if reopened else "G1/A"),launch
-                        pids=workers();assert len(pids)==2,pids
+                        assert workers() == pids and launch["environment"]["workspace_reason"] == "shared_main", launch
                         warm=await test();assert warm["compiled"]==0 and "bootstrap" not in warm.get("timing_ms", {}),warm
                         if reopened:
                             await restart("G3/C",hotswap=False)
@@ -94,6 +96,7 @@ public class ReadyTest {@org.junit.Test public void verify()throws Exception {
                         result=await restart("G1/B")
                         status=dict((await fixture_call(session, "java_status",{"action":"status"})).structuredContent)
                         assert result["method"]=="hotswap" and status["app"]["pid"]==launch["pid"],result
+                        assert result["compiled"] == 0, result
                         assert workers()==pids
 
                         origin.write_text("G2");expected.write_text("G2/B")
@@ -165,6 +168,9 @@ def test_preparation_changing_compiler_configuration_replaces_worker(tmp_path):
                     assert restarted.get("ok") and http()=="A",restarted
                     assert restarted["method"]=="restart" and restarted["pid"]!=launched["pid"],restarted
                     assert restarted.get("restart_reason")=="BUILD_WORLD_CHANGED",restarted
+                    assert restarted["timing_ms"]["publish_main"] >= 0, restarted
+                    assert restarted["timing_ms"]["bootstrap"] > 0, restarted
+                    assert restarted["environment"]["build_kind"] == "FULL", restarted
                     tested=await call("tests",**common,tests=["example.ReadyTest"])
                     assert tested.get("passed") and tested["compiled"]>0,tested
                     warm=await call("tests",**common,tests=["example.ReadyTest"])

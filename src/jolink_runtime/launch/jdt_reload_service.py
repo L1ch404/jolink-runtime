@@ -173,7 +173,9 @@ class JdtReloadService:
         }
         if result.compiled_source_count is not None:
             timing["compiled_source_count"] = result.compiled_source_count
-        if backend := (getattr(session, "compile_details", None) or {}).get("backend"):
+        details = getattr(session, "compile_details", None) or {}
+        timing.update(observation.publication_timing(details))
+        if backend := details.get("backend"):
             timing["compile_backend"] = backend
         if getattr(compiler, "strategy", None) in {"gradle_native", "maven_native"}:
             timing["compile_backend"] = compiler.strategy

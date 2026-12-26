@@ -219,7 +219,8 @@ def test_auxiliary_file_changes_reach_test_and_application(tmp_path, system):
                     assert (await client.tests())["compiled"] > 0
                     assert _http(port) == "alpha", "Fast Test must not publish to the running application"
                     changed = await client.application(dict(action="restart", timeout=30))
-                    assert changed["compiled"] > 0 and changed["method"] == "hotswap", changed
+                    assert changed["compiled"] == 0 and changed["method"] == "hotswap", changed
+                    assert "generated.Aux" in changed["redefined_classes"]
                     assert _http(port) == "bravo"
                     # Only test scope's input changes. Main class outputs must stay untouched.
                     main_outputs = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (tmp_path / "cache").rglob("Aux.class")}
@@ -254,7 +255,8 @@ def test_auxiliary_file_changes_reach_test_and_application(tmp_path, system):
                         assert (result["compiled"] == 0) is (phase == "unchanged"), result
                         started = await client.application(client.launch_args(port))
                         assert started["environment"]["workspace_reused"] is True, started
-                        assert started.get("environment", {}).get("build_kind") == (None if phase == "unchanged" else "INCREMENTAL"), started
+                        assert started["environment"]["workspace_reason"] == "shared_main", started
+                        assert "build_kind" not in started["environment"], started
                         assert _http(port) == ("charlie" if phase == "unchanged" else "delta")
                     finally:
                         await client.application(dict(action="stop"))
@@ -339,7 +341,7 @@ def test_removing_processor_parameter_refreshes_both_compilers(tmp_path, system)
                     # asking the user to issue a separate stop/launch sequence.
                     restarted = await calls.application(dict(action="restart", timeout=30))
                     assert restarted["method"] == "restart" and restarted["startup_state"] == "ready", restarted
-                    assert_parameter_removed_from_inputs("jdt-workspaces")
+                    assert_parameter_removed_from_inputs("fast-test")
                     assert _http(port) == "alpha"
                     assert (receipt.read_bytes(), receipt.stat().st_mtime_ns) == unchanged_report
 

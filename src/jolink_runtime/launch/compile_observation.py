@@ -40,6 +40,12 @@ def current():
     return _current.get()
 
 
+def publication_timing(details):
+    """Reload results carry timings, not a second copy of the session's compile details."""
+    elapsed = (details or {}).get("timing_ms", {}).get("publish_main")
+    return {"publish_main_ms": elapsed} if elapsed is not None else {}
+
+
 def record(**facts):
     details = _current.get()
     if details is not None:

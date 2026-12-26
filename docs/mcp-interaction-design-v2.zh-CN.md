@@ -235,7 +235,11 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 | `java_run_tests` | `project_path:s!`、`tests:s[]!`、`gradle_test_task:s`、`wait_seconds:n=30` | `tests` 是 1–64 个不同的全限定类名或 `Class#method`。按项目支持 JUnit 4/5、TestNG。改动由工作区自动检测，不接受文件列表；无法定位模块时一次返回候选模块及 project_path。 |
 | `java_cancel_tests` | `test_run_id:s!` | 只针对该 ID 对应的活动测试。取消请求已接受不等于已终止；已结束或 ID 错误不影响其他测试。 |
 
-仅在只需检查编译时调用 `java_compile`。成功返回 `compiled` 或 `up_to_date`，不返回测试断言结果；仍在运行时按 `next_action` 用 `compile_id` 查询。与选测复用同一工作区，应用仍使用独立工作区。测试和应用命令本身会编译，无需预先调用。以下 Token 对比沿用初版 V2 样本，不含后续新增的编译工具。
+仅在只需检查编译时调用 `java_compile`。成功返回 `compiled` 或 `up_to_date`，不返回测试断言结果；仍在运行时按 `next_action` 用 `compile_id` 查询。测试和应用命令本身会编译，无需预先调用。以下 Token 对比沿用初版 V2 样本，不含后续新增的编译工具。
+
+对编译输入一致的常规 JDT 模块，启动、编译和选测共用 main 工程，不要求调用顺序。先启动时只解析启动模型，首次选测再接入 test。恢复工作区后仍会同步最新源码；只更换测试依赖时保留 main 的编译状态。首次补编 test 时日志里的 `actual=FULL` 可能只属于 test，查看 `main_compiled`、`test_compiled` 可区分两者的实际编译文件数。
+
+应用读取独立的运行目录，选测不会提前替换其中的类；`java_apply_changes` 或 `java_restart_app` 才发布变化。启动复用已有编译产物时，`detail=true` 的 `environment.workspace_reason` 可见 `shared_main`（当前会话）或 `shared_main_disk`（从磁盘恢复）。原生编译、JPMS、分阶段生成、需要额外运行产物或不同编译图的项目，不保证跨入口复用。
 
 不要求先启动应用。运行测试不更新正在运行的应用。测试失败默认就要能定位，不要求模型再做一次机械的 `result` 调用。
 

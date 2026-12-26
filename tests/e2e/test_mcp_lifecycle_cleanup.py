@@ -78,8 +78,11 @@ def test_managed_project_jvm_and_workers_exit_on_mcp_signal_or_sigkill(tmp_path:
     if not java:
         pytest.skip("Set JOLINK_TEST_JAVA8_HOME")
     root, _, _, source, port = project_fixture(tmp_path, "maven", False)
+    temp = tmp_path / "temp"
+    temp.mkdir()
     env = {
         **os.environ,
+        "TMPDIR": str(temp),
         "JAVA_HOME": java,
         "PATH": str(Path(java) / "bin") + os.pathsep + os.environ["PATH"],
         "MAVEN_ARGS": "--offline",
@@ -114,6 +117,8 @@ def test_managed_project_jvm_and_workers_exit_on_mcp_signal_or_sigkill(tmp_path:
             }),
         )
         assert started.get("startup_state") == "ready", started
+        view, = temp.glob("jolink-main-*")
+        assert list(view.rglob("App.class"))
         jvm_pid = int(started["pid"])
         with urlopen(f"http://127.0.0.1:{port}/", timeout=4) as reply:
             assert reply.read() == b"A"
@@ -153,6 +158,24 @@ def test_managed_project_jvm_and_workers_exit_on_mcp_signal_or_sigkill(tmp_path:
         assert not _port_open(port), f"Ready port {port} still open after {kill_mode}"
         for wp in worker_pids:
             assert not _alive(wp), f"JDT Worker {wp} survived {kill_mode}"
+        if kill_mode == "sigkill":
+            assert view.exists()
+            # No finally blocks ran. A fresh stdio MCP should reclaim this
+            # publication even if the new session never launches an app.
+            with subprocess.Popen(
+                proc.args, cwd=REPOSITORY_ROOT, env=env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as fresh:
+                _rpc(fresh, 1, "initialize", {
+                    "protocolVersion": "2024-11-05", "capabilities": {},
+                    "clientInfo": {"name": "recovery", "version": "1"},
+                })
+                _rpc(fresh, None, "notifications/initialized")
+                deadline = time.monotonic() + 10
+                while view.exists() and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                fresh.communicate(timeout=10)
+        assert not view.exists()
     finally:
         if proc.poll() is None:
             proc.kill()

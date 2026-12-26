@@ -1153,24 +1153,26 @@ public class PersistentFixture {{
                 assert first["environment"]["probe_cache_reused"] is False
                 assert first.get("environment", {}).get("build_kind") == "FULL"
                 states = list(
-                    (tmp_path / "cache/jolink-runtime/jdt-workspaces").glob(
-                        "*/state.json"
+                    (tmp_path / "cache/jolink-runtime/fast-test").glob(
+                        "*/workspace/*/state.json"
                     )
                 )
                 assert len(states) == 1
                 workspace = states[0].parent
                 assert (workspace / "source-index.json").is_file()
-                assert Path(await anyio.to_thread.run_sync(request_value, b"P")) == (
-                    workspace / "workspace/plain-fixture/bin"
-                )
+                module, = (workspace / "workspace").glob("module_*")
+                live = Path(await anyio.to_thread.run_sync(request_value, b"P"))
+                assert live != module / "bin"
+                assert (live / "example/PersistentFixture.class").read_bytes() == (
+                    module / "bin/example/PersistentFixture.class").read_bytes()
                 assert not project.joinpath("target/classes").exists()
                 assert_ok(await call_payload(first_session, {"action": "stop"}))
 
         # These persisted files are reused byte-for-byte, without rewriting.
         config_files = [workspace / name for name in (
             "worker-launch.json", "worker-classpath.private.txt", "configuration/config.ini",
-            "workspace/plain-fixture/.classpath",
-            "workspace/plain-fixture/.settings/org.eclipse.jdt.core.prefs",
+            module / ".classpath",
+            module / ".settings/org.eclipse.jdt.core.prefs",
         )]
         config_before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in config_files}
         compiler_options = config_files[-1].read_text(encoding="utf-8")

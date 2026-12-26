@@ -16,7 +16,8 @@ from .jdt_compile_session import (
     discover_target_system_entries,
     lombok_worker_jvm_arguments,
 )
-from .jdt_modules import ModuleCompileSession, compilation_modules, module_name, module_resources
+from .jdt_modules import ModuleCompileSession, compilation_modules, module_name
+from .jdt_workspace_store import same_main
 from .gradle_native_session import GradleNativeSession
 from .native_compile_session import NativeCompileSession
 from .maven_native_session import MavenNativeSession
@@ -36,7 +37,7 @@ def indexed_tests_match(model, module_root, paths, *, store=None):
     if store is None:
         entries = model.indexed_sources(filenames)
     else:
-        entries = store.source_index(model.project_root, module_root).items()
+        entries = store.source_index(module_root, module_root).items()
     for original, (relative, stamp) in entries:
         if not relative.startswith(prefix) or relative.rsplit("/", 1)[-1] not in filenames:
             continue
@@ -153,19 +154,29 @@ def capture_compilation_configuration(*, target_java_home, modules=(), target_mo
     extra_agents = options["java_agents"]
     options["java_agents"], lombok = worker_agents(project_lombok, extra_agents)
     outputs.update(str(Path(p)) for scope in scopes for p in scope.get("generation_stage", {}).get("outputs", ()))
-    binaries = dict.fromkeys((
-        *options["classpath_entries"], *options["test_classpath_entries"],
-        *options["processor_entries"],
-        *project_lombok, *(agent.partition("=")[0] for agent in extra_agents),
-        *(p for scope in scopes for key in ("classpath", "test_classpath", "processor_entries", "lombok_entries")
-          for p in scope.get(key, ())),
+    # Fingerprint each binary once. Tests depend on main, but an application
+    # must not need the test classpath in order to recognize identical main.
+    def fingerprint(paths):
+        return build_world_fingerprint(
+            configuration_inputs=(),
+            javac_executable=target_java_home / "bin" / ("javac.exe" if os.name == "nt" else "javac"),
+            compile_classpath=(Path(p) for p in paths if str(Path(p)) not in outputs),
+        )
+
+    main = dict.fromkeys((
+        *options["classpath_entries"], *options["processor_entries"],
+        *map(str, lombok_entries), *(agent.partition("=")[0] for agent in extra_agents),
+        *(p for scope in options.get("modules", {}).values()
+          for key in ("classpath", "processor_entries", "lombok_entries") for p in scope.get(key, ())),
     ))
-    binary_inputs = build_world_fingerprint(
-        configuration_inputs=(),
-        javac_executable=target_java_home / "bin" / ("javac.exe" if os.name == "nt" else "javac"),
-        compile_classpath=(Path(p) for p in binaries if str(Path(p)) not in outputs),
-    )
-    return {"options": options, "binary_inputs": binary_inputs, **({"lombok": lombok} if lombok else {})}
+    extra = dict.fromkeys((
+        *(p for p in options["test_classpath_entries"] if p not in main),
+        *(p for scope in scopes for key in ("classpath", "test_classpath", "processor_entries", "lombok_entries")
+          for p in scope.get(key, ()) if p not in main),
+    ))
+    return {"options": options, "binary_inputs": fingerprint(main),
+            **({"test_binary_inputs": fingerprint(extra)} if extra else {}),
+            **({"lombok": lombok} if lombok else {})}
 
 
 def compile_session_identity(configuration, *, candidate, worker_java, build_java_home=None):
@@ -182,6 +193,7 @@ def compile_session_identity(configuration, *, candidate, worker_java, build_jav
     ]
     return {"worker": candidate.root.name, "worker_java_home": str(worker_java.home),
             "options": options, "binary_inputs": configuration["binary_inputs"],
+            **({"test_binary_inputs": configuration["test_binary_inputs"]} if "test_binary_inputs" in configuration else {}),
             **({"lombok_policy": configuration["lombok"]["policy"]} if configuration.get("lombok") else {})}
 
 
@@ -190,9 +202,13 @@ def reuse_compile_session(workspace, compiler, configuration, *, candidate, work
     """Preparation may change resources without changing the JavaBuilder project."""
     if workspace is None or compiler is None or not compiler.ready or isinstance(compiler, NativeCompileSession):
         return False
-    if workspace.identity != compile_session_identity(configuration, candidate=candidate,
-            worker_java=worker_java, build_java_home=build_java_home):
-        return False
+    identity = compile_session_identity(configuration, candidate=candidate,
+        worker_java=worker_java, build_java_home=build_java_home)
+    if workspace.identity != identity:
+        if not isinstance(compiler, ModuleCompileSession) or not same_main(workspace.identity, identity):
+            return False
+        compiler.attach_tests(identity["options"])
+        workspace.update_identity(identity)
     if isinstance(compiler, ModuleCompileSession):
         compiler.refresh_runtime_inputs(resource_modules)
     logger.info("jdt.workspace.live_reused workspace=%r", str(workspace.root))
@@ -200,7 +216,8 @@ def reuse_compile_session(workspace, compiler, configuration, *, candidate, work
 
 
 def open_compile_session(configuration, *, store, project_root, module_root,
-                         candidate, worker_java, resource_modules=(), build_java_home=None):
+                         candidate, worker_java, resource_modules=(), build_java_home=None,
+                         existing_only=False):
     """Bind the saved compiler arguments to the selected Worker and workspace."""
     identity = compile_session_identity(configuration, candidate=candidate,
                                        worker_java=worker_java, build_java_home=build_java_home)
@@ -212,7 +229,10 @@ def open_compile_session(configuration, *, store, project_root, module_root,
             exc.context["lombok"] = {"project_versions": info["project_versions"],
                                       "requested_agent_version": info["agent_version"]}
             raise
-    workspace = store.claim(project_root=project_root, module_root=module_root, identity=identity)
+    workspace = store.claim(project_root=project_root, module_root=module_root, identity=identity,
+                            existing_only=existing_only)
+    if workspace is None:
+        return None
     if configuration.get("gradle_native") or configuration.get("maven_native"):
         factory = MavenNativeSession if configuration.get("maven_native") else GradleNativeSession
         return workspace, factory(workspace.root, configuration["modules"], module_root, build_java_home)
@@ -224,11 +244,11 @@ def open_compile_session(configuration, *, store, project_root, module_root,
         factory = ModuleCompileSession
         arguments["modules"] = tuple(arguments["modules"].values())
         arguments["target_module"] = Path(arguments["target_module"])
-        arguments["runtime_resources"] = module_resources(resource_modules)
-        arguments["runtime_output_aliases"] = {alias: module["output_directory"]
-            for module in resource_modules for alias in module.get("artifact_aliases", ())}
+        arguments["runtime_modules"] = resource_modules
     compiler = factory(root=workspace.root, candidate=candidate, worker_java_home=worker_java.home,
                        preserve_root_on_close=True, **arguments)
+    if workspace.refresh_tests:
+        compiler.refresh_tests = True
     return workspace, compiler
 
 
@@ -246,6 +266,15 @@ def initialize_compile_session(compiler, *, reuse_workspace, reuse_source_mirror
         changed = compiler.workspace_source_changes()
         if changed or getattr(compiler, "generation_pending", False):
             result = compiler.compile(changed)
+    return result
+
+
+def compile_project_changes(project, sources):
+    """Both app and test requests can advance the test workspace's main outputs."""
+    result = project.compiler.compile(sources)
+    for observer in (getattr(project, "merged_test_module", None), getattr(project, "test_post", None)):
+        if observer:
+            observer.observe(result)
     return result
 
 

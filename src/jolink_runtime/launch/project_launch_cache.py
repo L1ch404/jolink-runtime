@@ -40,7 +40,7 @@ def _log_launch_cache_miss(build_system: str, reason: str, detail=None) -> None:
 
 
 def _schema(build_system):
-    return "jolink.project-launch-cache.v41" if build_system == "maven" else "jolink.project-launch-cache.v36"
+    return "jolink.project-launch-cache.v42" if build_system == "maven" else "jolink.project-launch-cache.v36"
 
 
 def _path(value: Any) -> Path:

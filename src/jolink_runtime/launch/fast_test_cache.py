@@ -265,7 +265,7 @@ class FastTestCache:
         return _inputs(world.project_root, world.build_system, _world_configuration_files(world))
 
     @staticmethod
-    def model_snapshot(world):
+    def model_snapshot(world, *, launch_preferences=None):
         """The same captured inputs accompany both the live model and its disk copy."""
         preparation = module_preparation_fields(world.modules)
         inputs = list(map(str, preparation["preparation_inputs"]))
@@ -273,9 +273,11 @@ class FastTestCache:
         resources = list(preparation["preparation_resource_sets"])
         named = list(map(str, preparation["preparation_named_outputs"]))
         generated = list(map(str, preparation["preparation_generated_roots"]))
+        # A launch plan already contains the normalized configuration files.
+        files = world.configuration_inputs if launch_preferences is not None else _world_configuration_files(world)
         return {
-            "build_preferences": dict(world.build_preferences),
-            "configuration_files": [str(p) for p in _world_configuration_files(world)],
+            "build_preferences": dict(launch_preferences if launch_preferences is not None else world.build_preferences),
+            "configuration_files": [str(p) for p in files],
             "inputs": dict(world.configuration_stamps) if world.configuration_stamps is not None else FastTestCache.input_snapshot(world),
             "environment_inputs": _environment_inputs(world.configuration_environment_names),
             "preparation_inputs": inputs,

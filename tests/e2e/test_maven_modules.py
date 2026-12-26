@@ -131,8 +131,8 @@ public static void main(String[] args) throws Exception {
                     assert accepted["ok"], accepted
                     active = await poll(lambda s:s["app"].get("launch_phase")=="runtime_active")
                     active = (await call("java_status", {"action": "status", "details": True}))["app"]
-                    assert active["environment"]["workspace_reused"] is bool(cycle)
-                    if cycle: assert active.get("environment", {}).get("build_kind") is None
+                    assert active["environment"]["workspace_reason"] == "shared_main", active
+                    assert active["environment"]["workspace_reused"] and "build_kind" not in active["environment"]
                     def value():
                         with socket.create_connection(("127.0.0.1",port),timeout=3) as s:
                             return s.recv(64).decode()
@@ -163,5 +163,6 @@ public static void main(String[] args) throws Exception {
         duplicate.unlink()
         for name in ("base","core","app","unused"):
             assert not (project/name/"target").exists()
-        assert len(list((tmp_path/"cache").rglob("modules.properties"))) == 2
+        models = list((tmp_path / "cache").rglob("modules.properties"))
+        assert len(models) == 1 and "fast-test" in models[0].parts
     anyio.run(scenario)

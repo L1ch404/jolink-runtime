@@ -66,7 +66,7 @@ def _changed_fields(previous: dict, current: dict, prefix: str = "") -> list[str
 
 
 _DEPENDENCY_ONLY_FIELD = re.compile(
-    r"^(?:binary_inputs|options\.(?:classpath_entries|test_classpath_entries|module_path)"
+    r"^(?:(?:test_)?binary_inputs|options\.(?:classpath_entries|test_classpath_entries|module_path)"
     r"|options\.modules\.[^.]+\.(?:test_compiler\.)?(?:classpath|test_classpath|module_path))$"
 )
 _CLASSPATH_LIST_FIELD = re.compile(
@@ -175,6 +175,28 @@ def _atomic_json(path: Path, value: dict[str, Any]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def main_identity(identity):
+    """The project references, not the aggregate launcher classpath, feed JavaBuilder."""
+    options = identity.get("options", {})
+    modules = options.get("modules")
+    if not modules or not options.get("split_tests"):
+        return None
+    if any(m.get("module_name") or m.get("generation_stage") or
+           m.get("test_compiler", {}).get("generation_stage") for m in modules.values()):
+        return None
+    main = {k: v for k, v in options.items() if not k.startswith("test_")
+            and k not in ("modules", "classpath_entries")}
+    main["modules"] = {name: {k: v for k, v in m.items() if not k.startswith("test_")}
+                       for name, m in modules.items()}
+    return {**{k: v for k, v in identity.items() if k not in ("options", "test_binary_inputs")},
+            "options": main}
+
+
+def same_main(previous, current):
+    main = main_identity(current)
+    return main is not None and main == main_identity(previous)
+
+
 class JdtWorkspaceLease:
     _SCHEMA = "jolink.jdt-workspace-state.v1"
 
@@ -195,6 +217,12 @@ class JdtWorkspaceLease:
         self.source_mirror_reusable = bool(source_mirror_reusable)
         self._initialized = reusable
         self._released = False
+        self.refresh_tests = False
+
+    def update_identity(self, identity):
+        self.identity = identity
+        self.identity_fingerprint = _fingerprint(identity)
+        self.mark_initialized()
 
     def _write_state(self, *, clean_shutdown: bool) -> None:
         _atomic_json(
@@ -272,17 +300,24 @@ class JdtWorkspaceStore:
         project_root: Path,
         module_root: Path,
         identity: dict[str, Any],
-    ) -> JdtWorkspaceLease:
+        existing_only: bool = False,
+    ) -> JdtWorkspaceLease | None:
         root = self.workspace_root(project_root, module_root)
         state_file = root / "state.json"
         identity_fingerprint = _fingerprint(identity)
         state = self._read_json(state_file)
-        reusable = bool(
+        available = bool(
             state.get("schema") == JdtWorkspaceLease._SCHEMA
-            and state.get("identity_fingerprint") == identity_fingerprint
             and root.joinpath("workspace").is_dir()
         )
-        if reusable:
+        exact = available and state.get("identity_fingerprint") == identity_fingerprint
+        refresh_tests = available and not exact and same_main(state.get("identity") or {}, identity)
+        reusable = exact or refresh_tests
+        if existing_only and not reusable:
+            return None  # A consumer must not reset another workflow's workspace.
+        if refresh_tests:
+            reason = "test_configuration_changed"
+        elif reusable:
             reason = "identity_matched"
         elif not state:
             reason = "state_unavailable"
@@ -324,6 +359,7 @@ class JdtWorkspaceStore:
             reusable=reusable,
             source_mirror_reusable=source_mirror_reusable,
         )
+        lease.refresh_tests = refresh_tests
         return lease
 
     @staticmethod

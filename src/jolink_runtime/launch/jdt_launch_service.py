@@ -17,6 +17,7 @@ from .jdt_compile_session import JdtCompileError
 from .jdt_compilation import open_compile_session, initialize_compile_session, accept_compile_session, reuse_compile_session
 from .project_session import JavaProjectSession
 from .maven_test_post import MavenTestPost
+from .main_outputs import MainOutputs
 from .runtime_preparation import prepared_runtime
 from .idea_environment import IdeaEnvironmentImporter, build_preferences_key
 from .build_environment import apply_build_preferences
@@ -138,9 +139,13 @@ class JdtLaunchService:
             return None, False
         candidate, selected = prepared_runtime((fresh.build_jdk.home,), check_request=context.check_cancelled)
         compiler = session.compile_session
-        if not reuse_compile_session(session._jdt_workspace_lease, compiler,
+        if isinstance(compiler, MainOutputs):
+            compatible = compiler.refresh_plan(fresh.jdt_build_world_plan, candidate, selected, fresh.build_jdk.home)
+        else:
+            compatible = reuse_compile_session(session._jdt_workspace_lease, compiler,
                 configuration, candidate=candidate, worker_java=selected,
-                resource_modules=fresh.jdt_build_world_plan.modules, build_java_home=fresh.build_jdk.home):
+                resource_modules=fresh.jdt_build_world_plan.modules, build_java_home=fresh.build_jdk.home)
+        if not compatible:
             runtime._project_pipeline.forward_restart(prepared.request, fresh)
             return None, False
         session.compile_details = fresh.compile_details
@@ -219,22 +224,30 @@ class JdtLaunchService:
                 plan = replace(plan, worker_java_home=selected.home, worker_java_major=selected.major)
                 prepared = replace(prepared, jdt_build_world_plan=plan)
                 session.record_jdt_worker_runtime(java_major=selected.major, data_model=64)
-            workspace, compiler = open_compile_session(
-                plan.compilation_configuration, store=runtime._jdt_workspaces,
-                project_root=plan.project_root, module_root=plan.module_root,
-                candidate=candidate, worker_java=selected, resource_modules=plan.modules,
-                build_java_home=prepared.build_jdk.home,
-            )
-            session.attach_jdt_workspace_lease(workspace)
-            session.attach_compile_session(compiler)
-            result = initialize_compile_session(compiler, reuse_workspace=workspace.reusable,
-                reuse_source_mirror=workspace.source_mirror_reusable,
-                **({"run_operation": context.run_operation, "probe_refreshed": not prepared.probe_cache_reused}
-                   if plan.compilation_configuration.get("gradle_native") or plan.compilation_configuration.get("maven_native") else {}))
+            manager = getattr(runtime, "_fast_tests", None)
+            shared = manager.application_outputs(prepared, candidate, selected, request) if manager else None
+            if shared:
+                compiler, result, reused = shared
+                workspace = None
+                session.attach_compile_session(compiler)
+            else:
+                workspace, compiler = open_compile_session(
+                    plan.compilation_configuration, store=runtime._jdt_workspaces,
+                    project_root=plan.project_root, module_root=plan.module_root,
+                    candidate=candidate, worker_java=selected, resource_modules=plan.modules,
+                    build_java_home=prepared.build_jdk.home,
+                )
+                session.attach_jdt_workspace_lease(workspace)
+                reused = workspace.reusable
+                session.attach_compile_session(compiler)
+                result = initialize_compile_session(compiler, reuse_workspace=workspace.reusable,
+                    reuse_source_mirror=workspace.source_mirror_reusable,
+                    **({"run_operation": context.run_operation, "probe_refreshed": not prepared.probe_cache_reused}
+                       if plan.compilation_configuration.get("gradle_native") or plan.compilation_configuration.get("maven_native") else {}))
             context.check_cancelled()
             if not result.compile_ok:
                 raise JdtCompileError(
-                    "JDT_COMPILE_FAILED" if workspace.reusable else "JDT_STARTUP_COMPILE_FAILED",
+                    "JDT_COMPILE_FAILED" if reused else "JDT_STARTUP_COMPILE_FAILED",
                     "JDT compilation failed.",
                     context={"error_count": result.error_count,
                              "diagnostics": list(result.diagnostics)},
@@ -242,11 +255,12 @@ class JdtLaunchService:
             session.maven_post = MavenTestPost.for_launch(prepared, compiler)
             if session.maven_post:
                 session.maven_post.update_application(result, context.run_operation)
-            accept_compile_session(compiler, workspace)
+            if workspace is not None:
+                accept_compile_session(compiler, workspace)
             session.refresh_compile_ready()
             session.complete_jdt_bootstrap(
                 (time.monotonic() - started) * 1000,
-                reused=workspace.reusable, build_kind=result.actual_build_kind,
+                reused=reused, build_kind=result.actual_build_kind,
             )
             # Persist the current launch JDK/settings even when compilation was reused.
             try:

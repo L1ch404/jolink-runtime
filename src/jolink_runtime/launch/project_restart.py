@@ -91,7 +91,14 @@ def await_project_restart(runtime, initial, attempt, *, reason, timing, started)
     attempt.startup_ms = round((time.monotonic() - started) * 1000, 1)
     payload.pop("active_operation", None)
     payload.pop("last_reload", None)
-    payload.pop("compile_details", None)  # Already on the session, not a second copy in last_reload.
+    details = payload.pop("compile_details", None)
+    if timing:
+        # The live compiler supplied this operation's timings. The session
+        # snapshot still describes its original bootstrap, not this restart.
+        payload.pop("jdt_bootstrap_build_kind", None)
+        payload.pop("product_timing_ms", None)
+    else:
+        timing = observation.publication_timing(details)
     error = str(payload.pop("error", ""))
     ok = bool(payload.pop("ok", False))
     return RuntimeResult(ok=ok, error=error, data={

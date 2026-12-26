@@ -2360,6 +2360,8 @@ class PersistentJdtCompileSession:
             if reused else self._prepare_worker_command()
         )
         command[0] = str(self.worker_java_home / "bin" / ("java.exe" if os.name == "nt" else "java"))
+        if reuse_workspace and self.refresh_tests:
+            command.extend(["--refresh-tests", "true"])
         log_diagnostic(
             logger, logging.INFO,
             "jdt.worker.start workspace=%r reuse_requested=%s command_reused=%s "
@@ -2420,6 +2422,7 @@ class PersistentJdtCompileSession:
         return client
 
     generation_pending = False
+    refresh_tests = False
 
     @staticmethod
     def _build_frame(client, kind, touched_sources, batch=""):
@@ -2532,9 +2535,10 @@ class PersistentJdtCompileSession:
         log_diagnostic(
             logger, log_level,
             "jdt.build.finished build_id=%s workspace=%r requested=%s actual=%s "
-            "full_fallback=%s compiled_sources=%s errors=%s worker_elapsed_ms=%s diagnostics=%s",
+            "full_fallback=%s compiled_sources=%s errors=%s worker_elapsed_ms=%s%s diagnostics=%s",
             build_id, str(self.root), kind, actual_kind, full_fallback, len(compiled_source_units),
-            error_count, frame.get("elapsed_ms"), lambda: json.dumps(diagnostics_summary, ensure_ascii=True),
+            error_count, frame.get("elapsed_ms"), lambda: self._scope_counts(compiled_source_units),
+            lambda: json.dumps(diagnostics_summary, ensure_ascii=True),
         )
         with self._state_lock:
             self._pending_outputs.update(
@@ -2613,6 +2617,10 @@ class PersistentJdtCompileSession:
             ),
         )
 
+    def _scope_counts(self, units):
+        test = sum(p.startswith("test-src/") or p.partition("/")[0].endswith("_test") for p in units)
+        return f" main_compiled={len(units)-test} test_compiled={test}"
+
     def _request_build_gc(self, client: JdtWorkerClient, build_id: str) -> None:
         """One request after the complete workspace build and its saved state."""
         started = time.monotonic()
@@ -2648,6 +2656,10 @@ class PersistentJdtCompileSession:
     def _publication_delta(self) -> dict[str, tuple[str, ...]]:
         with self._state_lock:
             pending = dict(self._pending_outputs)
+        return self.publication_delta(pending)
+
+    @staticmethod
+    def publication_delta(pending) -> dict[str, tuple[str, ...]]:
         return {
             "runtime_changed_classes": tuple(sorted(
                 path for path, deleted in pending.items()

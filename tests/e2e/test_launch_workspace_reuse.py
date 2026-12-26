@@ -62,8 +62,8 @@ public class ReadyTest {
 
     def assert_full_counts(count):
         full = [line for line in logs().splitlines() if "requested=FULL actual=FULL" in line]
-        assert sum("jdt-workspaces" in line for line in full) == count, full
-        assert sum("fast-test" in line for line in full) == count, full
+        assert len(full) == count, full
+        assert all("fast-test" in line for line in full), full
 
     def classes():
         return {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for p in log_root.rglob("*.class")}
@@ -98,7 +98,7 @@ public class ReadyTest {
                 try:
                     initial = await launch(session, "A|v1|false")
                     assert initial.get("environment", {}).get("build_kind") == "FULL"
-                    assert (await fast_test(session))["compiled"] > 0
+                    assert (await fast_test(session))["compiled"] == 1  # Only ReadyTest.
                     await call(session, "app", action="stop")
                     original_classes = classes()
                     assert original_classes
@@ -124,7 +124,7 @@ public class ReadyTest {
                     comment(config)
                     changed = await launch(session, "A|v2|false")
                     assert changed["environment"]["workspace_reused"] and changed.get("environment", {}).get("build_kind") == "INCREMENTAL", changed
-                    assert (await fast_test(session))["compiled"] == 1
+                    assert (await fast_test(session))["compiled"] == 0
                     assert_full_counts(1)
                     await call(session, "app", action="stop")
 
@@ -137,7 +137,7 @@ public class ReadyTest {
                     oracle.write_text("v2|true|one")
                     reconfigured = await launch(session, "A|v2|true")
                     assert not reconfigured["environment"]["workspace_reused"] and reconfigured.get("environment", {}).get("build_kind") == "FULL", reconfigured
-                    assert (await fast_test(session))["compiled"] > 1
+                    assert (await fast_test(session))["compiled"] == 1
                     assert_full_counts(2)
                     assert "method_parameters" in logs()
                     await call(session, "app", action="stop")
@@ -171,7 +171,7 @@ public class ReadyTest {
                     oracle.write_text("v3|true|two")
                     changed = await launch(session, "A|v3|true")
                     assert changed["environment"]["workspace_reused"] and changed.get("environment", {}).get("build_kind") == "INCREMENTAL", changed
-                    assert (await fast_test(session))["compiled"] == 1
+                    assert (await fast_test(session))["compiled"] == 0
                     assert_full_counts(2)
                 finally:
                     await call(session, "app", action="stop")
@@ -263,7 +263,7 @@ public class ReuseTest {
                 oracle.write_text("v2")
         build_lines = [line for path in (tmp_path / "cache").rglob("mcp.log")
                        for line in path.read_text().splitlines()
-                       if "jdt-workspaces" in line and "jdt.build.finished" in line]
+                       if "jdt.build.finished" in line and "main_compiled=0 " not in line]
         assert len(build_lines) == 2, build_lines
         assert "requested=FULL actual=FULL" in build_lines[0]
         assert "actual=INCREMENTAL" in build_lines[1] and "compiled_sources=1 " in build_lines[1]

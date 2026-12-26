@@ -38,8 +38,10 @@ from .lombok_capabilities import native_compiler_warnings
 from .probe_configuration import ProbeConfiguration, ProbeConfigurationChanged
 from .jdt_compilation import (
     test_compilation_configuration, open_compile_session, initialize_compile_session,
-    accept_compile_session, indexed_tests_match,
+    accept_compile_session, indexed_tests_match, compile_session_identity, compile_project_changes,
 )
+from .main_outputs import MainOutputs, MainPublications, matches_main, shared_configuration
+from .jdt_workspace_store import main_identity
 from .jdt_modules import ModuleCompileSession
 from .maven_reactor import maven_build_root
 from .maven_module_world import compiler_environment, load_module_worlds, combine_effective_poms, skipped_preparation_steps
@@ -104,41 +106,46 @@ class FastTestManagerError(RuntimeError):
         self.context = dict(context or {})
 
 
-@dataclass
-class _FastTestProject:
+@dataclass(kw_only=True)
+class _CompilationProject:
     build_system: str
     project_root: Path
     module_root: Path
     build_jdk: JavaToolchainCandidate
-    test_java_executable: Path | None
-    test_framework: str | None
-    test_working_directory: Path
-    runner_environment: dict[str, str | None]
-    runner_jvm_arguments: tuple[str, ...]
     compiler: PersistentJdtCompileSession | NativeCompileSession
-    runtime_classpath: tuple[Path, ...]
-    upstream_source_roots: tuple[Path, ...]
-    runner_support_provenance: dict[str, Any]
-    session_root: Path
     workspace_lease: Any
-    test_post: MavenTestPost | None = None
-    merged_test_module: MergedTestModule | None = None
     configuration_snapshot: dict[str, Any] = field(default_factory=dict)
     compile_details: dict = field(default_factory=dict)
     compile_environment: dict = field(default_factory=dict)
     skipped_compiler_checks: tuple[str, ...] = ()
-    skipped_build_steps: tuple[str, ...] = ()
-    test_executions: tuple[dict[str, Any], ...] = ()
-    framework_options: dict[str, str] = field(default_factory=dict)
-    test_run_order: str = ""
+    published_main: tempfile.TemporaryDirectory | None = None
     test_attempts: list[tuple[Path, bool]] = field(default_factory=list)
-    test_use_module_path: bool = False
-    prepared_test_outputs: tuple[dict[str, str], ...] = ()
 
     def close(self) -> bool:
         settled = self.compiler.close()
         self.workspace_lease.release(clean=settled)
         return settled
+
+
+@dataclass
+class _FastTestProject(_CompilationProject):
+    test_java_executable: Path | None
+    test_framework: str | None
+    test_working_directory: Path
+    runner_environment: dict[str, str | None]
+    runner_jvm_arguments: tuple[str, ...]
+    runtime_classpath: tuple[Path, ...]
+    upstream_source_roots: tuple[Path, ...]
+    runner_support_provenance: dict[str, Any]
+    session_root: Path
+    test_post: MavenTestPost | None = None
+    merged_test_module: MergedTestModule | None = None
+    skipped_build_steps: tuple[str, ...] = ()
+    test_executions: tuple[dict[str, Any], ...] = ()
+    framework_options: dict[str, str] = field(default_factory=dict)
+    test_run_order: str = ""
+    test_use_module_path: bool = False
+    prepared_test_outputs: tuple[dict[str, str], ...] = ()
 
 
 @dataclass
@@ -301,7 +308,8 @@ class FastTestManager:
             MavenTestBuildWorldBootstrap(),
             GradleTestBuildWorldBootstrap(),
         )
-        self._project: _FastTestProject | None = None
+        self._project: _CompilationProject | None = None
+        self.publications = MainPublications()
         self._initializing_compiler: PersistentJdtCompileSession | NativeCompileSession | None = None
         self._active: TestAttempt | None = None
         self._last: TestAttempt | None = None
@@ -516,11 +524,7 @@ class FastTestManager:
                         attempt.compiled_source_count = None
                     attempt.state = "compiling"
                     attempt.require_not_cancelled()
-                    compiled = project.compiler.compile(selected_sources)
-                    if getattr(project, "merged_test_module", None):
-                        project.merged_test_module.observe(compiled)
-                    if getattr(project, "test_post", None):
-                        project.test_post.observe(compiled)
+                    compiled = compile_project_changes(project, selected_sources)
                     attempt.require_not_cancelled()
                     attempt.record_compilation(compiled)
                     if not compiled.main_compile_ok or not compiled.test_compile_ok:
@@ -701,7 +705,121 @@ class FastTestManager:
                     self._last_by_kind[bool(attempt.compile_scope)] = attempt
                     self._active = None
 
-    def _ensure_project(self, attempt: TestAttempt) -> _FastTestProject:
+    def _open_compiler(self, system, model, configuration, candidate, worker_java, build_jdk, *, existing_only=False):
+        # A reactor root and its module can be two entry points for one compiler.
+        module = model.module_root
+        return open_compile_session(configuration, store=self._cache.workspace_store(module, system),
+            project_root=module, module_root=module, candidate=candidate, worker_java=worker_java,
+            resource_modules=model.modules, build_java_home=build_jdk.home, existing_only=existing_only)
+
+    def _restore_for_launch(self, prepared, identity, candidate, worker_java, request):
+        plan = prepared.jdt_build_world_plan
+        # Probe models belong to their request directory; one compiler belongs
+        # to the resolved module, whichever entry point selected it.
+        def entries():
+            yield plan.project_root
+            if plan.module_root != plan.project_root:
+                yield plan.module_root
+            else:
+                root = (maven_build_root(plan.module_root) if prepared.build_system == "maven"
+                        else gradle_build_root(plan.module_root))
+                if root and root != plan.project_root:
+                    yield root
+
+        for entry in entries():
+            preferences = prepared.build_preferences_identity
+            if entry != plan.project_root and prepared.build_system == "maven":
+                preferences = self._preferences(request, entry).cache_values()
+            cached = self._cache.load(entry, prepared.build_system, build_preferences=preferences)
+            if cached and cached[0].module_root == plan.module_root:
+                break
+        else:
+            return None
+        world, build_jdk = cached
+        config = world.compilation_configuration
+        if not config.get("options", {}).get("split_tests"):
+            return None
+        saved = compile_session_identity(config, candidate=candidate, worker_java=worker_java,
+                                         build_java_home=build_jdk.home)
+        if not matches_main(saved, identity, plan):
+            return None
+        pair = self._open_compiler(world.build_system, world, config, candidate, worker_java, build_jdk,
+                                   existing_only=True)
+        if not pair:
+            return None
+        workspace, compiler = pair
+        try:
+            compiler.start(reuse_workspace=True, build_on_reuse=False)
+            self._project = self._project_from_world(world=world, build_jdk=build_jdk, compiler=compiler,
+                workspace=workspace, configuration_snapshot=self._cache.model_snapshot(world),
+                compile_backend=None, worker_java=worker_java)
+        except Exception:
+            compiler.close()
+            workspace.release(clean=False)
+            raise
+        return self._project
+
+    def _start_main(self, prepared, config, candidate, worker_java):
+        plan = prepared.jdt_build_world_plan
+        workspace, compiler = self._open_compiler(prepared.build_system, plan, config, candidate,
+                                                 worker_java, prepared.build_jdk)
+        project = _CompilationProject(build_system=prepared.build_system, project_root=plan.project_root,
+            module_root=plan.module_root, workspace_lease=workspace, compiler=compiler,
+            build_jdk=prepared.build_jdk, skipped_compiler_checks=plan.skipped_compiler_checks,
+            compile_details=compile_details(config, plan.backend_selection),
+            compile_environment={**plan.compile_environment, **observation.worker_environment(worker_java)},
+            configuration_snapshot=self._cache.model_snapshot(plan,
+                launch_preferences=prepared.build_preferences_identity or {}))
+        try:
+            compiler.main_only = True
+            result = initialize_compile_session(compiler, reuse_workspace=workspace.reusable,
+                reuse_source_mirror=workspace.source_mirror_reusable)
+            if result.compile_ok:
+                accept_compile_session(compiler, workspace)
+                self._project = project
+            return project, result
+        finally:
+            if self._project is not project:
+                project.close()
+
+    def application_outputs(self, prepared, candidate, worker_java, request):
+        """Own main once; only test requests need to resolve the test model."""
+        plan = prepared.jdt_build_world_plan
+        config = shared_configuration(plan)
+        if not candidate or not config:
+            return None
+        identity = compile_session_identity(config, candidate=candidate, worker_java=worker_java,
+                                            build_java_home=prepared.build_jdk.home)
+        if main_identity(identity) is None or not self._operation_lock.acquire(blocking=False):
+            return None
+        try:
+            project = self._project
+            if project and (project.build_system != prepared.build_system or
+                            project.module_root != plan.module_root or not project.compiler.ready or
+                            not matches_main(project.workspace_lease.identity, identity, plan)):
+                self._drop_project()
+                project = None
+            if project is None:
+                project = self._restore_for_launch(prepared, identity, candidate, worker_java, request)
+                reason = "shared_main_disk"
+            else:
+                reason = "shared_main"
+            if project is None:
+                project, result = self._start_main(prepared, config, candidate, worker_java)
+                reused = project.workspace_lease.reusable
+            else:
+                project.compiler.main_only = True
+                result = compile_project_changes(project, project.compiler.workspace_source_changes())
+                reused = True
+                observation.record(workspace_reused=True, workspace_reason=reason)
+            view = MainOutputs(self, project, plan)
+            result = view.publish(result)
+            view.mark_published()
+            return view, result, reused
+        finally:
+            self._operation_lock.release()
+
+    def _ensure_project(self, attempt: TestAttempt) -> _CompilationProject:
         provider = self._select_bootstrap(attempt)
         preferences_root = (
             gradle_build_root(attempt.project_path) or attempt.project_path
@@ -715,8 +833,9 @@ class FastTestManager:
             and project.build_system == provider.kind
             and project.compiler.ready
             and not temporary_fallback(getattr(project, "compile_details", {}))
-            and self._test_task_matches(project, attempt)
-            and self._test_selection_in_module(project, attempt.tests)
+            and ((attempt.compile_scope == "main" and attempt.project_path == project.module_root)
+                 or (isinstance(project, _FastTestProject) and self._test_task_matches(project, attempt)
+                     and self._test_selection_in_module(project, attempt.tests)))
             and self._cache.snapshot_is_current(
                 attempt.project_path, provider.kind, project.configuration_snapshot,
                 build_preferences=preferences,
@@ -729,8 +848,7 @@ class FastTestManager:
             return project
         # Refresh Probe while the old compiler is still available. Only the
         # resulting compiler configuration decides whether it must be closed.
-        if project is not None and (project.project_root != attempt.project_path
-                or project.build_system != provider.kind or not project.compiler.ready):
+        if project is not None and (project.build_system != provider.kind or not project.compiler.ready):
             self._drop_project()
         attempt.state = "bootstrapping"
         cached = self._cache.load(attempt.project_path, provider.kind, build_preferences=preferences)
@@ -789,7 +907,7 @@ class FastTestManager:
 
         # Normal layouts never need to open a source index. A live compiler
         # owns its mapping even if a different session replaces the disk copy.
-        store = None if live else self._cache.workspace_store(project.project_root, project.build_system)
+        store = None if live else self._cache.workspace_store(project.module_root, project.build_system)
         return indexed_tests_match(model, project.module_root, missing, store=store)
 
     def _bootstrap(self, attempt: TestAttempt) -> _FastTestProject:
@@ -1454,15 +1572,11 @@ class FastTestManager:
                 configuration_snapshot=configuration_snapshot, compile_backend=attempt.compile_backend,
                 worker_java=worker_java)
             project.test_attempts = previous.test_attempts
+            project.published_main = previous.published_main
             return project
         self._drop_project()
-        workspace, compiler = open_compile_session(
-            world.compilation_configuration,
-            store=self._cache.workspace_store(world.project_root, world.build_system),
-            project_root=world.project_root, module_root=world.module_root,
-            candidate=candidate, worker_java=worker_java, resource_modules=world.modules,
-            build_java_home=build_jdk.home,
-        )
+        workspace, compiler = self._open_compiler(world.build_system, world, world.compilation_configuration,
+                                                 candidate, worker_java, build_jdk)
         return self._run_compiler_initialization_transaction(
             attempt=attempt,
             compiler=compiler,
@@ -1497,9 +1611,14 @@ class FastTestManager:
         try:
             if isinstance(compiler, (ModuleCompileSession, NativeCompileSession)):
                 compiler.main_only = attempt.compile_scope == "main"
-            full = initialize_compile_session(compiler, reuse_workspace=reuse_workspace,
-                                             reuse_source_mirror=reuse_source_mirror,
-                                             **({"probe_refreshed": True} if probe_refreshed else {}))
+            # Reopened JDT projects enter the same scan/build path as a live
+            # session. A source error there must not tear down a healthy Worker.
+            if reuse_workspace and isinstance(compiler, ModuleCompileSession):
+                full = compiler.start(reuse_workspace=True, build_on_reuse=False)
+            else:
+                full = initialize_compile_session(compiler, reuse_workspace=reuse_workspace,
+                                                 reuse_source_mirror=reuse_source_mirror,
+                                                 **({"probe_refreshed": True} if probe_refreshed else {}))
             attempt.record_compilation(full)
             project = finish(full)
             with self._lock:
@@ -1539,7 +1658,11 @@ class FastTestManager:
         post = MavenTestPost.create(world, compiler, configuration_snapshot)
         if post:
             post.observe(full)
-        if not full.compile_ok:
+        if isinstance(compiler, ModuleCompileSession) and workspace.reusable:
+            if workspace.refresh_tests:
+                compiler.save_source_index()
+            workspace.mark_initialized()
+        elif not full.compile_ok:
             prefix = "JDT" if attempt.compile_scope else "JDT_TEST"
             raise FastTestManagerError(
                 prefix + ("_COMPILE_FAILED" if workspace.reusable else "_FULL_COMPILE_FAILED"),
@@ -1551,7 +1674,8 @@ class FastTestManager:
                     "diagnostics_truncated": full.diagnostics_truncated,
                 },
             )
-        accept_compile_session(compiler, workspace)
+        else:
+            accept_compile_session(compiler, workspace)
         if not temporary_fallback(world.backend_selection):
             self._cache.save(world, build_jdk, configuration_snapshot=configuration_snapshot)
         attempt.require_not_cancelled()
