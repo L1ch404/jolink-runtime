@@ -1,8 +1,21 @@
 # joLink 兼容性跟进 · 2026 年 12 月
 
-更新：2026-12-25。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
+更新：2026-12-26。此处接续[旧文档](java-compatibility-followup-2026-09.md)，保留原 U 编号。日期较早的章节保留当时的证据，不代表当前仍有同样的阻塞。
 
 长期处理方法与执行顺序见[Java 构建兼容性方案](java-build-compatibility-strategy.zh-CN.md)。本页保留具体项目、复现证据和未解决项。
+
+## 12 月 26 日：U30 · 共享 JDT 工作区并发启动重复编译、取消后仍发布（macOS 已修并验收）
+
+基线 `b87f6ad`，同一 stdio MCP 会话、同一可共享的 Java 模块。Maven 和 Gradle 均复现：
+
+- **首次启动**：Fast Test 编译完成、Runner 仍在运行时，启动抢锁失败被当成“不支持共享”，冷缓存下 main 又 FULL 一次。测试结束后仍留两个 Worker。再改一个 main 文件，选测编 1、apply 再编 1；串行对照是 1、0。
+- **已启动后更新**：慢测试占用工作区时提交 apply 或 restart，再 stop。应用已停止，更新却等到测试释放锁后才编译、写入运行目录，最后才返回 `RELOAD_CANCELLED`。这是取消后的磁盘写入，不是已停止的 JVM 被热更新。
+
+**处理（方案 A）**：Runner 直接读取编译目录，直到测试和清理结束才释放锁。支持共享的启动、apply 和 restart 等待同一工作区，等待期间和交接时检查取消、关停；拿到锁后扫描最新源码，发布前再检查。只有在等待时返回 `stage=waiting_for_workspace` 和 `waiting_for.test_run_id` 或 `waiting_for.compile_id`。按原操作 ID 查询，不必重复提交。原本不能共享的编译模型仍走各自路径。
+
+**实测**：[并发 MCP 回归](../tests/e2e/test_shared_workspace_wait.py)覆盖两种构建工具。等待后启动只用一个 Worker，选测编 1、apply 编 0；等锁时修改源码，释放后 HTTP 返回新值。停止等待中的启动或更新不打断选测，解锁后无额外编译、运行目录 class 字节未变。另测关闭 MCP 不再拉起第二个 Worker。原复现中停止应用耗时约 5.45 秒，修复后约 0.45–0.46 秒，仅为本机样例。
+
+**边界**：这是单个 MCP 内的串行复用，不是跨进程共享，也不会回滚已经执行的编译。若测试本身等待应用端口，应先启动应用再跑测试；已互等时可先取消阻塞的测试。后续若长测试经常阻塞启动，再评估无改动时只读复用（方案 B）。Windows/Linux 实机待复核。
 
 ## 12 月 24 日：U29 · CodeBuddy CLI 退出后受管应用 JVM 残留（macOS 已修并验收，Windows 待实机复核）
 

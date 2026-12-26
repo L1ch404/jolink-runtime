@@ -152,17 +152,19 @@ class MainOutputs:
                     shutil.copyfile(producer.class_file(key)[1], target)
                 self.pending[key] = deleted
 
-    def workspace_source_changes(self):
-        with self.manager._operation_lock:
-            self.producer.main_only = True
-            return self.producer.workspace_source_changes()
-
-    def compile(self, sources):
-        with self.manager._operation_lock:
+    def compile_update(self, session, sources, check_cancelled):
+        # Scan after the wait and hold the same lock until publication. A
+        # test may have changed the compiler or already built these edits.
+        with self.manager.application_workspace(session, check_cancelled) as check:
             if not self.ready:
                 raise JdtCompileError("JDT_SESSION_NOT_READY", "The shared compiler changed.")
             self.producer.main_only = True
-            return self.publish(compile_project_changes(self.manager._project, sources))
+            if sources is None:
+                sources = self.producer.workspace_source_changes()
+            check()
+            result = compile_project_changes(self.manager._project, sources)
+            check()
+            return sources, self.publish(result)
 
     def mark_published(self):
         self.pending.clear()

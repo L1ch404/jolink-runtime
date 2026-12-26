@@ -480,7 +480,9 @@ class RuntimeMCPBoundary:
                 if not waiter:
                     return missing("reload")
                 if waiter.pending():
-                    return pending(dict(ok=True, status="updating", reload_id=rid), reload_id=rid)
+                    state = waiter.result()
+                    wait = take(state, "stage", "waiting_for") if state.get("waiting_for") else {}
+                    return pending(dict(ok=True, status="updating", reload_id=rid, **wait), reload_id=rid)
                 data = waiter.result()
                 self._restore_request(request, data)
                 return application(data, request)

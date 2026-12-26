@@ -9,7 +9,9 @@ from typing import Any
 from ..core.models import RuntimeAction, RuntimeResult
 from ..adapters.java.jdwp_client import JDWPCommandOutcomeUnknown, JDWPCommandRejected
 from . import compile_observation as observation
+from .controller import LaunchCancelled
 from .jdt_compile_session import JdtCompileError
+from .main_outputs import MainOutputs
 from .compiler_profile import compiler_check_warnings
 from .project_session import JavaProjectSession, ProjectSessionError, ReloadStage
 from .reload_coordinator import BackgroundReloadCoordinator
@@ -40,6 +42,7 @@ class JdtReloadService:
                     **initial, **attempt.result_data,
                     "applied": attempt.applied, "apply_method": attempt.apply_method,
                     "stage": attempt.stage.value,
+                    **(session.workspace_wait() if session.active_reload is attempt else {}),
                 }
                 if attempt.finished_at is not None:
                     payload.pop("suggested_next_step", None)
@@ -135,23 +138,32 @@ class JdtReloadService:
                 return await_project_restart(runtime, initial, attempt,
                     reason="BUILD_WORLD_CHANGED", timing={}, started=started)
             prepared = refreshed
-            sources = compiler.workspace_source_changes()
-            attempt.source_files = sources
-        root = prepared.jdt_build_world_plan.project_root.resolve(strict=False)
-        # Prepare display/recording paths before changing a running JVM.
-        source_names = tuple(
-            source.relative_to(root).as_posix() if source.is_relative_to(root) else str(source)
-            for source in sources
-        )
+            sources = None
         session.transition_reload(ReloadStage.COMPILING)
         started = time.monotonic()
         try:
             with observation.observe(getattr(session, "compile_details", None)):
-                result = compiler.compile(sources)
+                if isinstance(compiler, MainOutputs):
+                    context = runtime._launch_controller.preparation_context(attempt_id)
+
+                    def check_cancelled():
+                        context.check_cancelled()
+                        if session.reload_cancel_requested(attempt):
+                            raise LaunchCancelled("Reload cancelled.")
+
+                    sources, result = compiler.compile_update(session, sources, check_cancelled)
+                else:
+                    if sources is None:
+                        sources = compiler.workspace_source_changes()
+                    result = compiler.compile(sources)
+                attempt.source_files = sources
             post = getattr(session, "maven_post", None)
             if post:
                 context = runtime._launch_controller.preparation_context(attempt_id)
                 runtime_changed |= post.update_application(result, context.run_operation)
+        except LaunchCancelled:
+            return RuntimeResult(ok=False, error="Reload cancelled.", data={
+                "error_code": "RELOAD_CANCELLED", "applied": False})
         except JdtCompileError as error:
             if error.error_code in {"GRADLE_NATIVE_COMPILE_FAILED", "MAVEN_NATIVE_COMPILE_FAILED", "MAVEN_PLUGIN_DESCRIPTOR_FAILED"}:
                 return RuntimeResult(ok=False, error=str(error), data={
@@ -190,6 +202,12 @@ class JdtReloadService:
         if session.reload_cancel_requested(attempt):
             return RuntimeResult(ok=False, error="Reload cancelled.", data={
                 **timing, "error_code": "RELOAD_CANCELLED", "applied": False})
+        root = prepared.jdt_build_world_plan.project_root.resolve(strict=False)
+        source_names = tuple(
+            source.relative_to(root).as_posix() if source.is_relative_to(root) else str(source)
+            for source in sources
+        )
+
         def replace_process(reason):
             if not restart:
                 return runtime._reload_requires_relaunch_result(

@@ -225,7 +225,9 @@ class JdtLaunchService:
                 prepared = replace(prepared, jdt_build_world_plan=plan)
                 session.record_jdt_worker_runtime(java_major=selected.major, data_model=64)
             manager = getattr(runtime, "_fast_tests", None)
-            shared = manager.application_outputs(prepared, candidate, selected, request) if manager else None
+            shared = manager.application_outputs(
+                prepared, candidate, selected, request, session, context.check_cancelled
+            ) if manager else None
             if shared:
                 compiler, result, reused = shared
                 workspace = None

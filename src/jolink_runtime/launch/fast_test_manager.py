@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
@@ -18,6 +19,7 @@ from typing import Any, Sequence
 from ..diagnostics import report
 from . import compile_observation as observation
 from .contracts import BuildOperationSpec
+from .controller import LaunchCancelled
 from .compiler_profile import (
     compiler_check_warnings,
     parse_maven_memory_megabytes,
@@ -318,6 +320,7 @@ class FastTestManager:
         self._pending_roots: set[Path] = set()
         self._lock = threading.RLock()
         self._operation_lock = threading.Lock()
+        self._workspace_owner = None
         self._closed = False
 
     def start(
@@ -479,12 +482,21 @@ class FastTestManager:
 
     def _run_attempt(self, attempt: TestAttempt) -> None:
         with report.operation("fast_test", attempt.test_run_id) as evidence:
-            self._execute_attempt(attempt, evidence)
+            # The runner reads these bins directly. Keep ownership through
+            # execution and failure cleanup, not just JavaBuilder's write.
+            with self._operation_lock:
+                self._workspace_owner = {
+                    "compile_id" if attempt.compile_scope else "test_run_id": attempt.test_run_id
+                }
+                try:
+                    self._execute_attempt(attempt, evidence)
+                finally:
+                    self._workspace_owner = None
 
     def _execute_attempt(self, attempt, evidence):
         failure = None
         try:
-            with self._operation_lock, observation.observe(attempt.compile_details):
+            with observation.observe(attempt.compile_details):
                 observation.record(probe_cache_reused=False, cache_reason="miss")
                 observation.environment(test_jvm={"started": False})
                 attempt.require_not_cancelled()
@@ -782,7 +794,30 @@ class FastTestManager:
             if self._project is not project:
                 project.close()
 
-    def application_outputs(self, prepared, candidate, worker_java, request):
+    @contextmanager
+    def application_workspace(self, session, check_cancelled):
+        """Wait for the existing compiler without blocking MCP stop or status."""
+        def check():
+            if self._closed:
+                raise LaunchCancelled("The shared workspace is shutting down.")
+            check_cancelled()
+
+        if not self._operation_lock.acquire(blocking=False):
+            try:
+                while True:
+                    check()
+                    session.waiting_for = self._workspace_owner
+                    if self._operation_lock.acquire(timeout=0.05):
+                        break
+            finally:
+                session.waiting_for = None
+        try:
+            check()
+            yield check
+        finally:
+            self._operation_lock.release()
+
+    def application_outputs(self, prepared, candidate, worker_java, request, session, check_cancelled):
         """Own main once; only test requests need to resolve the test model."""
         plan = prepared.jdt_build_world_plan
         config = shared_configuration(plan)
@@ -790,9 +825,9 @@ class FastTestManager:
             return None
         identity = compile_session_identity(config, candidate=candidate, worker_java=worker_java,
                                             build_java_home=prepared.build_jdk.home)
-        if main_identity(identity) is None or not self._operation_lock.acquire(blocking=False):
+        if main_identity(identity) is None:
             return None
-        try:
+        with self.application_workspace(session, check_cancelled) as check:
             project = self._project
             if project and (project.build_system != prepared.build_system or
                             project.module_root != plan.module_root or not project.compiler.ready or
@@ -812,12 +847,11 @@ class FastTestManager:
                 result = compile_project_changes(project, project.compiler.workspace_source_changes())
                 reused = True
                 observation.record(workspace_reused=True, workspace_reason=reason)
+            check()
             view = MainOutputs(self, project, plan)
             result = view.publish(result)
             view.mark_published()
             return view, result, reused
-        finally:
-            self._operation_lock.release()
 
     def _ensure_project(self, attempt: TestAttempt) -> _CompilationProject:
         provider = self._select_bootstrap(attempt)

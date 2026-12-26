@@ -378,6 +378,8 @@ def application(data, request):
         result["method"] = method
         if method == "hotswap":
             result["framework_state_refreshed"] = False
+    if data.get("waiting_for"):
+        result.update(take(data, "stage", "waiting_for"))
     if "applied" in data:
         result["applied"] = data["applied"]
     if data.get("compiled_source_count") is not None:

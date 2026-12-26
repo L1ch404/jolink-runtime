@@ -619,6 +619,7 @@ class JavaProjectSession:
         self._jdt_bootstrap_ms: float | None = None
         self._jdt_bootstrap_reused = False
         self._jdt_bootstrap_build_kind: str | None = None
+        self.waiting_for: dict[str, str] | None = None
         self.compile_details: dict = {}
         self._jdt_workspace_lease: Any | None = None
         self._reload_worker: threading.Thread | None = None
@@ -896,6 +897,10 @@ class JavaProjectSession:
                 directory.expanduser().resolve(strict=False)
             )
 
+    def workspace_wait(self):
+        owner = self.waiting_for
+        return {"stage": "waiting_for_workspace", "waiting_for": owner} if owner else {}
+
     def public_status(self) -> dict[str, object]:
         with self._lock:
             active = self._active_reload
@@ -925,6 +930,7 @@ class JavaProjectSession:
                     ),
                 })
             return {
+                **(self.workspace_wait() if active is None else {}),
                 "compile_ready": self.compile_ready,
                 **({"compile_details": self.compile_details} if self.compile_details else {}),
                 **({"compile_backend": self.compile_session.strategy}
@@ -948,6 +954,7 @@ class JavaProjectSession:
                         "operation": active.operation,
                         "reload_id": active.attempt_id,
                         "stage": active.stage.value,
+                        **self.workspace_wait(),
                         "elapsed_ms": round(
                             max(0.0, time.time() - active.started_at) * 1000,
                             1,
