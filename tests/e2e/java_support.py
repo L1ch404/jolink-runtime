@@ -155,7 +155,7 @@ async def fixture_call(session, workflow: str, options: dict):
 async def read_test_evidence(session, test_run_id):
     """Read retained results and console output separately for evidence assertions."""
     fields = {"test_run_id": test_run_id, "detail": True}
-    result = dict((await session.call_tool("java_status", fields)).structuredContent)
+    result = dict((await session.call_tool("java_status", dict(fields, wait_seconds=0))).structuredContent)
     assert "output" not in result
     output = (await session.call_tool("java_logs", {"source":"test", **fields})).structuredContent
     assert output.get("test_run_id") == test_run_id, output

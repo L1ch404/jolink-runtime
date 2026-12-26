@@ -77,15 +77,28 @@ public class ReadyTest {
             original = published.read_bytes()
             edit()
             tool = "java_apply_changes" if operation == "apply" else "java_restart_app"
-            initial = await call(tool, **args, wait_seconds=0)
-            query = {"reload_id": initial["reload_id"]}
         else:
-            initial = await call("java_start_app", **launch, wait_seconds=0)
-            query = {"attempt_id": initial["attempt_id"]}
+            tool = "java_start_app"
+        messages = []
+
+        async def receive(step, total, message):
+            messages.append((step, message))
+
+        options = args if updating else launch
+        immediate = action.startswith("stop_") or action == "shutdown"
+        if immediate:
+            options = dict(options, wait_seconds=0)
+        with anyio.fail_after(25):
+            initial = (await client.call_tool(tool, options, progress_callback=receive)).structuredContent
+        query = initial["next_action"]["arguments"]
+        if not immediate:
+            assert initial["waiting_for"] == {"test_run_id": test_id}, initial
+            assert any("another build or test" in text for _, text in messages), messages
+            assert "sleep" not in initial["suggested_next_step"].lower()
 
         with anyio.fail_after(60):
             while True:
-                state = await call("java_status", **query)
+                state = await call("java_status", **query, wait_seconds=0)
                 assert state["status"] == ("updating" if updating else "starting"), state
                 if state.get("stage") == "waiting_for_workspace":
                     break
@@ -98,18 +111,35 @@ public class ReadyTest {
         if action == "shutdown":
             return  # Disconnect stdio while both operations are still live.
 
+        # A follow-up by ID must keep waiting past the initial grace period,
+        # without blocking control calls or reusing the first progress token.
+        result = []
+        messages.clear()
+
+        async def wait_by_id():
+            result.append((await client.call_tool("java_status", dict(query, detail=True),
+                                                  progress_callback=receive)).structuredContent)
+
+        with anyio.fail_after(30):
+            async with anyio.create_task_group() as group:
+                group.start_soon(wait_by_id)
+                await anyio.sleep(2.3)
+                assert not result and len(messages) == 1 and "another build or test" in messages[0][1], messages
+                with anyio.fail_after(4):
+                    if action.startswith("stop_"):
+                        stopped = await call("java_stop_app", **args)
+                        assert stopped["ok"] and not stopped["running"], stopped
+                    assert (await call("java_status", test_run_id=test_id, wait_seconds=0))["status"] == "running"
+                if not action.startswith("stop_"):
+                    release.touch()
+        ready, = result
+        assert "waiting_for" not in ready, ready
         if action.startswith("stop_"):
-            with anyio.fail_after(4):
-                stopped = await call("java_stop_app", **args)
-                assert stopped["ok"] and not stopped["running"], stopped
-                terminal = await call("java_status", **query)
-                assert "waiting_for" not in terminal, terminal
-                if updating:
-                    assert terminal.get("error_code") == "RELOAD_CANCELLED", terminal
-                else:
-                    assert terminal["status"] == "cancelled", terminal
-            assert (await call("java_status", test_run_id=test_id))["status"] == "running"
-        release.touch()
+            if updating:
+                assert ready.get("error_code") == "RELOAD_CANCELLED", ready
+            else:
+                assert ready["status"] == "cancelled", ready
+            release.touch()
         finished = await call_workflow(client, "java_status", {"test_run_id": test_id})
         assert finished["passed"], finished
         if action.startswith("stop_"):
@@ -118,8 +148,6 @@ public class ReadyTest {
                 assert published.read_bytes() == original
             return
 
-        ready = await call_workflow(client, "java_status", query)
-        assert "waiting_for" not in ready
         if updating:
             assert ready["applied"] and ready["compiled"] == 1 and body() == b"B", ready
             assert (ready["pid"] == started["pid"]) == (operation == "apply"), ready
@@ -138,6 +166,8 @@ public class ReadyTest {
         assert restarted["compiled"] == 0 and restarted["pid"] != ready["pid"] and body() == b"B", restarted
         assert counts()[:2] == (1, baseline[1] + 1)
         await call("java_stop_app", **args)
+        stopped = await call("java_status", attempt_id=restarted["attempt_id"])
+        assert stopped["ok"] and stopped["status"] == "stopped" and not stopped["running"], stopped
 
     async def scenario():
         with log.open("w") as stderr:
@@ -181,12 +211,23 @@ def test_launch_waits_for_compile_and_scans_edits_afterwards(tmp_path, monkeypat
                     with anyio.fail_after(60):
                         while not entered.exists():
                             await anyio.sleep(.1)
+                        progress = []
+
+                        async def receive(step, total, message):
+                            progress.append((step, total, message))
+
+                        pending = (await client.call_tool("java_status", {
+                            "compile_id": submitted["compile_id"], "wait_seconds": 1.6,
+                        }, progress_callback=receive)).structuredContent
+                        assert pending["status"] == "running", pending
+                        assert progress == [(2, 2, "Compiling Java code")], progress
+                        assert "sleep" not in pending["suggested_next_step"].lower()
                         first = (await client.call_tool("java_start_app", dict(
                             args, main_class="example.App", ready_port=port,
                             launch_options={"jdwp_port": reserve_local_port(), "app_args": [str(port)]}))).structuredContent
                         query = {"attempt_id": first["attempt_id"]}
                         while True:
-                            state = (await client.call_tool("java_status", query)).structuredContent
+                            state = (await client.call_tool("java_status", dict(query, wait_seconds=0))).structuredContent
                             assert state["status"] == "starting", state
                             if state.get("stage") == "waiting_for_workspace":
                                 break

@@ -29,7 +29,7 @@ def test_launch_and_test_wait_and_continue_on_real_mcp(tmp_path):
     source.write_text("""package example;
 public class ReadyTest {
  @org.junit.Test public void ready(){org.junit.Assert.assertEquals(42,40+2);}
- @org.junit.Test public void slow() throws Exception {Thread.sleep(32000);}
+ @org.junit.Test public void slow() throws Exception {Thread.sleep(48000);}
  @org.junit.Test public void broken(){org.junit.Assert.fail("intentional assertion");}
 }""")
     parameters = StdioServerParameters(
@@ -54,7 +54,7 @@ public class ReadyTest {
                 await session.initialize()
 
                 async def call(args):
-                    with anyio.fail_after(40):
+                    with anyio.fail_after(55):
                         return dict(
                             (
                                 await fixture_call(session,
@@ -101,22 +101,27 @@ public class ReadyTest {
                 failed = await call({**test, "tests": ["example.ReadyTest#broken"]})
                 assert failed["status"] == "completed" and not failed["passed"], failed
 
-                # Larger timeout is accepted, but the same Runner survives the
-                # 30-second reply budget and finishes its 32-second test.
+                # A reply deadline never changes the test's execution limit.
+                progress = []
+
+                async def receive(step, total, message):
+                    progress.append((step, total, message))
+
                 began = time.monotonic()
-                pending = await call(
-                    {**test, "tests": ["example.ReadyTest#slow"], "timeout": 600}
-                )
+                pending = (await session.call_tool("java_run_tests",
+                    {**test, "tests": ["example.ReadyTest#slow"], "wait_seconds": 600},
+                    progress_callback=receive)).structuredContent
                 elapsed = time.monotonic() - began
-                assert 29 <= elapsed < 35, (elapsed, pending)
+                assert 44 <= elapsed < 50, (elapsed, pending)
                 assert pending["status"] == "running", pending
-                assert "sleep" in pending["suggested_next_step"]
+                assert "sleep" not in pending["suggested_next_step"].lower()
+                assert [step for step, _, _ in progress] in ([2], [1, 2]), progress
+                assert progress[-1] == (2, 2, "Running tests")
+                progress.clear()
                 with anyio.fail_after(15):
-                    while True:
-                        final = (await status())["test"]
-                        if final["status"] == "completed":
-                            break
-                        await anyio.sleep(0.2)
+                    final = (await session.call_tool("java_status", pending["next_action"]["arguments"],
+                                                     progress_callback=receive)).structuredContent
+                assert progress == [(2, 2, "Running tests")], progress
                 assert (
                     final["test_run_id"] == pending["test_run_id"] and final["passed"]
                 ), final

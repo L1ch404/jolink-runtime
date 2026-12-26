@@ -227,7 +227,7 @@ def test_documented_json_merge_new_install_and_repeat(tmp_path, kind, key, mirro
             assert entry["type"] == "stdio"
         else:
             assert "type" not in entry
-    if kind == "gemini":
+    if kind in {"gemini", "copilot", "copilot_stdio"}:
         assert entry["timeout"] == 60000
     else:
         assert "timeout" not in entry

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 
 from ..core.models import RuntimeAction
 
-WAIT_NEXT_STEP = (
+MAX_WAIT_SECONDS = 45
+WAIT_NEXT_STEP = "Call java_status with this ID to wait for the result. Do not resubmit."
+DIRECT_WAIT_NEXT_STEP = (
     "The task is still running in the background. Choose a suitable waiting "
     "interval based on its current stage; you can use sleep or PowerShell "
     "Start-Sleep before calling java_status. Avoid rapid "
@@ -20,6 +22,15 @@ _LAUNCH_FINISHED = {"runtime_active", "completed", "failed", "cancelled", "stopp
 class ApplicationWait:
     pending: Callable[[], bool]
     result: Callable[[], dict]
+    stage: Callable[[], str] = lambda: ""
+
+
+def test_waiter(attempt):
+    return ApplicationWait(
+        pending=lambda: not attempt.done.is_set(),
+        result=attempt.snapshot,
+        stage=lambda: attempt.state,
+    )
 
 
 def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait | None:
@@ -34,11 +45,8 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
             attempt = manager._active or manager._last
             if attempt is None or attempt.test_run_id != initial.get("test_run_id"):
                 return None
-        return ApplicationWait(
-            pending=lambda: not attempt.done.is_set(),
-            result=attempt.snapshot,
-        )
-    if action not in {"launch", "restart"}:
+        return test_waiter(attempt)
+    if action not in {"launch", "restart", "status"}:
         return None
     if action == "restart":
         initial = {**initial, "apply_method": "restart", "applied": None}
@@ -64,6 +72,9 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 status = runtime.status(query)
                 snapshot = {**snapshot, **(status.data or {})}
                 snapshot.pop("fast_test", None)
+            if action == "status":
+                # Observing a stopped app is not a failed launch request.
+                return snapshot
             phase = snapshot.get("launch_phase")
             # Discard submission-time waiting guidance, then use the current
             # observation, including any unverified-readiness instructions.
@@ -97,7 +108,15 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 payload["applied"] = phase in {"runtime_active", "completed"}
             return payload
 
-        return ApplicationWait(pending=pending, result=result)
+        def stage():
+            session = getattr(runtime, "_project_sessions", {}).get(record.attempt.attempt_id)
+            if session is not None and session.waiting_for:
+                return "waiting_for_workspace"
+            if session is not None and session.jdt_bootstrap_state == "initializing":
+                return "preparing_code"
+            return record.attempt.phase
+
+        return ApplicationWait(pending=pending, result=result, stage=stage)
 
     process = runtime._proc.current
     if process is None or process.pid != initial.get("pid"):
@@ -136,4 +155,4 @@ def application_waiter(runtime, action: str, initial: dict) -> ApplicationWait |
                 payload["status"] = "restarted"
         return payload
 
-    return ApplicationWait(pending=pending, result=result)
+    return ApplicationWait(pending=pending, result=result, stage=lambda: "waiting_readiness")

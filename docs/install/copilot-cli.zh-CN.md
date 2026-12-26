@@ -7,7 +7,7 @@
 用户配置为 `$COPILOT_HOME/mcp-config.json`，默认 `~/.copilot/mcp-config.json`，可与 VS Code 共用。新增：
 
 ```console
-copilot mcp add jolink-runtime --env JOLINK_DOWNLOAD_MIRROR=cn --env JOLINK_JDT_GC_AFTER_BUILD=1 -- uvx jolink-runtime@latest
+copilot mcp add jolink-runtime --timeout 60000 --env JOLINK_DOWNLOAD_MIRROR=cn --env JOLINK_JDT_GC_AFTER_BUILD=1 -- uvx jolink-runtime@latest
 ```
 
 已有条目用附录 A，保留工具限制。`tools: ["*"]` 仅控制可见性，不自动批准。
@@ -15,6 +15,8 @@ copilot mcp add jolink-runtime --env JOLINK_DOWNLOAD_MIRROR=cn --env JOLINK_JDT_
 ```console
 uv run --no-project --python 3.11 python merge_mcp.py "~/.copilot/mcp-config.json" copilot cn
 ```
+
+`timeout` 单位是毫秒。为 joLink 新注册的条目设置 60000，留出 45 秒同步等待之外的通信时间。旧版 CLI 不识别 `--timeout` 时使用附录 A。若用户已显式配置更短的时间，保留原值并提醒用户。
 
 ## Hook
 

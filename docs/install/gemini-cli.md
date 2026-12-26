@@ -10,7 +10,7 @@ New entry: specify user scope (the default is project). Pass `uvx` as the second
 gemini mcp add --scope user --timeout 60000 --env=JOLINK_DOWNLOAD_MIRROR=official --env=JOLINK_JDT_GC_AFTER_BUILD=1 jolink-runtime uvx jolink-runtime@latest
 ```
 
-For an existing entry or without CLI use appendix A. `timeout` is the MCP connection timeout in milliseconds, not the Java test time limit. Preserve an existing value.
+For an existing entry or without CLI use appendix A. `timeout` (milliseconds) covers MCP connection, discovery and tool calls, not the execution limit of a Java test. Preserve an existing value; flag values at or below 45000 because the client may time out first.
 
 ```console
 uv run --no-project --python 3.11 python merge_mcp.py "~/.gemini/settings.json" gemini official

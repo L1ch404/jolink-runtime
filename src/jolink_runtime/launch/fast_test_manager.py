@@ -421,25 +421,29 @@ class FastTestManager:
             )
             return result
 
-    def result(self, test_run_id: str | None, *, output=True, tail=50, compile_only=False) -> dict[str, Any]:
-        """Read an existing active/latest attempt, without starting any work."""
+    def find_attempt(self, test_run_id: str | None, *, compile_only=False) -> TestAttempt:
+        """Bind once so that a subsequent submission cannot replace a pending query."""
         with self._lock:
             for attempt in (self._active, self._last, self._last_by_kind.get(compile_only)):
                 if attempt and bool(attempt.compile_scope) != compile_only:
                     continue
                 if attempt is not None and (test_run_id is None or attempt.test_run_id == test_run_id):
-                    payload = attempt.snapshot()
-                    logs = attempt.output_logs
-                    break
-            else:
-                if compile_only:
-                    raise FastTestManagerError("COMPILE_NOT_FOUND", "The requested compile is not retained in this MCP session.",
-                                               context={"compile_id": test_run_id})
-                raise FastTestManagerError(
-                    "TEST_RUN_NOT_FOUND",
-                    "The requested Fast Test result is not retained in this MCP session.",
-                    context={"test_run_id": test_run_id},
-                )
+                    return attempt
+        if compile_only:
+            raise FastTestManagerError("COMPILE_NOT_FOUND", "The requested compile is not retained in this MCP session.",
+                                       context={"compile_id": test_run_id})
+        raise FastTestManagerError(
+            "TEST_RUN_NOT_FOUND",
+            "The requested Fast Test result is not retained in this MCP session.",
+            context={"test_run_id": test_run_id},
+        )
+
+    def result(self, test_run_id: str | None, *, output=True, tail=50, compile_only=False) -> dict[str, Any]:
+        """Read an existing active/latest attempt, without starting any work."""
+        with self._lock:
+            attempt = self.find_attempt(test_run_id, compile_only=compile_only)
+            payload = attempt.snapshot()
+            logs = attempt.output_logs
         if output and logs:
             payload.update(read_test_output(logs, tail=tail))
         return payload
@@ -1650,6 +1654,7 @@ class FastTestManager:
             if reuse_workspace and isinstance(compiler, ModuleCompileSession):
                 full = compiler.start(reuse_workspace=True, build_on_reuse=False)
             else:
+                attempt.state = "compiling"
                 full = initialize_compile_session(compiler, reuse_workspace=reuse_workspace,
                                                  reuse_source_mirror=reuse_source_mirror,
                                                  **({"probe_refreshed": True} if probe_refreshed else {}))

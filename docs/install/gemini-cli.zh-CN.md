@@ -10,7 +10,7 @@
 gemini mcp add --scope user --timeout 60000 --env=JOLINK_DOWNLOAD_MIRROR=cn --env=JOLINK_JDT_GC_AFTER_BUILD=1 jolink-runtime uvx jolink-runtime@latest
 ```
 
-已有条目或没有 CLI 时用附录 A。`timeout` 是 MCP 连接超时（毫秒），不是 Java 测试时限；保留已有值。
+已有条目或没有 CLI 时用附录 A。`timeout`（毫秒）同时影响 MCP 连接、工具发现和调用，并非 Java 测试执行时限。保留已有值；若不超过 45000，请提醒用户可能先于 joLink 超时。
 
 ```console
 uv run --no-project --python 3.11 python merge_mcp.py "~/.gemini/settings.json" gemini cn

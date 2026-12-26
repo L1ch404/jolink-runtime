@@ -452,7 +452,7 @@ A normal verification flow looks like this:
 read the code
 -> change the code
 -> java_start_app(project_path=..., ready_port=<application port>)
--> if startup_state=starting, call java_status({}) until ready
+-> if still starting, follow next_action to wait for the same launch
 -> if startup_state=failed, inspect java_logs({})
 -> trigger a test or endpoint
 -> inspect the actual result
@@ -509,21 +509,25 @@ startup from application TCP readiness:
 }
 ```
 
-For launches, updates, restarts and tests, `wait_seconds` limits the synchronous result wait, including
-runtime preparation and compilation. It defaults to 30 seconds; larger values
-are accepted but wait only 30 seconds. Zero returns after task submission.
-The original task continues after this reply deadline. Test Runner execution
-has a separate internal 300-second limit; `wait_seconds` never configures it.
-If still running, choose a waiting interval appropriate to the stage (for
-example using sleep or PowerShell Start-Sleep), then query `java_status`.
-Do not rapidly poll or resubmit the task. The old readiness-wait argument has
-been removed, not retained as an alias.
+Compilation, tests, launches, updates and restarts wait up to 45 seconds by default.
+`wait_seconds` caps that wait at 45 seconds; zero returns after submission.
+If work continues, follow `next_action`: `java_status` with one operation ID
+waits for that same result for up to 45 seconds. Use `wait_seconds: 0` for an
+immediate check. A status request without an ID always returns an overview immediately.
+Do not resubmit the task. The test runner's separate 300-second execution limit is unchanged.
+
+If another build or test holds the workspace for about two seconds, the initial
+app request can return early with `waiting_for`. Follow the app's ID to keep waiting.
+Clients requesting MCP progress can display updates during the call. These
+notifications do not extend joLink's wait or guarantee a longer client timeout.
+
 Direct JAR/classpath launches still perform their existing process creation
 and JDWP handshake before returning a task observation. `wait_seconds=0` skips the
 additional readiness wait; it does not make that initial handshake asynchronous.
 If the process is alive but the application port is not accepting connections,
 the result remains successful with `startup_state=starting`; the process is
-kept alive and a `next_action` pointing to `java_status`. Each later query probes the stored
+kept alive and a `next_action` pointing to `java_status`. If no ID was returned,
+pause between queries (for example, with sleep or PowerShell Start-Sleep). Each later query probes the stored
 port again. `startup_state=ready` means only that the configured loopback TCP
 port accepted a connection; it does not prove that every dependency, cache, or
 business endpoint is healthy.

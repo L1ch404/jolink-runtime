@@ -120,7 +120,7 @@ else:
         entry.setdefault("type", "local" if kind == "copilot" else "stdio")
         entry.setdefault("tools", ["*"])
     env = entry.setdefault("env", {})
-if kind == "gemini":
+if kind in {"gemini", "copilot", "copilot_stdio"}:
     entry.setdefault("timeout", 60000)
 env.setdefault("JOLINK_DOWNLOAD_MIRROR", mirror)
 env.setdefault("JOLINK_JDT_GC_AFTER_BUILD", "1")

@@ -183,13 +183,13 @@ def test_restart_reply_budget_and_stop_during_real_readiness(tmp_path):
                 launched = await call("launch", project_path=str(project), launch_name="Preparation",
                                       jdwp_port=reserve_local_port(), ready_port=port)
                 assert launched["startup_state"] == "ready", launched
-                source.write_text(original.replace(" com.sun.net", " Thread.sleep(32000); com.sun.net", 1))
+                source.write_text(original.replace(" com.sun.net", " Thread.sleep(48000); com.sun.net", 1))
                 before = time.monotonic()
                 pending = await call("restart", hotswap=False, timeout=600)
-                assert 29 <= time.monotonic() - before < 36, pending
+                assert 44 <= time.monotonic() - before < 51, pending
                 assert pending["ok"] and pending["applied"] is None, pending
                 assert pending["stage"] == "restarting", pending
-                assert "still running" in pending["suggested_next_step"]
+                assert "java_status" in pending["suggested_next_step"]
                 with anyio.fail_after(15):
                     while True:
                         state = await call("status")

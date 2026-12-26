@@ -58,8 +58,8 @@
           "wait_seconds": {
             "type": "number",
             "minimum": 0,
-            "default": 30,
-            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+            "default": 45,
+            "description": "Wait up to 45s; 0 returns immediately. Work continues."
           },
           "detail": {
             "type": "boolean",
@@ -130,8 +130,8 @@
           "wait_seconds": {
             "type": "number",
             "minimum": 0,
-            "default": 30,
-            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+            "default": 45,
+            "description": "Wait up to 45s; 0 returns immediately. Work continues."
           },
           "detail": {
             "type": "boolean",
@@ -153,8 +153,8 @@
           "wait_seconds": {
             "type": "number",
             "minimum": 0,
-            "default": 30,
-            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+            "default": 45,
+            "description": "Wait up to 45s; 0 returns immediately. Work continues."
           },
           "detail": {
             "type": "boolean",
@@ -186,8 +186,8 @@
           "wait_seconds": {
             "type": "number",
             "minimum": 0,
-            "default": 30,
-            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+            "default": 45,
+            "description": "Wait up to 45s; 0 returns immediately. Work continues."
           },
           "detail": {
             "type": "boolean",
@@ -226,8 +226,8 @@
           "wait_seconds": {
             "type": "number",
             "minimum": 0,
-            "default": 30,
-            "description": "Wait up to 30s; 0 returns immediately. Work continues."
+            "default": 45,
+            "description": "Wait up to 45s; 0 returns immediately. Work continues."
           },
           "detail": {
             "type": "boolean",
@@ -262,7 +262,7 @@
     },
     {
       "name": "java_status",
-      "description": "Current state or result for one ID. detail expands evidence; never reruns work.",
+      "description": "Current state immediately, or wait for one ID without rerunning work.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -278,6 +278,12 @@
           },
           "reload_id": {
             "type": "string"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "default": 45,
+            "description": "With an ID, wait up to 45s. 0 checks immediately."
           },
           "detail": {
             "type": "boolean",

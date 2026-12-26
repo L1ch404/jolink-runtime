@@ -122,12 +122,18 @@
 - 所有工具都有 `detail:boolean=false`。这表示同一次操作多返回证据，**不能**多编译、多发请求、改变断点匹配范围、重启 JVM 或重做一次表达式求值。`detail:true` 加在执行工具上仍会执行该工具，不能拿它查上次执行。看已有结果用 `java_status` 或 `java_logs`。
 - 成功时只给当前动作的结论、关键数字、关联 ID 和必要限制。可选且不适用的字段省略，不批量填 null / 空数组。`applied:null` 是例外，表示结果不确定或仍在执行，由 `status` 区分。计数未知时省略 `compiled`，不能用 0 代替。
 - 返回 `ok` 与 MCP `isError` 相反。`ok` 表示所报告操作是否正常完成或已受理；测试断言看 `passed`，就绪看 `status`，更新看 `method` 和 `applied`。查询指定 ID 时回放该操作的语义；不指定 ID 的总览 `ok:true` 表示读取成功，不能据此推断其中每项任务成功。
-- 所有时长默认毫秒并以 `_ms` 结尾。应用、更新、测试共用 `wait_seconds:number=30`，0 不等终态，超过 30 按 30 等。仅限同步等结果的预算；原任务不因预算用完而重启、取消或重复提交。直接 JVM 创建等仍可在返回前同步完成。Test Runner 自身执行上限与本参数独立，不把 JDT 编译时长算入 Runner 执行时限。
+- 所有时长默认毫秒并以 `_ms` 结尾。编译、启动、更新、重启、测试及指定 ID 的状态查询共用 `wait_seconds:number=45`，0 不等终态，超过 45 按 45 等。仅限同步等结果的预算；原任务不因预算用完而重启、取消或重复提交。直接 JVM 创建等仍可在返回前同步完成。Test Runner 自身执行上限与本参数独立，不把 JDT 编译时长算入 Runner 执行时限。
 - `elapsed_ms` 为本次操作开始至当前快照的墙钟耗时，不是多次查询耗时之和。`startup_ms` 单独表示 JVM 启动到 TCP 就绪，未配置端口时不能把进程启动时间冒充服务就绪时长。`previous_startup_ms` 只给有同口径历史的等待场景或详情；不拿其他入口或不同端口的历史凑数。
 - `detail:true` 按工具补充已有证据，不返回内部快照。配置值和来源见 `config`、`sources`；`environment` 说明实际后端、JDK、目标级别与缓存复用情况；主阶段耗时放在 `timing_ms`，耗时可能嵌套，不可直接相加。完整日志另用 `java_logs`。已经在错误 `diagnostic.environment` 中给出的 JVM 信息不再复制到外层。
 - 同一含义只读一个位置：`compiled`、`method`、`elapsed_ms`、`failures`、`output`。状态总览按 `app`、`test`、`last_reload` 分组；单次结果按 ID 直接读取，无需从整个会话筛选。测试失败详情保留原始堆栈；多模块成功时只概括模块数和目标模块配置。更新类名列表每组最多 20 个，超出时标明截断。
 - 失败时不受精简开关压制：参数问题见第 2 节；源码错误保留文件、行列、原始消息、总数与截断；工具故障保留阶段、关键环境、首错和可用的 `diagnostic_file`；JDT 和原生回退都失败时保留两侧首错。已恢复的回退不是失败。调试结果未知、未就绪、未完成清理、跳过的检查和未应用的测试配置都不能藏到详情里。
 - 工具响应中的文本 JSON 与 `structuredContent` 对应同一对象。优先排列结论、ID、错误和副作用警告，避免客户端截断后只剩环境信息。建议默认列 3 个失败测试、5 条编译定位、每项最多 3 个相关栈帧，另报总量和截断标记；输入补全问题不受这个条数限制。详情仍受现有日志和诊断预算约束。业务异常原文不做关键词改写。
+
+### 请求进度
+
+客户端在请求元数据中提供 `progressToken` 时，joLink 通过 `notifications/progress` 发送简短英文进度。首秒不推送，普通阶段只在切换时通知，不发送定时心跳。`progress/total` 表示当前步骤，不代表工作量或已完成的百分比。例如选测为 `1/2` 准备和编译、`2/2` 运行测试；项目启动为准备、编译、启动三步。复用已有产物或阶段很短时可跳过步骤；是否完成以工具返回为准。
+
+下载按实际组件数或字节数更新，最多每 2 秒一次。若同一请求已经发出多次下载或等待通知，恢复普通阶段时仍保持协议数值递增，必要时将阶段分数放在文字里。请求结束即停发；按 ID 查询用新请求自己的 token 展示原任务当前阶段。进度不延长等待预算，不改变调试器的 `timeout_seconds` 或未知结果语义。
 
 ### 异步任务只有一个执行者
 
@@ -135,20 +141,21 @@
 |---|---|---|---|
 | 启动、强制重启 | `attempt_id` 或强制重启已有的 `reload_id` | `starting` | `ready / unverified / restarted / completed / failed / cancelled` |
 | 应用改动 | `reload_id` | `updating` | `applied / no_changes / failed / unknown / cancelled` |
+| 仅编译 | `compile_id` | `running` | `compiled / up_to_date / compile_failed / failed` |
 | 选测 | `test_run_id` | `running` | `completed / failed / cancelled` |
 | 调试事件 | `wait_handle` | `armed / waiting` | 命中、事件超时或取消；仅用 `java_debugger` 的 `await` 取回 |
 
-`attempt_id`、`reload_id` 和 `test_run_id` 表示原操作，不要求调用者为新动作生成 ID。强制重启若底层实际为 reload attempt，V2 应沿用已有 `reload_id` 并给对应查询参数；直接启动同步完成且无留存记录时不伪造 ID。任何返回 pending 的分支必须有可查询的原 ID。若应用改动触发替换 JVM，保留 `reload_id`，详情可以附对应的新 `attempt_id`。查询跟随原操作，不能只返回新 JVM 的当前状态。
+`attempt_id`、`reload_id`、`compile_id` 和 `test_run_id` 表示原操作，不要求调用者为新动作生成 ID。强制重启若底层实际为 reload attempt，V2 应沿用已有 `reload_id` 并给对应查询参数；无操作 ID 的直接启动使用会话总览查看就绪状态。若应用改动触发替换 JVM，保留 `reload_id`，详情可以附对应的新 `attempt_id`。查询跟随原操作，不能只返回新 JVM 的当前状态。
 
 ```json
 {
   "ok":true,"status":"starting","attempt_id":"launch_7","previous_startup_ms":112300,
-  "suggested_next_step":"Wait before checking. Use sleep or PowerShell Start-Sleep. Do not resubmit.",
+  "suggested_next_step":"Call java_status with this ID to wait for the result. Do not resubmit.",
   "next_action":{"tool":"java_status","arguments":{"attempt_id":"launch_7"}}
 }
 ```
 
-保留 `sleep` 和 `Start-Sleep`，等待时长由 Agent 结合历史和阶段判断。**终态清除等待提示**。状态和结果可反复读取、不被第一次查询消费；只保留当前会话已有的记录，不承诺跨进程查历史。过期或未知 ID 必须明确返回找不到，不允许拿最新任务代替。
+仅无操作 ID 的直接启动仍建议用 `sleep` 或 `Start-Sleep` 间隔查询。启动、更新或重启连续等待工作区约 2 秒，首次请求会提前返回 `waiting_for_workspace` 及 `waiting_for`（实际占用者）。继续按原操作 ID 查询时正常等待，不因同一阻塞反复提前返回。**终态清除等待提示**。状态和结果可反复读取、不被第一次查询消费；只保留当前会话已有的记录，不承诺跨进程查历史。过期或未知 ID 必须明确返回找不到，不允许拿最新任务代替。
 
 ## 4. 工具契约
 
@@ -158,10 +165,10 @@
 
 | 工具 | 除 detail 外的完整参数 | 目标和默认行为 |
 |---|---|---|
-| `java_start_app` | `project_path:s`、`main_class:s`、`launch_name:s`、`ready_port:i`、`jar_path:s`、`classpath:s`、`launch_options:object`、`wait_seconds:n=30` | 只启动，不暗中顶掉当前受管进程。项目模式自动检测，直接模式使用已有二进制。 |
+| `java_start_app` | `project_path:s`、`main_class:s`、`launch_name:s`、`ready_port:i`、`jar_path:s`、`classpath:s`、`launch_options:object`、`wait_seconds:n=45` | 只启动，不暗中顶掉当前受管进程。项目模式自动检测，直接模式使用已有二进制。 |
 | `java_stop_app` | `project_path:s` | 默认停止当前 joLink 启动的应用或取消正在进行的启动。不按端口、进程名或外部 PID 停进程。 |
-| `java_restart_app` | `project_path:s`、`ready_port:i`、`launch_options:object`、`wait_seconds:n=30` | 复用先前启动目标；项目先同步编译，强制换 JVM。直接 JAR/classpath 沿用已有二进制。 |
-| `java_apply_changes` | `project_path:s`、`wait_seconds:n=30` | 只更新当前运行的项目。自动找变更，优先 HotSwap；**不提供** `hotswap` 开关。 |
+| `java_restart_app` | `project_path:s`、`ready_port:i`、`launch_options:object`、`wait_seconds:n=45` | 复用先前启动目标；项目先同步编译，强制换 JVM。直接 JAR/classpath 沿用已有二进制。 |
+| `java_apply_changes` | `project_path:s`、`wait_seconds:n=45` | 只更新当前运行的项目。自动找变更，优先 HotSwap；**不提供** `hotswap` 开关。 |
 
 启动目标只能选一种：
 
@@ -231,11 +238,11 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 
 | 工具 | 除 detail 外的完整参数 | 规则 |
 |---|---|---|
-| `java_compile` | `project_path:s!`、`scope:main / test`（默认 main）、`wait_seconds:n=30` | 只编译当前模块及所需依赖。main 只编业务源码，test 包含业务和测试源码。不运行测试，不启动或更新应用。 |
-| `java_run_tests` | `project_path:s!`、`tests:s[]!`、`gradle_test_task:s`、`wait_seconds:n=30` | `tests` 是 1–64 个不同的全限定类名或 `Class#method`。按项目支持 JUnit 4/5、TestNG。改动由工作区自动检测，不接受文件列表；无法定位模块时一次返回候选模块及 project_path。 |
+| `java_compile` | `project_path:s!`、`scope:main / test`（默认 main）、`wait_seconds:n=45` | 只编译当前模块及所需依赖。main 只编业务源码，test 包含业务和测试源码。不运行测试，不启动或更新应用。 |
+| `java_run_tests` | `project_path:s!`、`tests:s[]!`、`gradle_test_task:s`、`wait_seconds:n=45` | `tests` 是 1–64 个不同的全限定类名或 `Class#method`。按项目支持 JUnit 4/5、TestNG。改动由工作区自动检测，不接受文件列表；无法定位模块时一次返回候选模块及 project_path。 |
 | `java_cancel_tests` | `test_run_id:s!` | 只针对该 ID 对应的活动测试。取消请求已接受不等于已终止；已结束或 ID 错误不影响其他测试。 |
 
-仅在只需检查编译时调用 `java_compile`。成功返回 `compiled` 或 `up_to_date`，不返回测试断言结果；仍在运行时按 `next_action` 用 `compile_id` 查询。测试和应用命令本身会编译，无需预先调用。以下 Token 对比沿用初版 V2 样本，不含后续新增的编译工具。
+仅在只需检查编译时调用 `java_compile`。成功返回 `compiled` 或 `up_to_date`，不返回测试断言结果；仍在运行时按 `next_action` 用 `compile_id` 查询。测试和应用命令本身会编译，无需预先调用。
 
 对编译输入一致的常规 JDT 模块，启动、编译和选测共用 main 工程，不要求调用顺序。先启动时只解析启动模型，首次选测再接入 test。恢复工作区后仍会同步最新源码；只更换测试依赖时保留 main 的编译状态。首次补编 test 时日志里的 `actual=FULL` 可能只属于 test，查看 `main_compiled`、`test_compiled` 可区分两者的实际编译文件数。
 
@@ -272,7 +279,7 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 异步路径仍有原 ID，终态与同步路径采用相同的摘要。终态测试错误和其他失败用例的详情若被截断，才附 `java_status` 的具体查询。需要控制台文本则用 `java_logs`。
 
 ```json
-{"ok":true,"status":"running","test_run_id":"test_44","stage":"compiling","suggested_next_step":"Use sleep or Start-Sleep before checking. Do not resubmit.","next_action":{"tool":"java_status","arguments":{"test_run_id":"test_44"}}}
+{"ok":true,"status":"running","test_run_id":"test_44","stage":"compiling","suggested_next_step":"Call java_status with this ID to wait for the result. Do not resubmit.","next_action":{"tool":"java_status","arguments":{"test_run_id":"test_44"}}}
 ```
 
 ```json
@@ -285,7 +292,7 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 
 | 工具 | 除 detail 外的完整参数 | 默认 | detail=true |
 |---|---|---|---|
-| `java_status` | `compile_id:s`、`test_run_id:s`、`attempt_id:s`、`reload_id:s`，最多一个 | 无 ID 为会话总览；有 ID 只查那次操作，成功和失败都可查 | 仅展开选中操作的环境、配置来源、计时和诊断；无 ID 展开当前应用及活动任务，避免堆叠旧历史 |
+| `java_status` | `compile_id:s`、`test_run_id:s`、`attempt_id:s`、`reload_id:s`，最多一个；`wait_seconds:n=45` | 无 ID 立即返回会话总览；有 ID 等待该操作，0 立即查询，不重新提交 | 仅展开选中操作的环境、配置来源、计时和诊断；无 ID 展开当前应用及活动任务，避免堆叠旧历史 |
 | `java_logs` | `source:application / build / test`（默认 application）、`test_run_id:s`、`tail:i=50`（1–500） | 应用/本次启动构建/指定测试的尾部文本。`source:test` 省略 ID 时读取本会话当前或最近一次测试，返回实际 ID；当前无输出也不串读前一次，显式错误 ID 不回退；其他来源不接受与测试 ID 冲突的指向 | 正文只在 `output` 返回一次。附日志路径、实际行数、可用的编码和截断信息；不因 detail 自动改为全文件 |
 | `java_list_processes` | `filter:s` | 本机 PID 精确匹配或主类名忽略大小写包含匹配。默认列 PID 和可识别的主类 | 增加 `source`（`jps` / `ps`）。仅能从目标 PID 对应 Java 安装目录的 `release` 确定版本时返回 `runtime`，不代用宿主 JDK，不返回 JVM 参数。发现进程不代表有权停止，也不能凭 PID 推断 JDWP 已开启 |
 
@@ -436,38 +443,38 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 
 ## 5. 新旧 Schema 的实际 Token 对比
 
-**测的是完整工具定义文本，不是字符估算。** 同一份序列化文本分别运行三个分词器。V1 来自基线提交的 `RuntimeMCPBoundary.list_tools()`，V2 来自当前实现实际注册的 11 个工具，紧凑序列化 SHA-256 已与附件核对。这里的计数全部在本地完成。实际客户端可能裁剪、延迟加载、加前缀、转换格式、缓存提示或插入工具调用模板；本表不是供应商 usage、计费 Token 或任务总成本。
+**测的是完整工具定义文本，不是字符估算。** 同一份序列化文本分别运行三个分词器。V1 来自基线提交的 `RuntimeMCPBoundary.list_tools()`，V2 来自当前实现实际注册的 12 个工具，紧凑序列化 SHA-256 已与附件核对。这里的计数全部在本地完成。实际客户端可能裁剪、延迟加载、加前缀、转换格式、缓存提示或插入工具调用模板；本表不是供应商 usage、计费 Token 或任务总成本。
 
 ### 5.1 全量载入一次
 
-| 指标 | V1 · 4 工具 | V2 · 11 工具 | 节省 | 降幅 |
+| 指标 | V1 · 4 工具 | V2 · 12 工具 | 节省 | 降幅 |
 |---|---:|---:|---:|---:|
-| 紧凑 JSON 字符 | 15829 | 7605 | 8224 | 52.0% |
-| DeepSeek V4 Flash | 3499 | 1922 | 1577 | 45.1% |
-| o200k_base | 3272 | 1794 | 1478 | 45.2% |
-| cl100k_base | 3252 | 1743 | 1509 | 46.4% |
+| 紧凑 JSON 字符 | 15829 | 8340 | 7489 | 47.3% |
+| DeepSeek V4 Flash | 3499 | 2108 | 1391 | 39.8% |
+| o200k_base | 3272 | 1971 | 1301 | 39.8% |
+| cl100k_base | 3252 | 1915 | 1337 | 41.1% |
 
-**不要把“单次要决定的参数少了”写成“字段总数少了”。** V1 顶层属性出现 64 次，V2 为 71 次（重复的 `detail` 就有 11 次，嵌套字段另计）。V2 的 11 项里有 8 项不超过 6 个顶层属性，但配置与调试器仍较重。实际收益来自去掉重复说明、把选择移到相关工具、减少常见动作的必填值。不能由此推断所有 Agent 都会更快。
+**不要把“单次要决定的参数少了”写成“字段总数少了”。** V1 顶层属性出现 64 次，V2 为 77 次（重复的 `detail` 就有 12 次，嵌套字段另计）。V2 的 12 项里有 9 项不超过 6 个顶层属性，但配置与调试器仍较重。实际收益来自去掉重复说明、把选择移到相关工具、减少常见动作的必填值。不能由此推断所有 Agent 都会更快。
 
 ### 5.2 如果客户端只加载所用工具
 
 | 同一意图所需定义，V1 → V2 | DeepSeek | o200k_base | cl100k_base |
 |---|---:|---:|---:|
-| 全部定义 | 3499 → 1922 | 3272 → 1794 | 3252 → 1743 |
-| 只有工具名（字符串数组） | 18 → 54 | 15 → 44 | 15 → 43 |
+| 全部定义 | 3499 → 2108 | 3272 → 1971 | 3252 → 1915 |
+| 只有工具名（字符串数组） | 18 → 58 | 15 → 47 | 15 → 46 |
 | 只跑选测 | 899 → 169 | 851 → 161 | 848 → 158 |
 | 只启动 | 1139 → 250 | 1062 → 239 | 1054 → 233 |
 | 启动 + 应用改动 | 1139 → 351 | 1062 → 334 | 1054 → 326 |
 | 选测 + 读测试输出 | 899 → 269 | 851 → 258 | 848 → 251 |
-| 选测 + 等待后查状态 | 1217 → 245 | 1153 → 236 | 1149 → 229 |
+| 选测 + 等待后查状态 | 1217 → 286 | 1153 → 275 | 1149 → 267 |
 | 选测 + JDK 配置入口 | 899 → 474 | 851 → 441 | 848 → 428 |
 | 只用调试器 | 1151 → 555 | 1065 → 502 | 1057 → 490 |
 | 查进程 + 附加 + 调试 | 2604 → 607 | 2426 → 553 | 2408 → 538 |
-| 全部改为 function 封装 | 3520 → 1971 | 3294 → 1850 | 3275 → 1808 |
+| 全部改为 function 封装 | 3520 → 2162 | 3294 → 2032 | 3275 → 1986 |
 
 每行独立计数，不相加。按原顺序将该场景需要的工具去重，放在同一 `{"tools":[…]}` 中重新分词，不含参数值、工具返回和对话。V1 的测试结果自带输出，所以“选测 + 读输出”只需一个工具定义；V2 需 tests 和 logs。V1 在选测工具内直接接收 JDK，V2 增加 config。V1 查进程/附加/调试分别需要 status/application/debugger，V2 只需 list_processes/debugger。这里只比较定义载荷，不把可能需要的额外配置回合藏进节省数。
 
-**反例**：只展示名称时，DeepSeek 需要 54 而非 18 Token；多 36 Token 的发现成本换来更直观的入口。最后一行是常见的 function 格式模拟：每项按 `type:"function"`、`function:{name,description,parameters}` 顺序组装，`parameters` 原样取 `inputSchema`。不是某客户端抓包。
+**反例**：只展示名称时，DeepSeek 需要 58 而非 18 Token；多 40 Token 的发现成本换来更直观的入口。最后一行是常见的 function 格式模拟：每项按 `type:"function"`、`function:{name,description,parameters}` 顺序组装，`parameters` 原样取 `inputSchema`。不是某客户端抓包。
 
 ### 5.3 单工具成本
 
@@ -483,9 +490,10 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 | v2 | `java_stop_app` | 2 | 231 | 52 | 51 | 50 |
 | v2 | `java_restart_app` | 5 | 813 | 203 | 193 | 191 |
 | v2 | `java_apply_changes` | 3 | 416 | 100 | 95 | 94 |
+| v2 | `java_compile` | 4 | 589 | 145 | 138 | 135 |
 | v2 | `java_run_tests` | 5 | 661 | 165 | 157 | 155 |
 | v2 | `java_cancel_tests` | 2 | 258 | 62 | 58 | 57 |
-| v2 | `java_status` | 4 | 331 | 76 | 75 | 72 |
+| v2 | `java_status` | 6 | 476 | 117 | 114 | 110 |
 | v2 | `java_logs` | 4 | 422 | 100 | 97 | 94 |
 | v2 | `java_list_processes` | 2 | 235 | 51 | 51 | 49 |
 | v2 | `java_project_config` | 14 | 1154 | 305 | 280 | 271 |
@@ -501,7 +509,7 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 | 内容 | SHA-256 |
 |---|---|
 | V1 紧凑包 | `0acd7bb1efb725e8cfe9eba5c73af00f814ab1dde053d2f84e84bbe10c1f82eb` |
-| V2 紧凑包 | `7a8c2b0f1947edf51567526549c7ab8d3360b8ad912a91fda42176c473a6a8cb` |
+| V2 紧凑包 | `6e3abc10a399efc3a40ae15b62152573f65da08be40bde98c69917979d9536e5` |
 | DeepSeek 分词器文件 | `8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf` |
 
 
@@ -512,7 +520,7 @@ stop 无进程可报 `already_stopped`；旧进程清理未完成时保持 `ok:f
 | 文本 | V1 | V2 |
 |---|---|---|
 | Server Instructions | 95 / 90 / 90 | 37 / 35 / 36 |
-| 单次 Hook 提醒 | 52 / 45 / 46 | 62 / 57 / 57 |
+| 单次 Hook 提醒 | 52 / 45 / 46 | 79 / 73 / 73 |
 
 Server Instructions（只对验证任务表达优先选测的偏好，不是启动或重启的前置条件）：
 
@@ -551,7 +559,7 @@ When verifying Java changes, first look for joLink MCP tools. Use java_run_tests
 
 ### 发布和迁移策略
 
-- 只注册 11 个 V2 Tool。没有隐藏入口、双协议开关或运行时版本猜测。旧名称不能执行；同名工具也只按 V2 处理。
+- 只注册 12 个 V2 Tool。没有隐藏入口、双协议开关或运行时版本猜测。旧名称不能执行；同名工具也只按 V2 处理。
 - 解析顺序：目标与动作 → 忽略普通多传参数 → 聚合已知缺口 → 复用已有服务 → 默认或详情投影。影响执行语义的冲突不忽略。
 - 同步更新 Hook、安装验证、README、真实 MCP 回归脚本和打包验证。刷新客户端，重开会话确认加载新工具。
 - 内部继续用已有 Dispatcher、编译/启动会话、等待器、诊断、结果和日志读取。优先在 MCP 边界完成路由和投影。**需要真实服务改动**的点是无改动更新不重启、按原操作查结果、已知多个输入问题的汇总、项目偏好合并与持久化；不是仅改名称就能完成。不要复制编译链、添加全局响应字符串过滤器或往 JDWP adapter 塞配置逻辑。
@@ -561,7 +569,7 @@ When verifying Java changes, first look for joLink MCP tools. Use java_run_tests
 
 下面都是**拟执行**，不是本次测量结果。
 
-1. **先定协议和夹具**：以两份静态 Schema 和本页样例做对照。校验 11 个名称可区分、字段与必填组可解析、`next_action` 指向真实工具，校验成功的下一步不含伪造 ID、占位符或不允许的字段。
+1. **先定协议和夹具**：以两份静态 Schema 和本页样例做对照。校验 12 个名称可区分、字段与必填组可解析、`next_action` 指向真实工具，校验成功的下一步不含伪造 ID、占位符或不允许的字段。
 2. **先接通最常用的闭环**：测试 → 终态摘要 / 后台状态 → 按需日志；项目启动 → 应用改动 / 强制重启 → 状态。V2 直接复用已有执行层。
 3. **补全配置和调试**：逐步接入设置、来源、reset、进程发现和调试映射。同一个测试夹具同时经过 Maven 与 Gradle 的 Fast Test、启动、apply、restart。验证实际测试断言、HTTP/CLI 输出、PID 和编译计数，不能只校验响应结构。
 4. **验证发现入口**：旧版使用独立检出对照，不进入新服务。
@@ -591,7 +599,7 @@ When verifying Java changes, first look for joLink MCP tools. Use java_run_tests
 
 ## 8. 评审结论
 
-采用 11 个工具，调试保持单入口，显示按 detail 分档；apply 允许必要时重启，stop 显式路径冲突则拒绝。首次成功记忆不得覆盖显式配置。测试日志默认当前或最近一次，取消严格按 ID。测试任务不传 source_files。V1 只留历史文档，客户端必须刷新。
+采用 12 个工具，调试保持单入口，显示按 detail 分档；apply 允许必要时重启，stop 显式路径冲突则拒绝。首次成功记忆不得覆盖显式配置。测试日志默认当前或最近一次，取消严格按 ID。测试任务不传 source_files。V1 只留历史文档，客户端必须刷新。
 
 ## 9. 本地验收记录（2026-12-24，非发布版本）
 

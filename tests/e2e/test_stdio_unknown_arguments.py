@@ -244,7 +244,7 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                                     "test_run_id": run_id,
                                     "tail": 1,
                                 },
-                                (*args, "tail"),
+                                (*args.keys() - {"wait_seconds"}, "tail"),
                             )
                             if result["status"] not in {
                                 "starting",
@@ -290,7 +290,7 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                 run_id = started["test_run_id"]
                 with anyio.fail_after(60):
                     while True:
-                        active = await call("java_status", {"detail":True, "test_run_id": run_id})
+                        active = await call("java_status", {"detail":True, "test_run_id": run_id, "wait_seconds":0})
                         if "live-start" in (await call("java_logs",{"source":"test"})).get("output",""):
                             break
                         assert active["status"] in {"starting", "bootstrapping", "compiling", "running"}, active
@@ -300,13 +300,13 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                     **slow,  "test_run_id": "not-the-active-run",
                 }, slow)
                 assert missing["error_code"] == "TEST_RUN_NOT_FOUND"
-                active = await call("java_status", {"detail":True, "test_run_id": run_id})
+                active = await call("java_status", {"detail":True, "test_run_id": run_id, "wait_seconds":0})
                 assert active["status"] == "running" and not active.get("cancel_requested"), active
                 cancelled = await call("java_cancel_tests", {**slow,  "test_run_id": run_id}, slow)
                 assert cancelled["ok"] and cancelled["status"] == "cancel_requested", cancelled
                 with anyio.fail_after(30):
                     while True:
-                        stopped = await call("java_status", {**slow, "detail":True, "test_run_id": run_id}, slow)
+                        stopped = await call("java_status", {**slow, "detail":True, "test_run_id": run_id}, slow.keys() - {"wait_seconds"})
                         if stopped["status"] == "cancelled":
                             break
                         await anyio.sleep(.1)
@@ -315,7 +315,7 @@ def test_fast_test_runs_and_reads_results_despite_unknown_fields(tmp_path):
                 quiet = {**args, "tests": ["example.OutputTest#quiet"], "wait_seconds": 30}
                 recovered = await call("java_run_tests", quiet, ("verbose", "maxOutputLength"))
                 assert recovered.get("passed") is True and execution_count() == 4, recovered
-                missing = await call("java_status", {**quiet, "detail":True, "test_run_id": run_id}, quiet)
+                missing = await call("java_status", {**quiet, "detail":True, "test_run_id": run_id}, quiet.keys() - {"wait_seconds"})
                 assert missing["error_code"] == "TEST_RUN_NOT_FOUND"  # Do not substitute the newest result.
                 original = source.read_bytes()
                 try:

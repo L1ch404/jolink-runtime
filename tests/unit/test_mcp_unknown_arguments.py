@@ -63,7 +63,7 @@ def test_no_legacy_or_guessed_tool_name(name):
 
 @pytest.mark.parametrize("name", ["java_cancel_tests", "java_status"])
 def test_repeated_run_arguments_do_not_leak_to_control(name):
-    extra = {k: object() for k in SCHEMAS["java_run_tests"]["properties"] if k != "detail"}
+    extra = {k: object() for k in SCHEMAS["java_run_tests"]["properties"] if k not in SCHEMAS[name]["properties"]}
     dispatcher = Dispatcher()
     result = call(RuntimeMCPBoundary(dispatcher), name, {"test_run_id": "test_a", **extra})
     assert result.structuredContent["ignored_arguments"] == sorted(extra)

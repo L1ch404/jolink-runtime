@@ -21,7 +21,7 @@ from ..core.dispatcher import Dispatcher, runtime_operation
 from ..core.json_values import json_values
 from ..core.wait_state import WaitControl
 from ..diagnostics.tools import debugger_failure, dispatch_failure as _execution_error_payload
-from ..launch.application_wait import WAIT_NEXT_STEP
+from ..launch.application_wait import MAX_WAIT_SECONDS, WAIT_NEXT_STEP, application_waiter, test_waiter
 from .http_trigger import (
     HTTPTriggerControl,
     HTTPTriggerValidationError,
@@ -30,7 +30,8 @@ from .http_trigger import (
 from ..launch.fast_test_manager import FastTestManagerError
 from ..launch.project_config import ProjectConfigError, ProjectSettings, entry
 from .requests import Request, START, RESTART, RUN, COMPILE, APPLY, STOP
-from .responses import present, missing, take, application, pending
+from .progress import report_progress
+from .responses import present, missing, take, application
 from .tool_schema import SCHEMAS, get_mcp_tools
 
 
@@ -436,11 +437,17 @@ class RuntimeMCPBoundary:
         arguments: dict[str, Any] | None,
         *,
         request_id: str | None = None,
+        context=None,
     ) -> types.CallToolResult:
         """Only V2 is advertised and accepted; dispatch existing internal runtime actions."""
         if name not in SCHEMAS:
             raise ValueError(f"Unknown tool: {name}")
         request = Request(name, dict(arguments or {}))
+        async with report_progress(context, request, self._runtime_preparation):
+            return await self._call_request(request, request_id)
+
+    async def _call_request(self, request, request_id):
+        name = request.name
         try:
             payload = await self._invoke(request, request_id)
         except FastTestManagerError as error:
@@ -468,6 +475,7 @@ class RuntimeMCPBoundary:
 
     async def _invoke(self, request, request_id):
         name, args = request.name, request.args
+        waiter = None
         if self._closing:
             return _closing_payload()
         async with self._call_lock:
@@ -475,30 +483,33 @@ class RuntimeMCPBoundary:
             command = await anyio.to_thread.run_sync(request.prepare, self._settings, runtime)
             if isinstance(command, dict):
                 return command
-            if name == "java_status" and (rid := args.get("reload_id")):
-                waiter = runtime and runtime._jdt_reload_service.restart_waiter({"reload_id": rid})
-                if not waiter:
-                    return missing("reload")
-                if waiter.pending():
-                    state = waiter.result()
-                    wait = take(state, "stage", "waiting_for") if state.get("waiting_for") else {}
-                    return pending(dict(ok=True, status="updating", reload_id=rid, **wait), reload_id=rid)
-                data = waiter.result()
-                self._restore_request(request, data)
-                return application(data, request)
-            if ((name == "java_status" and ("test_run_id" in args or "compile_id" in args)) or
-                    (name == "java_logs" and args.get("source") == "test")):
+            if name == "java_status":
+                if "reload_id" in args:
+                    waiter = runtime and runtime._jdt_reload_service.restart_waiter(take(args, "reload_id"))
+                    if not waiter:
+                        return missing("reload")
+                elif "attempt_id" in args:
+                    waiter = runtime and application_waiter(runtime, "status", take(args, "attempt_id"))
+                    if not waiter:
+                        return missing("attempt")
+                elif "test_run_id" in args or "compile_id" in args:
+                    if not runtime:
+                        return missing("compile" if "compile_id" in args else "test_run")
+                    waiter = test_waiter(runtime._fast_tests.find_attempt(
+                        args.get("compile_id", args.get("test_run_id")), compile_only="compile_id" in args))
+            if name == "java_logs" and args.get("source") == "test":
                 if runtime is None:
-                    return missing("compile" if "compile_id" in args else "test_run")
-                logs = name == "java_logs"
+                    return missing("test_run")
                 data = await anyio.to_thread.run_sync(lambda: runtime._fast_tests.result(
-                    args.get("compile_id", args.get("test_run_id")), output=logs, tail=args.get("tail", 50),
-                    compile_only="compile_id" in args))
-                if logs:
-                    data = {"ok":True, **take(data,"test_run_id","output","output_truncated",
-                                              "output_unavailable","log_files","project_path","status")}
-                self._restore_request(request, data)
-                return present(data, request)
+                    args.get("test_run_id"), tail=args.get("tail", 50)))
+                return present({"ok": True, **take(data, "test_run_id", "output", "output_truncated",
+                                                     "output_unavailable", "log_files")}, request)
+        if waiter is not None:
+            data = await self._wait_for_result(waiter, request, args.get("wait_seconds", MAX_WAIT_SECONDS))
+            self._restore_request(request, data)
+            if "reload_id" in args:
+                return application(data, request)
+            return present(data, request)
         internal, params = command
         raw = await self._call_tool(internal, params, request_id=request_id, request=request)
         data = dict(raw.structuredContent or {})
@@ -558,6 +569,29 @@ class RuntimeMCPBoundary:
             self._settings.change(request.root, fields, remember=True)
         except (ValueError, OSError):
             logger.warning("project_config.remember_failed")
+
+    async def _wait_for_result(self, waiter, request, seconds, *, started=None):
+        # Only the submitting call breaks early on prolonged workspace contention.
+        # A follow-up by ID is an explicit decision to keep waiting.
+        deadline = (time.monotonic() if started is None else started) + min(float(seconds), MAX_WAIT_SECONDS)
+        blocked_since = None
+        while not self._closing and time.monotonic() < deadline:
+            if not await anyio.to_thread.run_sync(waiter.pending):
+                break
+            now = time.monotonic()
+            if request is not None:
+                request.stage = waiter.stage()
+                if started is not None and request.stage == "waiting_for_workspace":
+                    if blocked_since is None:
+                        blocked_since = now
+                    if now - blocked_since >= 2:
+                        break
+                else:
+                    blocked_since = None
+            await anyio.sleep(min(0.05, max(0, deadline - now)))
+        # Keep the originally bound attempt even if a new operation has started.
+        async with self._call_lock:
+            return await anyio.to_thread.run_sync(waiter.result)
 
     async def _call_tool(
         self,
@@ -685,17 +719,8 @@ class RuntimeMCPBoundary:
                     if action == "cleanup_debug_state":
                         payload = self._augment_cleanup_verification(payload)
             if application_wait is not None:
-                deadline = call_started + min(float(args.get("timeout", 30)), 30.0)
-                pending = await anyio.to_thread.run_sync(application_wait.pending)
-                while pending and not self._closing and time.monotonic() < deadline:
-                    await anyio.sleep(min(0.05, max(0, deadline - time.monotonic())))
-                    pending = await anyio.to_thread.run_sync(application_wait.pending)
-                # Serialize the single final observation with stop/restart, not
-                # the wait itself. Keep the originally captured attempt.
-                async with self._call_lock:
-                    payload = await anyio.to_thread.run_sync(application_wait.result)
-                if pending and payload.get("ok") is not False:
-                    payload["suggested_next_step"] = WAIT_NEXT_STEP
+                payload = await self._wait_for_result(
+                    application_wait, request, args.get("timeout", MAX_WAIT_SECONDS), started=call_started)
         except (TypeError, ValueError) as error:
             payload = _argument_parsing_error_payload(error)
         except Exception as error:
@@ -1831,13 +1856,14 @@ def create_mcp_server(
         arguments: dict[str, Any],
     ) -> types.CallToolResult:
         try:
-            request_id = str(server.request_context.request_id)
+            context = server.request_context
         except LookupError:
-            request_id = None
+            context = None
         return await boundary.call_tool(
             name,
             arguments,
-            request_id=request_id,
+            request_id=str(context.request_id) if context is not None else None,
+            context=context,
         )
 
     return server

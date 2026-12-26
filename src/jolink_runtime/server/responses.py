@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ..diagnostics.report import environment_summary
-from ..launch.application_wait import WAIT_NEXT_STEP
+from ..launch.application_wait import DIRECT_WAIT_NEXT_STEP, WAIT_NEXT_STEP
 from .requests import START, RUN, COMPILE, STOP, APPLY, RESTART
 
 _PENDING = {"starting", "bootstrapping", "compiling", "running", "cancel_requested"}
@@ -50,7 +50,7 @@ def query(**kwargs):
 
 
 def pending(data, **ids):
-    data["suggested_next_step"] = WAIT_NEXT_STEP
+    data["suggested_next_step"] = WAIT_NEXT_STEP if ids else DIRECT_WAIT_NEXT_STEP
     data["next_action"] = query(**ids)
     return data
 

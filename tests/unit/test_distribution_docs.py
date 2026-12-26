@@ -104,8 +104,10 @@ def test_native_registration_commands_include_environment_and_user_scope(path):
         assert dict(pair.split("=", 1) for pair in env) == expected_environment(path)
         if args[0] in ("claude", "codebuddy", "gemini"):
             assert args[args.index("--scope") + 1] == "user"
+        if args[0] in ("gemini", "copilot"):
+            assert int(args[args.index("--timeout") + 1]) > 45_000
         if args[0] == "gemini":
-            assert args[-3] == "jolink-runtime" and args[args.index("--timeout") + 1] == "60000"
+            assert args[-3] == "jolink-runtime"
         else:
             assert args[-3] == "--"
 

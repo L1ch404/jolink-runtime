@@ -143,16 +143,16 @@ def test_timeout_returns_original_background_task(action, timeout):
         assert payload["status"] == ("running" if action == "test" else "starting")
         assert payload.get("test_run_id", payload.get("attempt_id")) == "original"
         assert not dispatcher.done.is_set()
-        assert "sleep" in payload["suggested_next_step"]
-        assert "Start-Sleep" in payload["suggested_next_step"]
+        assert "sleep" not in payload["suggested_next_step"].lower()
+        assert "java_status" in payload["suggested_next_step"]
         assert "10" not in payload["suggested_next_step"]
         assert len(dispatcher.calls) == 1
 
     anyio.run(scenario)
 
 
-@pytest.mark.parametrize("timeout", [30, 60, 10000])
-def test_large_timeout_waits_only_thirty_without_rejection(monkeypatch, timeout):
+@pytest.mark.parametrize("timeout", [None, 30, 45, 60, 10000])
+def test_reply_wait_is_capped_at_45_seconds(monkeypatch, timeout):
     dispatcher = Dispatcher("test")
     boundary = RuntimeMCPBoundary(dispatcher)
     clock = [0.0]
@@ -164,9 +164,9 @@ def test_large_timeout_waits_only_thirty_without_rejection(monkeypatch, timeout)
     monkeypatch.setattr(mcp_server.anyio, "sleep", sleep)
 
     async def scenario():
-        result = await boundary.call_tool(*request("test", timeout=timeout))
+        result = await boundary.call_tool(*request("test", **({"timeout": timeout} if timeout else {})))
         assert result.isError is False
-        assert clock[0] == pytest.approx(30)
+        assert clock[0] == pytest.approx(min(timeout or 45, 45))
         assert not dispatcher.done.is_set()
 
     anyio.run(scenario)

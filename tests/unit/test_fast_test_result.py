@@ -218,12 +218,13 @@ def test_invalid_run_arguments_do_not_name_an_unrelated_tool(tmp_path, product, 
 def test_active_and_last_results_are_addressed_by_id_not_silently_replaced(tmp_path, product):
     boundary, manager = product
     previous = attempt(tmp_path, "test_previous", state="completed", result={"ok": True, "passed": True})
+    previous.done.set()
     active = attempt(tmp_path, "test_active", state="running")
     manager._last, manager._active = previous, active
     try:
         async def scenario():
             for expected in (previous, active):
-                response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": expected.test_run_id})
+                response = await boundary.call_tool("java_status", {"detail":True, "test_run_id": expected.test_run_id, "wait_seconds":0})
                 assert response.structuredContent["test_run_id"] == expected.test_run_id
                 assert response.structuredContent["status"] == expected.state
             manager._last = active
@@ -231,6 +232,40 @@ def test_active_and_last_results_are_addressed_by_id_not_silently_replaced(tmp_p
             missing = await boundary.call_tool("java_status", {"detail":True, "test_run_id": previous.test_run_id})
             assert missing.isError
             assert missing.structuredContent["error_code"] == "TEST_RUN_NOT_FOUND"
+        anyio.run(scenario)
+    finally:
+        manager._active = None
+
+
+@pytest.mark.parametrize("scope,key", [(None, "test_run_id"), ("main", "compile_id")])
+def test_status_wait_is_bound_to_original_operation_and_releases_control_lock(tmp_path, product, scope, key):
+    boundary, manager = product
+    original = attempt(tmp_path, "first", state="compiling", compile_scope=scope)
+    manager._active = original
+
+    async def scenario():
+        replies = []
+
+        async def wait():
+            replies.append((await boundary.call_tool("java_status", {key: "first"})).structuredContent)
+
+        with anyio.fail_after(2):
+            async with anyio.create_task_group() as group:
+                group.start_soon(wait)
+                await anyio.sleep(.1)
+                assert not replies
+                immediate = (await boundary.call_tool("java_status", {key: "first", "wait_seconds": 0})).structuredContent
+                assert immediate[key] == "first" and immediate["status"] == "running"
+                assert (await boundary.call_tool("java_status", {})).structuredContent["ok"]
+                original.state = "compiled" if scope else "completed"
+                original.result = {"ok": True}
+                original.done.set()
+                manager._active = None
+                manager._last = attempt(tmp_path, "other", state="failed", compile_scope=scope)
+            assert replies[0][key] == "first" and replies[0]["status"] == original.state
+            assert "next_action" not in replies[0]
+
+    try:
         anyio.run(scenario)
     finally:
         manager._active = None
@@ -271,6 +306,7 @@ def test_result_preserves_diagnostic_truncation_and_total_error_count(tmp_path, 
         "ok": False, "passed": False, "error_count": 300,
         "diagnostics": errors, "diagnostics_truncated": True,
     })
+    manager._last.done.set()
     async def scenario():
         summary = manager.status()
         assert summary["error_count"] == 300 and "diagnostics" not in summary
@@ -338,6 +374,7 @@ def test_only_the_overview_of_a_failed_test_suggests_the_exact_run(tmp_path, pro
     current.state = "completed"
     current.result = {"ok":True, "passed":False, "tests":1, "failed_test_count":1,
                       "failed_tests":[{"test":"example.Test", "message":"wrong value"}]}
+    current.done.set()
     manager._last = current
     async def scenario():
         summary = (await boundary.call_tool("java_status", {"detail":detail})).structuredContent["test"]
@@ -358,6 +395,7 @@ def test_compile_query_preserves_diagnostics_and_cannot_read_a_test(tmp_path, pr
                               result={"ok": False, "passed": False, "error_count": 1,
                                       "error_code": "JDT_COMPILE_FAILED", "diagnostics": errors})
     manager._last = compile_attempt
+    compile_attempt.done.set()
 
     async def scenario():
         failed = (await boundary.call_tool("java_status", {"compile_id": "compile_1"})).structuredContent
@@ -390,7 +428,7 @@ def test_busy_id_and_next_action_belong_to_the_active_operation(tmp_path, produc
         assert not rejected["ok"] and rejected[key] == "active"
         assert rejected["error_code"] == ("COMPILE_ALREADY_RUNNING" if scope else "TEST_ALREADY_RUNNING")
         assert rejected["next_action"] == {"tool": "java_status", "arguments": {key: "active"}}
-        state = (await boundary.call_tool("java_status", {key: "active"})).structuredContent
+        state = (await boundary.call_tool("java_status", {key: "active", "wait_seconds": 0})).structuredContent
         assert state["status"] == "running" and state[key] == "active"
 
     try:

@@ -50,7 +50,8 @@ class JdtReloadService:
                         payload["suggested_next_step"] = attempt.result_data["suggested_next_step"]
                 return payload
 
-        return ApplicationWait(pending=pending, result=result)
+        return ApplicationWait(pending=pending, result=result,
+            stage=lambda: "waiting_for_workspace" if session.waiting_for else attempt.stage.value)
 
     def observe_restart(self, snapshot):
         """Carry the existing operation across a full project's session replacement."""

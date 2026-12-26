@@ -417,12 +417,23 @@ def test_mcp_prepares_before_request_and_continues_test(tmp_path, action, privat
                 if concurrent:
                     assert started["runtime_preparation"]["phase"] == phase
                 assert started.get("test_run_id") or started.get("attempt_id")
+                messages = []
+
+                async def receive(step, total, message):
+                    messages.append(message)
+
+                key = "test_run_id" if action == "test" else "attempt_id"
+                await session.call_tool("java_status", {key: started[key], "wait_seconds": 1.6},
+                                        progress_callback=receive)
+                expected = ("Waiting for" if concurrent else "Downloading Java" if private_runtime
+                            else "Downloading compiler components")
+                assert len(messages) == 1 and messages[0].startswith(expected), messages
                 release.set()
                 with anyio.fail_after(120):
                     while True:
                         final = await status(session)
                         result = (
-                            final.get("test", {}) if action == "test" else final
+                            final.get("test", {}) if action == "test" else final["app"]
                         )
                         if action == "test":
                             if result.get("status") in {

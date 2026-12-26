@@ -7,7 +7,7 @@
 User configuration: `$COPILOT_HOME/mcp-config.json`, default `~/.copilot/mcp-config.json`. It can be shared with VS Code. For a new entry:
 
 ```console
-copilot mcp add jolink-runtime --env JOLINK_DOWNLOAD_MIRROR=official --env JOLINK_JDT_GC_AFTER_BUILD=1 -- uvx jolink-runtime@latest
+copilot mcp add jolink-runtime --timeout 60000 --env JOLINK_DOWNLOAD_MIRROR=official --env JOLINK_JDT_GC_AFTER_BUILD=1 -- uvx jolink-runtime@latest
 ```
 
 Existing entry: use appendix A. Keep existing tool restrictions. `tools: ["*"]` controls visibility, not auto-approval.
@@ -15,6 +15,8 @@ Existing entry: use appendix A. Keep existing tool restrictions. `tools: ["*"]` 
 ```console
 uv run --no-project --python 3.11 python merge_mcp.py "~/.copilot/mcp-config.json" copilot official
 ```
+
+`timeout` is in milliseconds. Use 60000 for a new joLink entry so the 45-second wait leaves room for transport overhead. For CLI versions without `--timeout`, use appendix A. Preserve and flag any explicitly shorter user timeout.
 
 ## Hook
 

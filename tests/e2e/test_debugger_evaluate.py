@@ -73,6 +73,11 @@ public class EvaluationFixture {
         return ++slowCalls;
     }
 
+    private int pause() throws InterruptedException {
+        Thread.sleep(1500);
+        return slowCalls;
+    }
+
     private String observe() {
         int count = 4;
         long wide = 3000000000L;
@@ -483,21 +488,34 @@ def test_evaluate_timeout_does_not_retry_target_method(tmp_path: Path) -> None:
                     }))
                     assert armed["status"] == "armed", armed
 
+                    notifications = []
+
+                    async def receive(step, total, message):
+                        notifications.append((step, message))
+
                     async def request() -> None:
+                        await anyio.sleep(1.5)
                         response["body"] = await anyio.to_thread.run_sync(_http_get, port)
 
                     async with anyio.create_task_group() as task_group:
                         task_group.start_soon(request)
-                        hit = assert_ok(await call_payload(session, {
+                        hit = assert_ok((await session.call_tool("java_debugger", {
                             "action": "wait_event", "wait_mode": "await",
                             "wait_handle": armed["wait_handle"], "timeout_seconds": 20,
-                        }))
+                        }, progress_callback=receive)).structuredContent)
                         assert hit["status"] == "breakpoint_hit", hit
+                        assert notifications[0][0] == 1 and "breakpoint" in notifications[0][1]
                         args = {"action": "evaluate", "suspension_id": hit["suspension_id"]}
                         try:
                             # Warm the code-snippet compiler/target bridge so the
                             # tiny timeout observes target execution, not startup.
                             assert_ok(await call_payload(session, {**args, "expression": "count"}))
+                            notifications.clear()
+                            assert_ok((await session.call_tool("java_debugger", {
+                                **args, "expression": "pause()", "timeout_seconds": 5,
+                            }, progress_callback=receive)).structuredContent)
+                            assert notifications[0][0] == 1 and "Evaluating" in notifications[0][1]
+                            assert "pause()" not in str(notifications)
                             timed_out = await call_payload(session, {
                                 **args, "expression": "slow()", "timeout_seconds": 0.1,
                             })

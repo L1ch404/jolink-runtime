@@ -6,6 +6,7 @@ import os
 import socket
 from pathlib import Path
 
+from ..launch.application_wait import MAX_WAIT_SECONDS
 from ..launch.idea_importer import IdeaLaunchImporter, IdeaLaunchImportError
 from ..launch.project_config import APP, BUILD, ENTRY, TEST, build_systems, entry
 from ..launch.toolchain import JavaToolchainCandidate
@@ -127,6 +128,7 @@ def _allocate_local_jdwp_port(*, exclude: int = 0) -> int:
 class Request:
     def __init__(self, name, arguments):
         self.name = name
+        self.stage = ""
         schema = SCHEMAS[name]
         allowed = schema["properties"].keys()
         action = arguments.get("action")
@@ -413,7 +415,7 @@ class Request:
         if self.issues:
             return self.error()
 
-        command = {"timeout": args.get("wait_seconds", 30)}
+        command = {"timeout": args.get("wait_seconds", MAX_WAIT_SECONDS)}
         if self.root:
             command["project_path"] = str(self.root)
         if name in (RUN, COMPILE):

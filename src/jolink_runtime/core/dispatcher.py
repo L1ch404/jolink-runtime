@@ -11,6 +11,7 @@ from typing import Any
 from ..adapters.java.jdwp_adapter import JavaRuntime
 from ..adapters.java.process_discovery import discover_java_processes
 from ..launch import ProjectLaunchRequest
+from ..launch.application_wait import MAX_WAIT_SECONDS
 from ..launch.runtime_observation import status_summary
 from ..diagnostics.tools import dispatch_failure
 from ..launch.startup_timing import StartupTimings
@@ -110,7 +111,7 @@ def parse_runtime_action(arguments: dict[str, Any]) -> RuntimeAction:
     action.configure_startup_readiness(
         ready_port=int(arguments.get("ready_port", 0)),
         wait_timeout_seconds=(
-            0 if arguments.get("_mcp_background_launch") else min(action.timeout, 30)
+            0 if arguments.get("_mcp_background_launch") else min(action.timeout, MAX_WAIT_SECONDS)
         ),
         wait_timeout_provided="timeout" in arguments,
     )
@@ -247,7 +248,7 @@ def parse_project_launch_request(
         ),
         jdwp_port=int(arguments.get("jdwp_port", 5005)),
         ready_port=int(arguments.get("ready_port", 0)),
-        startup_wait_timeout_seconds=min(float(arguments.get("timeout", 30)), 30),
+        startup_wait_timeout_seconds=min(float(arguments.get("timeout", MAX_WAIT_SECONDS)), MAX_WAIT_SECONDS),
         build_system=build_system,
         main_class=arguments.get("main_class"),
         java_home=Path(arguments["java_home"]).expanduser().resolve(strict=False) if "java_home" in arguments else None,
@@ -318,6 +319,7 @@ class Dispatcher:
         return ApplicationWait(
             pending=waiter.pending,
             result=lambda: _product_application_payload(waiter.result()),
+            stage=waiter.stage,
         )
 
     def dispatch(
